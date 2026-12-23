@@ -51,7 +51,7 @@ lessResult = sum < 20;
 greaterEqualResult = sum >= 10;
 greaterEqualAlternate = sum => 10;
 lessEqualResult = sum <= 10;
-# lessEqualAlternate = sum =< 10; #
+lessEqualAlternate = sum =< 10;
 booleanAnd = true & false;
 booleanOr = true | false;
 booleanAndWord = true and false;

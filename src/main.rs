@@ -85,7 +85,7 @@ fn run() -> Result<(), String> {
 
 #[derive(Clone)]
 enum Value {
-    Number(i64),
+    Number(f64),
     String(String),
 }
 
@@ -111,23 +111,15 @@ fn evaluate(
             match (left, right) {
                 (Value::Number(a), Value::Number(b)) => {
                     let value = match op {
-                        BinaryOp::Add => a.checked_add(b),
-                        BinaryOp::Subtract => a.checked_sub(b),
-                        BinaryOp::Multiply => a.checked_mul(b),
-                        BinaryOp::Divide => {
-                            if b == 0 {
-                                return Err("Division by zero".into());
-                            }
-                            a.checked_div(b)
-                        }
-                        BinaryOp::Remainder => {
-                            if b == 0 {
-                                return Err("Remainder by zero".into());
-                            }
-                            a.checked_rem(b)
-                        }
+                        BinaryOp::Add => a + b,
+                        BinaryOp::Subtract => a - b,
+                        BinaryOp::Multiply => a * b,
+                        BinaryOp::Divide => a / b,
+                        BinaryOp::Remainder => a % b,
+                    };
+                    if value.is_nan() {
+                        return Err("Invalid arithmetic result".into());
                     }
-                    .ok_or("Integer arithmetic overflow")?;
                     Ok(Value::Number(value))
                 }
                 _ => Err("Arithmetic operators require numeric values".into()),
@@ -148,7 +140,7 @@ fn interpolate(text: &str, variables: &HashMap<String, Value>) -> Result<String,
         let expression = after_open[..close].trim().to_ascii_lowercase();
         let value = if let Some(value) = variables.get(&expression) {
             value.clone()
-        } else if let Ok(number) = expression.parse::<i64>() {
+        } else if let Ok(number) = expression.parse::<f64>() {
             Value::Number(number)
         } else {
             return Err(format!(
@@ -266,7 +258,18 @@ fn emit_object(program: &parser::Program, path: &Path, opt_level: &str) -> Resul
                     print_index += 1;
                 }
                 parser::Statement::Exit(expression) => match evaluate(expression, &variables)? {
-                    Value::Number(code) => exit_code = code,
+                    Value::Number(code)
+                        if code.fract() == 0.0
+                            && code >= i32::MIN as f64
+                            && code <= i32::MAX as f64 =>
+                    {
+                        exit_code = code as i64
+                    }
+                    Value::Number(_) => {
+                        return Err(
+                            "Exit code must be a whole number within the 32-bit range".into()
+                        );
+                    }
                     Value::String(_) => return Err("Exit code must be a number".into()),
                 },
             }

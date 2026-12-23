@@ -1505,16 +1505,18 @@ fn execute_statements(
                 *return_value = Some(value);
             }
             parser::Statement::Increment { name, amount } => {
-                if constants.contains(name) {
+                let private_key = format!("\\0private:{name}");
+                let target = if variables.contains_key(&private_key) { &private_key } else { name };
+                if constants.contains(target) {
                     return Err(format!("Cannot modify constant '{name}'"));
                 }
                 let current = variables
-                    .get(name)
+                    .get(target)
                     .cloned()
                     .ok_or_else(|| format!("Undefined variable '{name}'"))?;
                 match current {
                     Value::Number(value) => {
-                        variables.insert(name.clone(), Value::Number(value + amount));
+                        variables.insert(target.clone(), Value::Number(value + amount));
                     }
                     _ => {
                         return Err(format!(
@@ -1524,11 +1526,13 @@ fn execute_statements(
                 }
             }
             parser::Statement::CompoundAssign { name, op, value } => {
-                if constants.contains(name) {
+                let private_key = format!("\\0private:{name}");
+                let target = if variables.contains_key(&private_key) { &private_key } else { name };
+                if constants.contains(target) {
                     return Err(format!("Cannot modify constant '{name}'"));
                 }
                 let left = variables
-                    .get(name)
+                    .get(target)
                     .cloned()
                     .ok_or_else(|| format!("Undefined variable '{name}'"))?;
                 let right = evaluate(
@@ -1564,14 +1568,16 @@ fn execute_statements(
                     in_function,
                     return_value,
                 )?;
-                variables.insert(name.clone(), updated);
+                variables.insert(target.clone(), updated);
             }
             parser::Statement::Assign {
                 name,
                 value,
                 constant,
             } => {
-                if constants.contains(name) {
+                let private_key = format!("\\0private:{name}");
+                let target = if variables.contains_key(&private_key) { &private_key } else { name };
+                if constants.contains(target) {
                     return Err(format!("Cannot reassign constant '{name}'"));
                 }
                 if functions.contains_key(name) {
@@ -1723,9 +1729,9 @@ fn execute_statements(
                     });
                     value = Value::RuntimeString(RuntimeStringSource::Variable(name.clone()));
                 }
-                variables.insert(name.clone(), value);
+                variables.insert(target.clone(), value);
                 if *constant {
-                    constants.insert(name.clone());
+                    constants.insert(target.clone());
                 }
             }
             parser::Statement::Expression(expression) => {

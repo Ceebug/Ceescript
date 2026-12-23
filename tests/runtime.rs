@@ -61,6 +61,7 @@ fn example {
 }
 fn invocation {
     pvar local = "fresh";
+    local = "updated";
     print local;
     exit;
 }
@@ -71,7 +72,7 @@ invocation();
 "#);
     let result = Command::new(&executable).output().unwrap();
     assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
-    assert_eq!(stdout_text(&result), "private\npublic\nfresh\nfresh\n");
+    assert_eq!(stdout_text(&result), "private\npublic\nupdated\nupdated\n");
     fs::remove_dir_all(directory).unwrap();
 }
 

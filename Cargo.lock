@@ -39,6 +39,7 @@ dependencies = [
  "cranelift-native",
  "cranelift-object",
  "rattles",
+ "target-lexicon",
 ]
 
 [[package]]

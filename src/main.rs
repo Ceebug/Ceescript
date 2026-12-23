@@ -1,6 +1,7 @@
 mod parser;
 
 use std::{
+    collections::{HashMap, HashSet},
     env, fs,
     path::{Path, PathBuf},
     process::Command,
@@ -30,25 +31,17 @@ fn run() -> Result<(), String> {
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "-o" | "--output" => {
-                output = Some(PathBuf::from(
-                    args.next().ok_or("Expected a path after --output")?,
-                ));
+                output = Some(PathBuf::from(args.next().ok_or("Expected a path after --output")?));
             }
             "--opt-level" => {
-                opt_level = args
-                    .next()
-                    .ok_or("Expected 0, 1, 2, or 3 after --opt-level")?;
+                opt_level = args.next().ok_or("Expected 0, 1, 2, or 3 after --opt-level")?;
                 if !matches!(opt_level.as_str(), "0" | "1" | "2" | "3") {
                     return Err("Optimization level must be 0, 1, 2, or 3".into());
                 }
             }
             "--target" => {
-                let target = args
-                    .next()
-                    .ok_or("Expected a target triple after --target")?;
-                return Err(format!(
-                    "Cross-target compilation for '{target}' is not implemented yet; this build targets the host platform."
-                ));
+                let target = args.next().ok_or("Expected a target triple after --target")?;
+                return Err(format!("Cross-target compilation for '{target}' is not implemented yet; this build targets the host platform."));
             }
             "--help" | "-h" => {
                 println!("{}", usage());
@@ -74,59 +67,77 @@ fn run() -> Result<(), String> {
     link_object(&object_path, &output_path)?;
     let _ = fs::remove_file(&object_path);
 
-    println!(
-        "Compiled {} -> {}",
-        source_path.display(),
-        output_path.display()
-    );
+    println!("Compiled {} -> {}", source_path.display(), output_path.display());
     Ok(())
+}
+
+#[derive(Clone)]
+enum Value {
+    Number(i64),
+    String(String),
+}
+
+fn evaluate(expression: &parser::Expression, variables: &HashMap<String, Value>) -> Result<Value, String> {
+    use parser::{BinaryOp, Expression};
+    match expression {
+        Expression::Number(value) => Ok(Value::Number(*value)),
+        Expression::String(value) => Ok(Value::String(value.clone())),
+        Expression::Variable(name) => variables.get(name).cloned()
+            .ok_or_else(|| format!("Undefined variable '{name}'")),
+        Expression::UnaryMinus(value) => match evaluate(value, variables)? {
+            Value::Number(value) => Ok(Value::Number(-value)),
+            Value::String(_) => Err("Unary minus requires a number".into()),
+        },
+        Expression::Binary { left, op, right } => {
+            let left = evaluate(left, variables)?;
+            let right = evaluate(right, variables)?;
+            match (left, right) {
+                (Value::Number(a), Value::Number(b)) => {
+                    let value = match op {
+                        BinaryOp::Add => a.checked_add(b),
+                        BinaryOp::Subtract => a.checked_sub(b),
+                        BinaryOp::Multiply => a.checked_mul(b),
+                        BinaryOp::Divide => {
+                            if b == 0 { return Err("Division by zero".into()); }
+                            a.checked_div(b)
+                        }
+                        BinaryOp::Remainder => {
+                            if b == 0 { return Err("Remainder by zero".into()); }
+                            a.checked_rem(b)
+                        }
+                    }.ok_or("Integer arithmetic overflow")?;
+                    Ok(Value::Number(value))
+                }
+                _ => Err("Arithmetic operators require numeric values".into()),
+            }
+        }
+    }
 }
 
 fn emit_object(program: &parser::Program, path: &Path, opt_level: &str) -> Result<(), String> {
     let mut flag_builder = settings::builder();
-    flag_builder
-        .set("is_pic", "false")
-        .map_err(|e| e.to_string())?;
-    flag_builder
-        .set(
-            "opt_level",
-            match opt_level {
-                "0" => "none",
-                "1" => "speed",
-                "2" => "speed",
-                "3" => "speed_and_size",
-                _ => "speed",
-            },
-        )
-        .map_err(|e| e.to_string())?;
+    flag_builder.set("is_pic", "false").map_err(|e| e.to_string())?;
+    flag_builder.set("opt_level", match opt_level {
+        "0" => "none", "1" => "speed", "2" => "speed", "3" => "speed_and_size", _ => "speed",
+    }).map_err(|e| e.to_string())?;
 
     let isa_builder = cranelift_native::builder().map_err(|e| e.to_string())?;
-    let isa = isa_builder
-        .finish(settings::Flags::new(flag_builder))
-        .map_err(|e| e.to_string())?;
+    let isa = isa_builder.finish(settings::Flags::new(flag_builder)).map_err(|e| e.to_string())?;
     let frontend_config = isa.frontend_config();
-    let object_builder =
-        ObjectBuilder::new(isa, "ceescript", default_libcall_names()).map_err(|e| e.to_string())?;
+    let object_builder = ObjectBuilder::new(isa, "ceescript", default_libcall_names()).map_err(|e| e.to_string())?;
     let mut module = ObjectModule::new(object_builder);
-
     let pointer_type = module.target_config().pointer_type();
+
     let mut puts_signature = module.make_signature();
     puts_signature.params.push(AbiParam::new(pointer_type));
     puts_signature.returns.push(AbiParam::new(types::I32));
-    let puts_id = module
-        .declare_function("puts", Linkage::Import, &puts_signature)
-        .map_err(|e| e.to_string())?;
+    let puts_id = module.declare_function("puts", Linkage::Import, &puts_signature).map_err(|e| e.to_string())?;
 
     let mut main_signature = module.make_signature();
     main_signature.returns.push(AbiParam::new(types::I32));
-    let main_id = module
-        .declare_function("main", Linkage::Export, &main_signature)
-        .map_err(|e| e.to_string())?;
+    let main_id = module.declare_function("main", Linkage::Export, &main_signature).map_err(|e| e.to_string())?;
+    let mut function = cranelift_codegen::ir::Function::with_name_signature(UserFuncName::user(0, 0), main_signature);
 
-    let mut function = cranelift_codegen::ir::Function::with_name_signature(
-        UserFuncName::user(0, 0),
-        main_signature,
-    );
     {
         let mut context = FunctionBuilderContext::new();
         let mut builder = FunctionBuilder::new(&mut function, &mut context);
@@ -134,32 +145,45 @@ fn emit_object(program: &parser::Program, path: &Path, opt_level: &str) -> Resul
         builder.switch_to_block(entry);
         builder.seal_block(entry);
 
+        let mut variables = HashMap::<String, Value>::new();
+        let mut constants = HashSet::<String>::new();
         let mut exit_code = 0i64;
-        for (index, statement) in program.statements.iter().enumerate() {
+        let mut print_index = 0usize;
+
+        for statement in &program.statements {
             match statement {
-                parser::Statement::Print(text) => {
-                    let data_id = module
-                        .declare_data(
-                            &format!("ceescript_string_{index}"),
-                            Linkage::Local,
-                            false,
-                            false,
-                        )
-                        .map_err(|e| e.to_string())?;
+                parser::Statement::Assign { name, value, constant } => {
+                    if constants.contains(name) {
+                        return Err(format!("Cannot reassign constant '{name}'"));
+                    }
+                    let value = evaluate(value, &variables)?;
+                    variables.insert(name.clone(), value);
+                    if *constant { constants.insert(name.clone()); }
+                }
+                parser::Statement::Print(expression) => {
+                    let value = evaluate(expression, &variables)?;
+                    let text = match value {
+                        Value::String(value) => value,
+                        Value::Number(value) => value.to_string(),
+                    };
+                    let data_id = module.declare_data(
+                        &format!("ceescript_string_{print_index}"), Linkage::Local, false, false,
+                    ).map_err(|e| e.to_string())?;
                     let mut data = cranelift_module::DataDescription::new();
                     let mut bytes = text.as_bytes().to_vec();
                     bytes.push(0);
                     data.define(bytes.into_boxed_slice());
-                    module
-                        .define_data(data_id, &data)
-                        .map_err(|e| e.to_string())?;
-
+                    module.define_data(data_id, &data).map_err(|e| e.to_string())?;
                     let global = module.declare_data_in_func(data_id, builder.func);
                     let address = builder.ins().symbol_value(pointer_type, global);
                     let function_ref = module.declare_func_in_func(puts_id, builder.func);
                     builder.ins().call(function_ref, &[address]);
+                    print_index += 1;
                 }
-                parser::Statement::Exit(code) => exit_code = *code as i64,
+                parser::Statement::Exit(expression) => match evaluate(expression, &variables)? {
+                    Value::Number(code) => exit_code = code,
+                    Value::String(_) => return Err("Exit code must be a number".into()),
+                },
             }
         }
 
@@ -170,9 +194,7 @@ fn emit_object(program: &parser::Program, path: &Path, opt_level: &str) -> Resul
 
     let mut context = module.make_context();
     context.func = function;
-    module
-        .define_function(main_id, &mut context)
-        .map_err(|e| e.to_string())?;
+    module.define_function(main_id, &mut context).map_err(|e| e.to_string())?;
     module.clear_context(&mut context);
     let product = module.finish();
     fs::write(path, product.emit().map_err(|e| e.to_string())?)
@@ -185,10 +207,7 @@ fn link_object(object: &Path, output: &Path) -> Result<(), String> {
     let result = Command::new(linker).arg(object).arg("-o").arg(output).output()
         .map_err(|e| format!("Could not start linker '{linker}': {e}. Install a native C toolchain and ensure it is on PATH."))?;
     if !result.status.success() {
-        return Err(format!(
-            "Native linker failed:\n{}",
-            String::from_utf8_lossy(&result.stderr)
-        ));
+        return Err(format!("Native linker failed:\n{}", String::from_utf8_lossy(&result.stderr)));
     }
     Ok(())
 }

@@ -88,7 +88,7 @@ fn run() -> Result<(), String> {
                 return Err(format!("Unknown option: {other}\n{}", usage()));
             }
             other => {
-if input.replace(PathBuf::from(other)).is_some() {
+                if input.replace(PathBuf::from(other)).is_some() {
                     return Err(format!(
                         "Only one source file can be compiled.\n{}",
                         usage()
@@ -178,7 +178,7 @@ fn write_application_metadata(output: &Path, metadata: &AppMetadata) -> Result<(
         desktop.push_str(&format!("Icon={}\n", desktop_escape(&icon)));
     }
     if let Some(version) = &metadata.version {
-desktop.push_str(&format!("X-App-Version={}\n", desktop_escape(version)));
+        desktop.push_str(&format!("X-App-Version={}\n", desktop_escape(version)));
     }
     if let Some(description) = &metadata.description {
         desktop.push_str(&format!("Comment={}\n", desktop_escape(description)));
@@ -268,7 +268,7 @@ fn evaluate(
                         equal
                     } else {
                         !equal
-}))
+                    }))
                 }
                 BinaryOp::Greater
                 | BinaryOp::Less
@@ -358,7 +358,7 @@ fn execute_statements(
                 }
                 _ => return Err("Exit code must be a number".into()),
             },
-parser::Statement::If {
+            parser::Statement::If {
                 condition,
                 then_branch,
                 else_branch,
@@ -448,7 +448,8 @@ fn emit_object(program: &parser::Program, path: &Path, opt_level: &str) -> Resul
     let puts_id = module
         .declare_function("puts", Linkage::Import, &puts_signature)
         .map_err(|e| e.to_string())?;
-let mut main_signature = module.make_signature();
+
+    let mut main_signature = module.make_signature();
     main_signature.returns.push(AbiParam::new(types::I32));
     let main_id = module
         .declare_function("main", Linkage::Export, &main_signature)
@@ -537,7 +538,7 @@ fn usage() -> String {
         "Usage: csc <source.cs> [options]\n",
         "Options:\n",
         "  -o, --output <path>          Set executable output path\n",
-"  --opt-level <0|1|2|3>        Set optimization level (default: 2)\n",
+        "  --opt-level <0|1|2|3>        Set optimization level (default: 2)\n",
         "  --target <triple>            Select a target (host-only in this version)\n",
         "  --app-name <name>            Set application name\n",
         "  --app-version <version>      Set application version metadata\n",

@@ -964,7 +964,6 @@ mod tests {
         assert!(matches!(&program.statements[1], Statement::PrivateAssign { name, value: Expression::Number(2.0) } if name == "second"));
     }
 
-    use super::*;
     #[test]
     fn parses_case_insensitive_print_and_exit() {
         let program = parse("PRINT \"Hello\"; ExIt 3;").unwrap();

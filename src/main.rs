@@ -1505,7 +1505,7 @@ fn execute_statements(
                 *return_value = Some(value);
             }
             parser::Statement::Increment { name, amount } => {
-                let private_key = format!("\\0private:{name}");
+                let private_key = format!("\0private:{name}");
                 let target = if variables.contains_key(&private_key) { &private_key } else { name };
                 if constants.contains(target) {
                     return Err(format!("Cannot modify constant '{name}'"));
@@ -1526,7 +1526,7 @@ fn execute_statements(
                 }
             }
             parser::Statement::CompoundAssign { name, op, value } => {
-                let private_key = format!("\\0private:{name}");
+                let private_key = format!("\0private:{name}");
                 let target = if variables.contains_key(&private_key) { &private_key } else { name };
                 if constants.contains(target) {
                     return Err(format!("Cannot modify constant '{name}'"));
@@ -1575,7 +1575,7 @@ fn execute_statements(
                 value,
                 constant,
             } => {
-                let private_key = format!("\\0private:{name}");
+                let private_key = format!("\0private:{name}");
                 let target = if variables.contains_key(&private_key) { &private_key } else { name };
                 if constants.contains(target) {
                     return Err(format!("Cannot reassign constant '{name}'"));

@@ -222,4 +222,757 @@ intptr_t cs_tcp_connect(const char *host, uint32_t port) {
             connection = candidate;
             break;
         }
-        closesocket(
+        closesocket(candidate);
+    }
+    freeaddrinfo(addresses);
+    return connection == INVALID_SOCKET ? (intptr_t)-1 : (intptr_t)connection;
+}
+
+int32_t cs_tcp_send(intptr_t handle, const char *text) {
+    SOCKET connection = (SOCKET)handle;
+    size_t length = strlen(text);
+    size_t sent = 0;
+    while (sent < length) {
+        size_t remaining = length - sent;
+        int chunk = remaining > 0x7fffffffU ? 0x7fffffff : (int)remaining;
+        int result = send(connection, text + sent, chunk, 0);
+        if (result <= 0) return -1;
+        sent += (size_t)result;
+    }
+    return 0;
+}
+
+char *cs_tcp_receive(intptr_t handle, uint32_t maximum) {
+    char *buffer = (char *)calloc((size_t)maximum + 1, 1);
+    if (buffer == NULL) return NULL;
+    int result = recv((SOCKET)handle, buffer, (int)maximum, 0);
+    if (result == SOCKET_ERROR) {
+        free(buffer);
+        return NULL;
+    }
+    buffer[result] = '\0';
+    return buffer;
+}
+
+intptr_t cs_udp_open(uint32_t port) {
+    if (cs_initialize_winsock() != 0) return (intptr_t)-1;
+    char service[6];
+    snprintf(service, sizeof(service), "%u", (unsigned int)port);
+    struct addrinfo hints;
+    struct addrinfo *addresses = NULL;
+    ZeroMemory(&hints, sizeof(hints));
+    hints.ai_family = AF_INET;
+    hints.ai_socktype = SOCK_DGRAM;
+    hints.ai_protocol = IPPROTO_UDP;
+    hints.ai_flags = AI_PASSIVE;
+    if (getaddrinfo(NULL, service, &hints, &addresses) != 0) return (intptr_t)-1;
+    SOCKET socket_handle = INVALID_SOCKET;
+    for (struct addrinfo *address = addresses; address != NULL; address = address->ai_next) {
+        SOCKET candidate = socket(address->ai_family, address->ai_socktype, address->ai_protocol);
+        if (candidate == INVALID_SOCKET) continue;
+        if (bind(candidate, address->ai_addr, (int)address->ai_addrlen) == 0) {
+            socket_handle = candidate;
+            break;
+        }
+        closesocket(candidate);
+    }
+    freeaddrinfo(addresses);
+    return socket_handle == INVALID_SOCKET ? (intptr_t)-1 : (intptr_t)socket_handle;
+}
+
+int32_t cs_udp_send(intptr_t handle, const char *text, const char *host, uint32_t port) {
+    char service[6];
+    snprintf(service, sizeof(service), "%u", (unsigned int)port);
+    struct addrinfo hints;
+    struct addrinfo *addresses = NULL;
+    ZeroMemory(&hints, sizeof(hints));
+    hints.ai_family = AF_INET;
+    hints.ai_socktype = SOCK_DGRAM;
+    hints.ai_protocol = IPPROTO_UDP;
+    if (getaddrinfo(host, service, &hints, &addresses) != 0) return -1;
+    size_t length = strlen(text);
+    int status = -1;
+    for (struct addrinfo *address = addresses; address != NULL; address = address->ai_next) {
+        int result = sendto((SOCKET)handle, text, (int)length, 0, address->ai_addr, (int)address->ai_addrlen);
+        if (result >= 0 && (size_t)result == length) {
+            status = 0;
+            break;
+        }
+    }
+    freeaddrinfo(addresses);
+    return status;
+}
+
+char *cs_udp_receive(intptr_t handle, uint32_t maximum) {
+    char *buffer = (char *)calloc((size_t)maximum + 1, 1);
+    if (buffer == NULL) return NULL;
+    int result = recvfrom((SOCKET)handle, buffer, (int)maximum, 0, NULL, NULL);
+    if (result == SOCKET_ERROR) {
+        free(buffer);
+        return NULL;
+    }
+    buffer[result] = '\0';
+    return buffer;
+}
+
+int32_t cs_tcp_close(intptr_t handle) {
+    return closesocket((SOCKET)handle) == 0 ? 0 : -1;
+}
+
+intptr_t cs_process_start(const char *path) {
+    STARTUPINFOA startup;
+    PROCESS_INFORMATION process;
+    ZeroMemory(&startup, sizeof(startup));
+    ZeroMemory(&process, sizeof(process));
+    startup.cb = sizeof(startup);
+    if (!CreateProcessA(path, NULL, NULL, NULL, FALSE, 0, NULL, NULL, &startup, &process)) {
+        return (intptr_t)-1;
+    }
+    CloseHandle(process.hThread);
+    return (intptr_t)process.hProcess;
+}
+
+int32_t cs_process_wait(intptr_t handle) {
+    DWORD exit_code = 0;
+    HANDLE process = (HANDLE)handle;
+    if (WaitForSingleObject(process, INFINITE) != WAIT_OBJECT_0 || !GetExitCodeProcess(process, &exit_code)) {
+        return -1;
+    }
+    CloseHandle(process);
+    return (int32_t)exit_code;
+}
+
+int32_t cs_process_kill(intptr_t handle) {
+    return TerminateProcess((HANDLE)handle, 1) ? 0 : -1;
+}
+#else
+extern char **environ;
+
+intptr_t cs_tcp_connect(const char *host, uint32_t port) {
+    char service[6];
+    snprintf(service, sizeof(service), "%u", (unsigned int)port);
+    struct addrinfo hints;
+    struct addrinfo *addresses = NULL;
+    memset(&hints, 0, sizeof(hints));
+    hints.ai_family = AF_UNSPEC;
+    hints.ai_socktype = SOCK_STREAM;
+    hints.ai_protocol = IPPROTO_TCP;
+    if (getaddrinfo(host, service, &hints, &addresses) != 0) return (intptr_t)-1;
+    int connection = -1;
+    for (struct addrinfo *address = addresses; address != NULL; address = address->ai_next) {
+        int candidate = socket(address->ai_family, address->ai_socktype, address->ai_protocol);
+        if (candidate < 0) continue;
+#ifdef SO_NOSIGPIPE
+        int enabled = 1;
+        setsockopt(candidate, SOL_SOCKET, SO_NOSIGPIPE, &enabled, sizeof(enabled));
+#endif
+        if (connect(candidate, address->ai_addr, address->ai_addrlen) == 0) {
+            connection = candidate;
+            break;
+        }
+        close(candidate);
+    }
+    freeaddrinfo(addresses);
+    return (intptr_t)connection;
+}
+
+int32_t cs_tcp_send(intptr_t handle, const char *text) {
+    int connection = (int)handle;
+    size_t length = strlen(text);
+    size_t sent = 0;
+    while (sent < length) {
+#ifdef MSG_NOSIGNAL
+        ssize_t result = send(connection, text + sent, length - sent, MSG_NOSIGNAL);
+#else
+        ssize_t result = send(connection, text + sent, length - sent, 0);
+#endif
+        if (result < 0 && errno == EINTR) continue;
+        if (result <= 0) return -1;
+        sent += (size_t)result;
+    }
+    return 0;
+}
+
+char *cs_tcp_receive(intptr_t handle, uint32_t maximum) {
+    char *buffer = (char *)calloc((size_t)maximum + 1, 1);
+    if (buffer == NULL) return NULL;
+    ssize_t result;
+    do {
+        result = recv((int)handle, buffer, (size_t)maximum, 0);
+    } while (result < 0 && errno == EINTR);
+    if (result < 0) {
+        free(buffer);
+        return NULL;
+    }
+    buffer[result] = '\0';
+    return buffer;
+}
+
+intptr_t cs_udp_open(uint32_t port) {
+    char service[6];
+    snprintf(service, sizeof(service), "%u", (unsigned int)port);
+    struct addrinfo hints;
+    struct addrinfo *addresses = NULL;
+    memset(&hints, 0, sizeof(hints));
+    hints.ai_family = AF_INET;
+    hints.ai_socktype = SOCK_DGRAM;
+    hints.ai_protocol = IPPROTO_UDP;
+    hints.ai_flags = AI_PASSIVE;
+    if (getaddrinfo(NULL, service, &hints, &addresses) != 0) return (intptr_t)-1;
+    int socket_handle = -1;
+    for (struct addrinfo *address = addresses; address != NULL; address = address->ai_next) {
+        int candidate = socket(address->ai_family, address->ai_socktype, address->ai_protocol);
+        if (candidate < 0) continue;
+        if (bind(candidate, address->ai_addr, address->ai_addrlen) == 0) {
+            socket_handle = candidate;
+            break;
+        }
+        close(candidate);
+    }
+    freeaddrinfo(addresses);
+    return (intptr_t)socket_handle;
+}
+
+int32_t cs_udp_send(intptr_t handle, const char *text, const char *host, uint32_t port) {
+    char service[6];
+    snprintf(service, sizeof(service), "%u", (unsigned int)port);
+    struct addrinfo hints;
+    struct addrinfo *addresses = NULL;
+    memset(&hints, 0, sizeof(hints));
+    hints.ai_family = AF_INET;
+    hints.ai_socktype = SOCK_DGRAM;
+    hints.ai_protocol = IPPROTO_UDP;
+    if (getaddrinfo(host, service, &hints, &addresses) != 0) return -1;
+    size_t length = strlen(text);
+    int status = -1;
+    for (struct addrinfo *address = addresses; address != NULL; address = address->ai_next) {
+        ssize_t result = sendto((int)handle, text, length, 0, address->ai_addr, address->ai_addrlen);
+        if (result >= 0 && (size_t)result == length) {
+            status = 0;
+            break;
+        }
+    }
+    freeaddrinfo(addresses);
+    return status;
+}
+
+char *cs_udp_receive(intptr_t handle, uint32_t maximum) {
+    char *buffer = (char *)calloc((size_t)maximum + 1, 1);
+    if (buffer == NULL) return NULL;
+    ssize_t result;
+    do {
+        result = recvfrom((int)handle, buffer, (size_t)maximum, 0, NULL, NULL);
+    } while (result < 0 && errno == EINTR);
+    if (result < 0) {
+        free(buffer);
+        return NULL;
+    }
+    buffer[result] = '\0';
+    return buffer;
+}
+
+int32_t cs_tcp_close(intptr_t handle) {
+    return close((int)handle) == 0 ? 0 : -1;
+}
+
+intptr_t cs_process_start(const char *path) {
+    pid_t child = -1;
+    char *const arguments[] = {(char *)path, NULL};
+    if (posix_spawnp(&child, path, NULL, NULL, arguments, environ) != 0) {
+        return (intptr_t)-1;
+    }
+    return (intptr_t)child;
+}
+
+int32_t cs_process_wait(intptr_t handle) {
+    int status = 0;
+    if (waitpid((pid_t)handle, &status, 0) < 0) {
+        return -1;
+}
+    if (WIFEXITED(status)) {
+        return WEXITSTATUS(status);
+    }
+    if (WIFSIGNALED(status)) {
+        return 128 + WTERMSIG(status);
+    }
+    return -1;
+}
+
+int32_t cs_process_kill(intptr_t handle) {
+    return kill((pid_t)handle, SIGTERM);
+}
+#endif
+
+
+static char *cs_duplicate_text(const char *text) {
+    size_t length = strlen(text);
+    char *copy = (char *)malloc(length + 1);
+    if (copy != NULL) memcpy(copy, text, length + 1);
+    return copy;
+}
+
+#ifndef _WIN32
+static speed_t cs_serial_speed(unsigned int baud) {
+    switch (baud) {
+        case 50: return B50; case 75: return B75; case 110: return B110;
+        case 300: return B300; case 600: return B600; case 1200: return B1200;
+        case 2400: return B2400; case 4800: return B4800; case 9600: return B9600;
+        case 19200: return B19200; case 38400: return B38400;
+#ifdef B57600
+        case 57600: return B57600;
+#endif
+#ifdef B115200
+        case 115200: return B115200;
+#endif
+#ifdef B230400
+        case 230400: return B230400;
+#endif
+        default: return 0;
+    }
+}
+
+static volatile sig_atomic_t cs_received_signal = 0;
+static void cs_signal_handler(int signal_number) { cs_received_signal = signal_number; }
+
+static int cs_signal_number(const char *name) {
+    if (strcmp(name, "interrupt") == 0 || strcmp(name, "int") == 0) return SIGINT;
+    if (strcmp(name, "terminate") == 0 || strcmp(name, "term") == 0) return SIGTERM;
+#ifdef SIGHUP
+    if (strcmp(name, "hangup") == 0 || strcmp(name, "hup") == 0) return SIGHUP;
+#endif
+    return 0;
+}
+#else
+static volatile LONG cs_console_signal_received = 0;
+static BOOL WINAPI cs_console_signal_handler(DWORD event) {
+    if (event == CTRL_C_EVENT || event == CTRL_BREAK_EVENT || event == CTRL_CLOSE_EVENT) {
+        InterlockedExchange(&cs_console_signal_received, (LONG)event);
+        return TRUE;
+    }
+    return FALSE;
+}
+
+static DWORD cs_serial_speed(unsigned int baud) { return (DWORD)baud; }
+#endif
+
+
+static char *cs_list_input(const char *packed_choices) {
+    if (packed_choices == NULL || packed_choices[0] == '\0') return NULL;
+    size_t packed_length = strlen(packed_choices);
+    size_t count = 1;
+    for (size_t index = 0; index < packed_length; index++) {
+        if ((unsigned char)packed_choices[index] == 0x1f) count++;
+    }
+    char *storage = (char *)malloc(packed_length + 1);
+    const char **choices = (const char **)calloc(count, sizeof(char *));
+    if (storage == NULL || choices == NULL) {
+        free(storage);
+        free(choices);
+        return NULL;
+    }
+    memcpy(storage, packed_choices, packed_length + 1);
+    size_t option = 0;
+    choices[option++] = storage;
+    for (size_t index = 0; index < packed_length; index++) {
+        if ((unsigned char)storage[index] == 0x1f) {
+            storage[index] = '\0';
+            if (storage[index + 1] == '\0') {
+                free(storage);
+                free(choices);
+                return NULL;
+            }
+            choices[option++] = storage + index + 1;
+        }
+    }
+    for (size_t index = 0; index < count; index++) {
+        if (choices[index][0] == '\0') {
+            free(storage);
+            free(choices);
+            return NULL;
+        }
+    }
+
+    size_t selected = 0;
+    int interactive = 0;
+#ifdef _WIN32
+    HANDLE input = GetStdHandle(STD_INPUT_HANDLE);
+    DWORD mode = 0;
+    interactive = input != INVALID_HANDLE_VALUE && GetConsoleMode(input, &mode);
+#else
+    struct termios original;
+    interactive = isatty(STDIN_FILENO) && tcgetattr(STDIN_FILENO, &original) == 0;
+#endif
+    if (!interactive) {
+        for (size_t index = 0; index < count; index++)
+            printf("%zu) %s\n", index + 1, choices[index]);
+        printf("Choose an option (1-%zu): ", count);
+        fflush(stdout);
+        char line[32];
+        if (fgets(line, sizeof(line), stdin) == NULL) {
+            free(storage);
+            free(choices);
+            return NULL;
+        }
+        char *end = NULL;
+        unsigned long number = strtoul(line, &end, 10);
+        if (end == line || number < 1 || number > count) {
+            free(storage);
+            free(choices);
+            return NULL;
+        }
+        selected = (size_t)number - 1;
+    } else {
+#ifdef _WIN32
+        for (;;) {
+            for (size_t index = 0; index < count; index++) {
+                printf("\r\x1b[2K");
+                if (index == selected) printf("\x1b[7m > %s \x1b[0m", choices[index]);
+                else printf("   %s", choices[index]);
+                putchar('\n');
+            }
+            printf("\x1b[%zuA", count);
+            fflush(stdout);
+            int key = _getch();
+            if (key == 13) break;
+            if (key == 0 || key == 224) {
+                key = _getch();
+                if (key == 72 && selected > 0) selected--;
+                else if (key == 80 && selected + 1 < count) selected++;
+            }
+        }
+        printf("\x1b[%zuB\n", count);
+#else
+        struct termios raw = original;
+        raw.c_lflag &= (tcflag_t)~(ICANON | ECHO);
+        raw.c_cc[VMIN] = 1;
+        raw.c_cc[VTIME] = 0;
+        if (tcsetattr(STDIN_FILENO, TCSANOW, &raw) != 0) {
+            free(storage);
+            free(choices);
+            return NULL;
+        }
+        for (;;) {
+            for (size_t index = 0; index < count; index++) {
+                printf("\r\x1b[2K");
+                if (index == selected) printf("\x1b[7m > %s \x1b[0m", choices[index]);
+                else printf("   %s", choices[index]);
+                putchar('\n');
+            }
+            printf("\x1b[%zuA", count);
+            fflush(stdout);
+            unsigned char key = 0;
+            if (read(STDIN_FILENO, &key, 1) != 1) break;
+            if (key == '\n' || key == '\r') break;
+            if (key == 27) {
+                unsigned char sequence[2];
+                if (read(STDIN_FILENO, &sequence[0], 1) == 1 && sequence[0] == '[' &&
+                    read(STDIN_FILENO, &sequence[1], 1) == 1) {
+                    if (sequence[1] == 'A' && selected > 0) selected--;
+                    else if (sequence[1] == 'B' && selected + 1 < count) selected++;
+                }
+            }
+        }
+        tcsetattr(STDIN_FILENO, TCSANOW, &original);
+        printf("\x1b[%zuB\n", count);
+#endif
+    }
+    char *result = cs_duplicate_text(choices[selected]);
+    free(storage);
+    free(choices);
+    return result;
+}
+
+char *cs_native_call(uint32_t operation, const char *argument1, const char *argument2, const char *argument3) {
+    if (operation == 9) {
+        return cs_list_input(argument1);
+    }
+    if (operation == 12) {
+        if (cs_write_styled(stdout, argument1) != 0 || fputs(" ", stdout) == EOF || fflush(stdout) != 0) return NULL;
+        return cs_stdin_read();
+    }
+    if (operation == 13) {
+        if (cs_isatty(cs_stdout_fd()) && fputs("\x1b[2J\x1b[H", stdout) == EOF) return NULL;
+        return cs_duplicate_text("");
+    }
+    if (operation == 10) {
+        if (cs_isatty(cs_stdout_fd()) && fputs("\x1b[2J\x1b[H", stdout) == EOF) return NULL;
+        return cs_duplicate_text(argument1);
+    }
+
+    if (operation == 1) {
+#ifdef _WIN32
+        SYSTEM_INFO info;
+        char hostname[MAX_COMPUTERNAME_LENGTH + 1] = "unknown";
+        DWORD hostname_length = (DWORD)sizeof(hostname);
+        GetNativeSystemInfo(&info);
+        GetComputerNameA(hostname, &hostname_length);
+        char output[512];
+        snprintf(output, sizeof(output), "OS: Windows\nArchitecture: %s\nProcessors: %lu\nComputer: %s",
+                 info.wProcessorArchitecture == PROCESSOR_ARCHITECTURE_AMD64 ? "x64" :
+                 info.wProcessorArchitecture == PROCESSOR_ARCHITECTURE_ARM64 ? "ARM64" : "x86",
+                 (unsigned long)info.dwNumberOfProcessors, hostname);
+        return cs_duplicate_text(output);
+#else
+        struct utsname info;
+        if (uname(&info) != 0) return NULL;
+        char output[1024];
+        long processors = sysconf(_SC_NPROCESSORS_ONLN);
+        snprintf(output, sizeof(output), "OS: %s\nRelease: %s\nVersion: %s\nArchitecture: %s\nProcessors: %ld\nHostname: %s",
+                 info.sysname, info.release, info.version, info.machine, processors > 0 ? processors : 0L, info.nodename);
+        return cs_duplicate_text(output);
+#endif
+    }
+
+    if (operation == 2) {
+#ifdef _WIN32
+        CONSOLE_SCREEN_BUFFER_INFO info;
+        HANDLE output = GetStdHandle(STD_OUTPUT_HANDLE);
+        char result[256];
+        if (output == INVALID_HANDLE_VALUE || !GetConsoleScreenBufferInfo(output, &info))
+            return cs_duplicate_text("interactive: false\ncolumns: 0\nrows: 0");
+        snprintf(result, sizeof(result), "interactive: true\ncolumns: %d\nrows: %d",
+                 (int)(info.srWindow.Right - info.srWindow.Left + 1),
+                 (int)(info.srWindow.Bottom - info.srWindow.Top + 1));
+        return cs_duplicate_text(result);
+#else
+        struct winsize size;
+        char result[512];
+        int interactive = isatty(STDOUT_FILENO);
+        memset(&size, 0, sizeof(size));
+        if (ioctl(STDOUT_FILENO, TIOCGWINSZ, &size) != 0) memset(&size, 0, sizeof(size));
+        snprintf(result, sizeof(result), "interactive: %s\ncolumns: %u\nrows: %u\nTERM: %s",
+                 interactive ? "true" : "false", (unsigned int)size.ws_col,
+                 (unsigned int)size.ws_row, getenv("TERM") != NULL ? getenv("TERM") : "");
+        return cs_duplicate_text(result);
+#endif
+    }
+
+    if (operation == 3) {
+#ifdef _WIN32
+        HANDLE directory = CreateFileA(argument1, FILE_LIST_DIRECTORY,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
+            FILE_FLAG_BACKUP_SEMANTICS, NULL);
+        if (directory == INVALID_HANDLE_VALUE) return NULL;
+        unsigned char buffer[4096];
+        DWORD received = 0;
+        BOOL ok = ReadDirectoryChangesW(directory, buffer, sizeof(buffer), TRUE,
+            FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME | FILE_NOTIFY_CHANGE_SIZE |
+            FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_CREATION,
+            &received, NULL, NULL);
+        CloseHandle(directory);
+        if (!ok || received == 0) return NULL;
+        FILE_NOTIFY_INFORMATION *event = (FILE_NOTIFY_INFORMATION *)buffer;
+        const char *kind = event->Action == FILE_ACTION_ADDED ? "created" :
+            event->Action == FILE_ACTION_REMOVED ? "deleted" :
+            event->Action == FILE_ACTION_RENAMED_OLD_NAME || event->Action == FILE_ACTION_RENAMED_NEW_NAME ? "renamed" : "modified";
+        return cs_duplicate_text(kind);
+#elif defined(__APPLE__)
+        int directory = open(argument1, O_RDONLY);
+        if (directory < 0) return NULL;
+        int watcher = kqueue();
+        if (watcher < 0) { close(directory); return NULL; }
+        struct kevent change;
+        EV_SET(&change, (uintptr_t)directory, EVFILT_VNODE, EV_ADD | EV_CLEAR,
+               NOTE_WRITE | NOTE_DELETE | NOTE_RENAME | NOTE_ATTRIB, 0, NULL);
+        if (kevent(watcher, &change, 1, NULL, 0, NULL) < 0) {
+            close(watcher); close(directory); return NULL;
+        }
+        struct kevent event;
+        int count;
+        do { count = kevent(watcher, NULL, 0, &event, 1, NULL); } while (count < 0 && errno == EINTR);
+        close(watcher);
+        close(directory);
+        if (count <= 0) return NULL;
+        const char *kind = (event.fflags & NOTE_DELETE) ? "deleted" :
+            (event.fflags & NOTE_RENAME) ? "renamed" : "modified";
+        return cs_duplicate_text(kind);
+#elif defined(__linux__)
+        int watcher = inotify_init1(0);
+        if (watcher < 0) return NULL;
+        int watch = inotify_add_watch(watcher, argument1, IN_CREATE | IN_MODIFY | IN_DELETE | IN_MOVED_FROM | IN_MOVED_TO | IN_ATTRIB);
+        if (watch < 0) { close(watcher); return NULL; }
+        unsigned char buffer[sizeof(struct inotify_event) + NAME_MAX + 1];
+        ssize_t count;
+        do { count = read(watcher, buffer, sizeof(buffer)); } while (count < 0 && errno == EINTR);
+        inotify_rm_watch(watcher, watch);
+        close(watcher);
+        if (count < (ssize_t)sizeof(struct inotify_event)) return NULL;
+        struct inotify_event *event = (struct inotify_event *)buffer;
+        const char *kind = (event->mask & (IN_DELETE | IN_MOVED_FROM)) ? "deleted" :
+            (event->mask & (IN_CREATE | IN_MOVED_TO)) ? "created" : "modified";
+        return cs_duplicate_text(kind);
+#else
+        return NULL;
+#endif
+    }
+
+    if (operation == 4 || operation == 5) {
+        char *end = NULL;
+        unsigned long baud = strtoul(argument2, &end, 10);
+        if (end == argument2 || *end != '\0' || baud == 0) return NULL;
+        unsigned long maximum = 0;
+        if (operation == 4) {
+            maximum = strtoul(argument3, &end, 10);
+            if (end == argument3 || *end != '\0' || maximum == 0 || maximum > 1048576UL) return NULL;
+        }
+#ifdef _WIN32
+        HANDLE port = CreateFileA(argument1, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL);
+        if (port == INVALID_HANDLE_VALUE) return NULL;
+        DCB settings;
+        ZeroMemory(&settings, sizeof(settings)); settings.DCBlength = sizeof(settings);
+        if (!GetCommState(port, &settings)) { CloseHandle(port); return NULL; }
+        settings.BaudRate = cs_serial_speed((unsigned int)baud);
+        settings.ByteSize = 8; settings.Parity = NOPARITY; settings.StopBits = ONESTOPBIT;
+        if (!SetCommState(port, &settings)) { CloseHandle(port); return NULL; }
+        if (operation == 5) {
+            DWORD written = 0; BOOL ok = WriteFile(port, argument3, (DWORD)strlen(argument3), &written, NULL);
+            CloseHandle(port);
+            return ok && written == strlen(argument3) ? cs_duplicate_text("written") : NULL;
+        }
+        char *data = (char *)calloc(maximum + 1, 1); if (data == NULL) { CloseHandle(port); return NULL; }
+        DWORD received = 0; BOOL ok = ReadFile(port, data, (DWORD)maximum, &received, NULL);
+        CloseHandle(port); if (!ok) { free(data); return NULL; } data[received] = '\0'; return data;
+#else
+        speed_t speed = cs_serial_speed((unsigned int)baud);
+        if (speed == 0) return NULL;
+        int port = open(argument1, O_RDWR | O_NOCTTY);
+        if (port < 0) return NULL;
+        struct termios settings;
+        if (tcgetattr(port, &settings) != 0) { close(port); return NULL; }
+        settings.c_iflag = 0; settings.c_oflag = 0; settings.c_lflag = 0;
+        settings.c_cflag &= ~(CSIZE | PARENB | CSTOPB); settings.c_cflag |= CS8 | CLOCAL | CREAD;
+        cfsetispeed(&settings, speed); cfsetospeed(&settings, speed);
+        settings.c_cc[VMIN] = 0; settings.c_cc[VTIME] = 10;
+        if (tcsetattr(port, TCSANOW, &settings) != 0) { close(port); return NULL; }
+        if (operation == 5) {
+            size_t length = strlen(argument3), sent = 0;
+            while (sent < length) { ssize_t amount = write(port, argument3 + sent, length - sent); if (amount < 0 && errno == EINTR) continue; if (amount <= 0) { close(port); return NULL; } sent += (size_t)amount; }
+            close(port); return cs_duplicate_text("written");
+        }
+        char *data = (char *)calloc(maximum + 1, 1); if (data == NULL) { close(port); return NULL; }
+        ssize_t received; do { received = read(port, data, maximum); } while (received < 0 && errno == EINTR);
+        close(port); if (received < 0) { free(data); return NULL; } data[received] = '\0'; return data;
+#endif
+    }
+
+    if (operation == 6) {
+#ifdef _WIN32
+        BLUETOOTH_DEVICE_SEARCH_PARAMS search;
+        BLUETOOTH_DEVICE_INFO device;
+        ZeroMemory(&search, sizeof(search)); search.dwSize = sizeof(search);
+        search.fReturnAuthenticated = TRUE; search.fReturnRemembered = TRUE;
+        search.fReturnUnknown = TRUE; search.fReturnConnected = TRUE;
+        search.fIssueInquiry = TRUE; search.cTimeoutMultiplier = 2;
+        ZeroMemory(&device, sizeof(device)); device.dwSize = sizeof(device);
+        HBLUETOOTH_DEVICE_FIND found = BluetoothFindFirstDevice(&search, &device);
+        char *result = (char *)calloc(16384, 1); if (result == NULL) return NULL;
+        if (found == NULL) return result;
+        do {
+            char line[512];
+            char device_name[256] = "";
+            WideCharToMultiByte(CP_UTF8, 0, device.szName, -1, device_name, (int)sizeof(device_name), NULL, NULL);
+            snprintf(line, sizeof(line), "%s (%02X:%02X:%02X:%02X:%02X:%02X)\n", device_name,
+                     device.Address.rgBytes[5], device.Address.rgBytes[4], device.Address.rgBytes[3],
+                     device.Address.rgBytes[2], device.Address.rgBytes[1], device.Address.rgBytes[0]);
+            if (strlen(result) + strlen(line) + 1 < 16384) strcat(result, line);
+            ZeroMemory(&device, sizeof(device)); device.dwSize = sizeof(device);
+        } while (BluetoothFindNextDevice(found, &device));
+        BluetoothFindDeviceClose(found); return result;
+#elif defined(__APPLE__)
+        FILE *devices = popen("system_profiler SPBluetoothDataType -detailLevel mini 2>/dev/null", "r");
+        if (devices == NULL) return NULL;
+        char *result = (char *)calloc(16384, 1); if (result == NULL) { pclose(devices); return NULL; }
+        size_t used = 0;
+        while (used < 16000 && fgets(result + used, (int)(16384 - used), devices) != NULL) used = strlen(result);
+        int status = pclose(devices);
+        if (status != 0 && used == 0) { free(result); return NULL; }
+        return result;
+#else
+        FILE *devices = popen("bluetoothctl --timeout 8 scan on >/dev/null 2>&1; bluetoothctl devices", "r");
+        if (devices == NULL) return NULL;
+        char *result = (char *)calloc(16384, 1); if (result == NULL) { pclose(devices); return NULL; }
+        size_t used = 0;
+        while (used < 16000 && fgets(result + used, (int)(16384 - used), devices) != NULL) used = strlen(result);
+        int status = pclose(devices);
+        if (status != 0 && used == 0) { free(result); return NULL; }
+        return result;
+#endif
+    }
+
+    if (operation == 8) {
+#ifdef _WIN32
+        char compact_address[13];
+        size_t address_length = 0;
+        for (const char *character = argument1; *character != '\0'; character++) {
+            if (*character == ':' || *character == '-') continue;
+            if (!isxdigit((unsigned char)*character) || address_length >= 12) return NULL;
+            compact_address[address_length++] = *character;
+        }
+        compact_address[address_length] = '\0';
+        if (address_length != 12) return NULL;
+        BLUETOOTH_ADDRESS requested_address;
+        ZeroMemory(&requested_address, sizeof(requested_address));
+        for (size_t byte = 0; byte < 6; byte++) {
+            char pair[3] = {compact_address[byte * 2], compact_address[byte * 2 + 1], '\0'};
+            requested_address.rgBytes[5 - byte] = (BYTE)strtoul(pair, NULL, 16);
+        }
+        BLUETOOTH_DEVICE_SEARCH_PARAMS search;
+        BLUETOOTH_DEVICE_INFO device;
+        ZeroMemory(&search, sizeof(search)); search.dwSize = sizeof(search);
+        search.fReturnAuthenticated = TRUE; search.fReturnRemembered = TRUE;
+        search.fReturnUnknown = TRUE; search.fReturnConnected = TRUE;
+        ZeroMemory(&device, sizeof(device)); device.dwSize = sizeof(device);
+        HBLUETOOTH_DEVICE_FIND found = BluetoothFindFirstDevice(&search, &device);
+        if (found == NULL) return NULL;
+        DWORD status = ERROR_NOT_FOUND;
+        do {
+            if (device.Address.ullLong == requested_address.ullLong) {
+                status = BluetoothAuthenticateDevice(NULL, NULL, &device, NULL, MITMProtectionNotRequired);
+                break;
+            }
+            ZeroMemory(&device, sizeof(device)); device.dwSize = sizeof(device);
+        } while (BluetoothFindNextDevice(found, &device));
+        BluetoothFindDeviceClose(found);
+        return status == ERROR_SUCCESS ? cs_duplicate_text("paired") : NULL;
+#elif defined(__APPLE__)
+        (void)argument1;
+        return NULL;
+#else
+        pid_t child = -1;
+        char *const arguments[] = {"bluetoothctl", "pair", (char *)argument1, NULL};
+        if (posix_spawnp(&child, "bluetoothctl", NULL, NULL, arguments, environ) != 0) return NULL;
+        int status = 0;
+        if (waitpid(child, &status, 0) < 0 || !WIFEXITED(status) || WEXITSTATUS(status) != 0) return NULL;
+        return cs_duplicate_text("paired");
+#endif
+    }
+
+    if (operation == 7) {
+#ifdef _WIN32
+        if (strcmp(argument1, "interrupt") != 0 && strcmp(argument1, "break") != 0) return NULL;
+        if (!SetConsoleCtrlHandler(cs_console_signal_handler, TRUE)) return NULL;
+        InterlockedExchange(&cs_console_signal_received, 0);
+        while (InterlockedCompareExchange(&cs_console_signal_received, 0, 0) == 0) Sleep(100);
+        SetConsoleCtrlHandler(cs_console_signal_handler, FALSE);
+        return cs_duplicate_text(argument1);
+#else
+        int signal_number = cs_signal_number(argument1);
+        if (signal_number == 0) return NULL;
+        struct sigaction action;
+        sigset_t blocked_signals, previous_mask, wait_mask;
+        sigemptyset(&blocked_signals); sigaddset(&blocked_signals, signal_number);
+        if (sigprocmask(SIG_BLOCK, &blocked_signals, &previous_mask) != 0) return NULL;
+        memset(&action, 0, sizeof(action)); action.sa_handler = cs_signal_handler; sigemptyset(&action.sa_mask);
+        if (sigaction(signal_number, &action, NULL) != 0) {
+            sigprocmask(SIG_SETMASK, &previous_mask, NULL);
+            return NULL;
+        }
+        cs_received_signal = 0;
+        wait_mask = previous_mask; sigdelset(&wait_mask, signal_number);
+        while (cs_received_signal == 0) sigsuspend(&wait_mask);
+        sigprocmask(SIG_SETMASK, &previous_mask, NULL);
+        return cs_duplicate_text(argument1);
+#endif
+    }
+    return NULL;
+}

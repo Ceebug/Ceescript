@@ -288,4 +288,683 @@ remainder = 10 % 3;
 ```cs
 score = 10;
 score += 5;
-sc
+score -= 2;
+score++;
+score--;
+```
+
+These update the existing variable.
+
+### 7.3 Comparisons
+
+| Operator | Meaning |
+|---|---|
+| `=` | Equal |
+| `!=` | Not equal |
+| `>` | Greater than |
+| `<` | Less than |
+| `>=` or `=>` | Greater than or equal |
+| `<=` or `=<` | Less than or equal |
+
+A single `=` is used for equality comparisons. Variable assignment also uses `=` when it appears as a statement.
+
+```cs
+if score = 10 {
+    print "Score is ten";
+}
+
+if score => 5 {
+    print "Score is at least five";
+}
+```
+
+### 7.4 Boolean operators
+
+Use `|` or `or` for logical OR. Use `&` or `and` for logical AND.
+
+```cs
+if loggedIn = true and hasPermission = true {
+    print "Access granted";
+}
+
+if mode = "easy" | mode = "normal" {
+print "Supported mode";
+}
+```
+
+Conditions must evaluate to the Boolean values `true` or `false`. Other values are not implicitly treated as true or false.
+
+## 8. Conditional statements
+
+### 8.1 If
+
+```cs
+if score >= 10 {
+    print "You reached ten points";
+}
+```
+
+The block runs only when its condition evaluates to `true`.
+
+### 8.2 Else
+
+```cs
+if connected = true {
+    print "Connected";
+} else {
+    print "Not connected";
+}
+```
+
+### 8.3 Else-if and elif
+
+`elif` and `else if` are interchangeable:
+
+```cs
+if score >= 90 {
+    print "Excellent";
+} elif score >= 70 {
+    print "Good";
+} else if score >= 50 {
+    print "Pass";
+} else {
+    print "Try again";
+}
+```
+
+Only the first matching branch is executed.
+
+## 9. Loops
+
+### 9.1 While
+
+A `while` loop repeats while its condition is `true`:
+
+```cs
+count = 0;
+while count < 5 {
+    print "Count: (count)";
+    count++;
+}
+```
+
+### 9.2 Break
+
+`break` exits the innermost loop:
+
+```cs
+while true {
+    print "This runs once";
+    break;
+}
+```
+
+### 9.3 Continue
+
+`continue` skips the rest of the current iteration and moves to the next iteration of the innermost loop:
+
+```cs
+count = 0;
+while count < 5 {
+    count++;
+    if count = 3 {
+        continue;
+    }
+    print count;
+}
+```
+
+## 10. Functions
+
+### 10.1 Declaring a function
+
+Functions can be declared with `fn`, `func`, or `function`. These keywords are aliases.
+
+```cs
+fn greet {
+    print "Hello!";
+    exit;
+}
+
+func greetAgain {
+    print "Hello again!";
+    exit;
+}
+
+function showMessage {
+    print "A function";
+    exit;
+}
+```
+
+Function names are global. Two global functions cannot have the same name, and a function cannot share a name with a variable.
+
+### 10.2 Parameters
+
+Write parameter names after the function name:
+
+```cs
+fn add a b {
+    result = a + b;
+    return result;
+    exit;
+}
+```
+
+### 10.3 Calling functions
+
+When a function takes multiple arguments, use parentheses and separate arguments with spaces:
+
+```cs
+answer = add(5 10);
+```
+
+When a function takes exactly one argument, parentheses may be omitted:
+
+```cs
+fn greet name {
+    print "Hello, (name)!";
+    exit;
+}
+
+greet "Ceebug";
+```
+
+Extra arguments beyond the function's declared parameters are ignored. Omitted parameters receive `null`, so a function can check for missing values and handle them in its own code.
+
+### 10.4 Return and exit
+
+`return` sets the value returned by a function. It does **not** stop execution of the function. Use `exit` to leave the function.
+
+```cs
+fn getAnswer {
+    return 42;
+    exit;
+}
+
+answer = getAnswer();
+```
+
+A function cannot return multiple times in a row. Put the desired return before the `exit` that ends the function.
+
+### 10.5 Function aliases
+
+Create another name for a function with `function alias`:
+
+```cs
+function alias sayHello = greet;
+sayHello;
+```
+
+The alias refers to the original function. Imported functions are not renamed by an import declaration; define an alias separately if another name is needed.
+
+## 11. Imports and multiple files
+
+Use `from` to import a function or variable from a file. Paths are resolved from the project root.
+
+```cs
+from "lib/math.cs" import add;
+from "lib/constants.cs" import maxPlayers;
+```
+
+Use `*` to import all importable functions and variables from a file:
+
+```cs
+from "lib/tools.cs" import *;
+```
+
+An imported function or variable keeps its original name. Import statements do not rename imported names.
+
+If an imported name conflicts with a name in the importing file, the conflict is raised through the importing file's `onError` handler.
+
+Root-level `pvar` variables are private to their source file and are not imported. Public/private and constant/mutable access rules remain those of the original declaration.
+
+## 12. Arrays
+
+Arrays use JSON array syntax:
+
+```cs
+numbers = [1, 2, 3, 4];
+mixed = ["text", 12, true, null, [1, 2]];
+```
+
+Array values and nested structure follow JSON rules. Ceescript provides array operations with JavaScript-equivalent behaviour.
+
+| Operation | Purpose |
+|---|---|
+| `push(value)` | Add a value to the end |
+| `pop()` | Remove and return the final value |
+| `shift()` | Remove and return the first value |
+| `unshift(value)` | Add a value to the beginning |
+| `slice(start, end)` | Return a selected portion |
+| `splice(start, count, ...values)` | Remove and/or insert values |
+| `includes(value)` | Check whether a value exists |
+| `indexOf(value)` | Find the first matching index |
+| `length()` | Get the number of elements |
+
+Examples:
+
+```cs
+items = ["red", "green"];
+items.push("blue");
+first = items.shift();
+items.unshift("orange");
+hasGreen = items.includes("green");
+greenIndex = items.indexOf("green");
+itemCount = items.length();
+part = items.slice(0, 2);
+items.splice(1, 1, "purple");
+last = items.pop();
+```
+
+## 13. Built-in mathematical functions
+
+Ceescript provides mathematical functions using familiar function-call syntax. The trigonometric family includes `sin` and `asin`, along with corresponding standard trigonometric functions.
+
+```cs
+magnitude = abs(-12);
+sine = sin(angle);
+angle = asin(sine);
+```
+
+Use the arithmetic operators for ordinary calculations and the built-in functions for mathematical operations that need them.
+
+## 14. Type conversions
+
+Convert between supported types with conversion functions named in the form `[source type]to[target type]`. The names follow JavaScript-style conversion naming.
+
+```cs
+textValue = numberToString(42);
+numberValue = stringToNumber("42");
+```
+
+Only supported source/target type pairs can be converted. A conversion that is not supported is an error.
+
+## 15. Filesystem
+
+Filesystem operations are accessed through the `file` namespace:
+
+- `file.read`
+- `file.write`
+- `file.create`
+- `file.delete`
+- `file.rename`
+
+Filesystem operations are function calls, so their arguments use parentheses (`()`), not square brackets (`[]`). Arguments are separated by spaces, matching the language's function-call syntax.
+
+Paths are relative to the directory from which the program was executed. Absolute paths are also supported. Because `/` is the string escape character, write each literal slash as `//` inside a string; for example, use `"C://folder//file.txt"` or `"//folder//file.txt"` for absolute paths.
+
+### 15.1 Read
+
+`file.read` reads a text file at executable runtime and returns its contents as a string. The file must exist and be readable when the compiled program runs. Binary-file handling and embedded NUL characters are not supported yet.
+
+```cs
+contents = file.read("notes.txt");
+```
+
+The path is resolved relative to the compiled program's current working directory unless it is absolute. A missing or unreadable file causes the compiled program to exit with code `1`.
+
+### 15.2 Write
+
+`file.write(path contents mode)` writes text to a file. The first argument is the path, the second is the text to write, and the third selects what happens to existing content:
+
+- `overwrite` replaces the existing file contents.
+- `append` adds the supplied text to the end of the existing file.
+
+```cs
+file.write("notes.txt" "These are the new notes." overwrite);
+file.write("notes.txt" "\nAnother line." append);
+```
+
+The file is opened when the compiled program runs, not when the compiler is run. The path is resolved relative to the program's current working directory unless it is absolute. If the file cannot be opened, written, or closed successfully, the compiled program exits with code `1`.
+
+### 15.3 Create
+
+`file.create` creates an empty file at the supplied path when the compiled program runs. It exits with code `1` if the file cannot be created:
+
+```cs
+file.create("notes.txt");
+```
+
+### 15.4 Delete
+
+`file.delete` deletes the file at the supplied path when the compiled program runs. It exits with code `1` if the file cannot be deleted:
+
+```cs
+file.delete("old-notes.txt");
+```
+
+### 15.5 Rename
+
+`file.rename` renames or moves a file using its source and destination paths when the compiled program runs. It exits with code `1` if the rename fails:
+
+```cs
+file.rename("notes.txt" "archive/notes.txt");
+```
+
+## 16. Errors, warnings, and information
+
+### 16.1 Raise an error
+
+Use `error` with a message to raise an error:
+
+```cs
+error "The configuration is invalid";
+```
+
+### 16.2 Handle errors
+
+An `onError` block defines the error handler for the file:
+
+```cs
+onError {
+print "An error occurred";
+}
+```
+
+Errors do not have to be caught. By default, an unhandled error is ignored and rethrown. An error raised inside an `onError` handler is sent to the handler again; the program controls how that situation is handled.
+
+An import-name conflict is reported to the importing file's handler.
+
+### 16.3 Warnings
+
+Use `warn()` to raise a warning. An optional `onWarn` block handles warnings:
+
+```cs
+onWarn {
+    print "A warning was raised";
+}
+
+warn("This operation may need attention");
+```
+
+### 16.4 Information messages
+
+Use `info()` to report an informational message:
+
+```cs
+info("Startup complete");
+```
+
+## 17. Program and function termination
+
+### 17.1 Exit
+
+`exit` leaves the current function. At the root level, it ends the program.
+
+```cs
+fn stopWork {
+    exit;
+}
+
+exit;
+```
+
+An optional numeric argument sets the process exit code when the program exits:
+
+```cs
+exit 0;
+```
+
+### 17.2 Exit the entire application
+
+`exitapp` ends the entire application, including when it is called from inside a function:
+
+```cs
+fn abortApplication {
+    exitapp 1;
+}
+
+abortApplication();
+```
+
+## 18. Runtime services
+
+### 18.1 Time
+
+`time.sleep(milliseconds)` pauses the compiled program for the requested number of milliseconds. It runs when the executable runs, blocks the current thread, and does not create another thread.
+
+```cs
+time.sleep(250);
+```
+
+The duration must be a non-negative whole number that fits in a 32-bit unsigned integer.
+
+### 18.2 Environment variables
+
+`env.set(name value)` sets an environment variable for the running program. `env.remove(name)` removes it. These changes affect the compiled program and any child processes it later starts; they do not modify the parent shell's environment.
+
+```cs
+env.set("APP_MODE" "production");
+env.remove("APP_MODE");
+```
+
+Both functions run at executable runtime and end the program with exit code `1` if the operating system reports an error.
+
+`env.get(name)` reads an environment variable when the executable runs and returns its value as a string. If the variable is not set, the program exits with code `1`.
+
+```cs
+mode = env.get("APP_MODE");
+print mode;
+```
+
+### 18.3 Command-line arguments
+
+`args.get(index)` returns a command-line argument as a string. The index is zero-based and excludes the executable name. If the requested argument was not supplied, the program exits with code `1`.
+
+```cs
+filename = args.get(0);
+print filename;
+```
+
+Runtime strings returned by `file.read`, `env.get`, `args.get`, `stdin.read`, `input`, and `listInput` can be printed or used as the contents passed to `file.write`. Runtime-string interpolation and comparisons are not supported yet. A runtime string can also be used as the executable path passed to `process.start`.
+
+### 18.4 Process management
+
+`process.start(path)` launches an executable directly, without invoking a command shell, and returns a process handle. Assign the handle to a variable, then pass it to `process.wait(handle)` to wait for the child to exit or `process.kill(handle)` to request termination.
+
+```cs
+child = process.start("//usr//bin//tool");
+process.wait(child);
+```
+
+The executable path may be a literal string or a runtime string such as the value returned by `args.get`. The initial implementation starts the executable without additional command-line arguments. `process.wait` blocks the current thread and does not expose the child's exit code yet. `process.kill` uses the operating system's process-termination facility. A process handle can only be passed to `process.wait` or `process.kill`.
+
+### 18.5 Console streams
+
+`stdin.read()` reads one line from standard input, excluding the line ending, and returns it as a string. At end-of-input it returns an empty string. `stdout.write(text)` and `stderr.write(text)` write a string to the corresponding output stream without adding a newline.
+
+```cs
+input = stdin.read();
+stdout.write(input);
+stderr.write("An example diagnostic");
+```
+
+These functions run at executable runtime. Runtime strings from `file.read`, `env.get`, `args.get`, and `stdin.read` can be passed to either output function.
+
+### 18.6 TCP networking
+
+`net.tcp.connect(host port)` opens a TCP connection and returns a handle. `net.send(handle text)` sends all of a string, `net.receive(handle maximum)` waits for and returns up to the requested number of bytes, and `net.close(handle)` closes the connection.
+
+```cs
+connection = net.tcp.connect("example.com" 80);
+net.send(connection "GET / HTTP/1.0\r\n\r\n");
+response = net.receive(connection 4096);
+print response;
+net.close(connection);
+```
+
+The port must be from `1` to `65535`; the receive maximum must be from `1` to `16777216`. TCP operations are blocking. A receive may return fewer bytes than requested because TCP is a byte stream, not a message protocol. These initial functions are for text data; embedded NUL bytes and binary-safe buffers are not supported yet.
+
+### 18.7 UDP networking
+
+`net.udp.open(localPort)` opens a UDP socket bound to the requested local port. Port `0` asks the operating system to choose an available port. `net.udp.send(handle text host port)` sends one datagram, and `net.udp.receive(handle maximum)` waits for one datagram and returns its payload. Use `net.close(handle)` to close the socket.
+
+```cs
+socket = net.udp.open(0);
+net.udp.send(socket "hello" "127.0.0.1" 9000);
+message = net.udp.receive(socket 1024);
+print message;
+net.close(socket);
+```
+
+The destination port must be from `1` to `65535`; the receive maximum must be from `1` to `65507`. UDP sockets currently use IPv4. UDP receive returns one datagram and truncates it if it exceeds the requested maximum. These initial functions are for text data; embedded NUL bytes and binary-safe buffers are not supported yet.
+
+### 18.8 Secure random data
+
+`random.secure(byteCount)` obtains cryptographically secure random bytes from the operating system and returns them as lowercase hexadecimal text. The requested byte count must be from `1` to `1048576`; it may be a numeric literal or a runtime string containing a whole-number byte count. The returned string contains twice that many characters.
+
+```cs
+token = random.secure(32);
+print token;
+```
+
+### 18.9 System information
+
+`system.info()` returns operating-system, architecture, processor-count, and host information supported by the current platform.
+
+```cs
+information = system.info();
+print information;
+```
+
+### 18.10 Terminal information
+
+`terminal.info()` returns whether standard output is an interactive terminal and, when available, its column and row dimensions and terminal type.
+
+```cs
+terminal = terminal.info();
+print terminal;
+```
+
+### 18.11 File watching
+
+`file.watch(path)` waits until the specified directory changes and returns an event name such as `created`, `modified`, `deleted`, or `renamed`. This is a blocking operation.
+
+```cs
+event = file.watch(".//config");
+print event;
+```
+
+### 18.12 Serial ports
+
+`serial.read(path, baudRate, maximumBytes)` opens a serial port, configures its baud rate, reads up to the requested number of bytes, and closes it. `serial.write(path, baudRate, contents)` opens the port, writes the supplied text, closes it, and returns `written` on success. Supported baud rates depend on the operating system and device. Reads wait for data for up to approximately one second on POSIX systems. Use a device path such as `//dev//ttyUSB0` on Linux, `//dev//cu.usbserial-*` on macOS, or a COM port such as `COM3` on Windows.
+
+```cs
+received = serial.read("//dev//ttyUSB0" 9600 128);
+print received;
+writeStatus = serial.write("//dev//ttyUSB0" 9600 "hello");
+print writeStatus;
+```
+
+### 18.13 Bluetooth discovery
+
+`bluetooth.scan()` performs a discovery scan and returns the devices reported by the operating system. On Linux, this currently uses BlueZ's `bluetoothctl` command, which must be installed and available on `PATH`. Windows uses the Windows Bluetooth device API. macOS uses `system_profiler` to report Bluetooth devices known to the operating system. The returned text is platform-formatted device information. `bluetooth.pair(address)` requests pairing on Linux and Windows; pairing is not currently implemented on macOS.
+
+```cs
+devices = bluetooth.scan();
+print devices;
+pairStatus = bluetooth.pair("00:11:22:33:44:55");
+print pairStatus;
+```
+
+### 18.14 Signal handling
+
+`signal.wait(name)` installs a handler for a supported process signal and blocks until it is received. Supported names are `interrupt`, `terminate`, and `hangup` on POSIX systems; Windows supports `interrupt` and `break` console events. It returns the name supplied to the function.
+
+```cs
+received = signal.wait("interrupt");
+print received;
+```
+
+## 19. Complete example
+
+```cs
+# A small example using variables, functions, conditions, loops and arrays. #
+
+appName == "Ceescript example";
+items = ["first", "second", "third"];
+
+fn greet name {
+    print "Hello, (name)!";
+    exit;
+}
+
+greet "developer";
+
+count = 0;
+while count < items.length() {
+    print "Item: (items[count])";
+    count++;
+}
+
+if count >= 3 {
+    print "<#73a7ff>All items were displayed.";
+} else {
+    warn("The list was shorter than expected");
+}
+
+exit 0;
+```
+
+## 20. Compiler
+
+Build the compiler from the repository with Rust stable:
+
+```sh
+cargo build --release
+```
+
+Compile a source file:
+
+```sh
+csc hello.cs -o hello
+```
+
+Set the optimization level:
+
+```sh
+csc hello.cs --opt-level 3 -o hello
+```
+
+Set application metadata and an icon:
+
+```sh
+csc hello.cs -o hello \
+    --app-name "My Application" \
+    --app-version 1.0.0 \
+    --app-description "An example Ceescript application" \
+    --app-author "Your Name"
+```
+
+The icon format depends on the operating system:
+
+- Linux: an image file referenced by the generated `.desktop` entry.
+- Windows: `.ico`, embedded into the executable along with native version information.
+- macOS: `.icns`, copied into a generated `.app` bundle.
+
+On Windows, LLVM's `llvm-rc` is used to compile embedded application resources. On macOS, when metadata is supplied, the output is packaged as an `.app` bundle; use `-o MyApp.app` to choose its bundle name. If the output path does not end in `.app`, the compiler adds that extension.
+
+```sh
+# Windows
+csc hello.cs -o hello.exe --app-name "My App" --icon app.ico
+
+# macOS
+csc hello.cs -o MyApp.app --app-name "My App" --icon app.icns
+```
+
+Compiler options:
+
+- `-o`, `--output <path>`: output executable path.
+- `--opt-level <0|1|2|3>`: optimization level (default: `2`).
+- `--target <triple>`: target selection is reserved; compilation currently targets the host platform.
+- `--app-name <name>`: application name.
+- `--app-version <version>`: application version metadata.
+- `--app-description <text>`: application description metadata.
+- `--app-author <name>`: application author metadata.
+- `--icon <path>`: application icon.
+- `-h`, `--help`: show compiler help.
+
+Cargo builds the compiler itself for the current host operating system by default. Run `cargo build --release`, then use `target/release/csc` (or `target\release\csc.exe` on Windows).
+
+The Ceescript compiler produces a native program for its host platform. Linux metadata creates a `.desktop` entry beside the executable. Windows metadata and `.ico` icons are embedded in the `.exe` using LLVM's resource compiler. macOS metadata creates a `.app` bundle with an `Info.plist`, `PkgInfo`, and optional `.icns` icon. Cross-compilation of Ceescript programs is not implemented yet.

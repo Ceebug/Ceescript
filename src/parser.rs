@@ -6,25 +6,28 @@ pub enum Statement {
     Print(Expression),
     Assign { name: String, value: Expression, constant: bool },
     Exit(Expression),
+    If { condition: Expression, then_branch: Vec<Statement>, else_branch: Vec<Statement> },
 }
 
 #[derive(Debug, Clone)]
 pub enum Expression {
-    Number(f64),
-    String(String),
-    Variable(String),
+    Number(f64), Boolean(bool), String(String), Variable(String),
     UnaryMinus(Box<Expression>),
     Binary { left: Box<Expression>, op: BinaryOp, right: Box<Expression> },
 }
 
 #[derive(Debug, Clone, Copy)]
-pub enum BinaryOp { Add, Subtract, Multiply, Divide, Remainder }
+pub enum BinaryOp {
+    Add, Subtract, Multiply, Divide, Remainder,
+    Equal, NotEqual, Greater, Less, GreaterEqual, LessEqual, And, Or,
+}
 
 #[derive(Debug, Clone, PartialEq)]
 enum Token {
     Identifier(String), Number(String), String(String),
     Semicolon, Equal, Constant, Plus, Minus, Star, Slash, Percent,
-    LeftParen, RightParen, End,
+    LeftParen, RightParen, LeftBrace, RightBrace,
+    NotEqual, Greater, Less, GreaterEqual, LessEqual, And, Or, End,
 }
 
 pub fn parse(source: &str) -> Result<Program, String> {
@@ -53,6 +56,7 @@ impl Parser {
             other => return Err(format!("Expected a statement, found {other:?}")),
         };
         match keyword.as_str() {
+            "if" | "elif" => self.if_statement(),
             "print" => {
                 let value = self.expression(0)?;
                 self.expect(Token::Semicolon, "Expected ';' after print statement")?;
@@ -75,25 +79,56 @@ impl Parser {
             }
         }
     }
+    fn if_statement(&mut self) -> Result<Statement, String> {
+        let condition = self.expression(0)?;
+        let then_branch = self.block()?;
+        let else_branch = if matches!(self.peek(), Token::Identifier(ref name) if name == "else" || name == "elif") {
+            let branch = self.take();
+            if matches!(branch, Token::Identifier(ref name) if name == "elif") {
+                vec![self.if_statement()?]
+            } else if matches!(self.peek(), Token::Identifier(ref name) if name == "if") {
+                self.take();
+                vec![self.if_statement()?]
+            } else { self.block()? }
+        } else { Vec::new() };
+        Ok(Statement::If { condition, then_branch, else_branch })
+    }
+    fn block(&mut self) -> Result<Vec<Statement>, String> {
+        self.expect(Token::LeftBrace, "Expected '{' to start block")?;
+        let mut statements = Vec::new();
+        while self.peek() != Token::RightBrace {
+            if self.peek() == Token::End { return Err("Unterminated block".into()); }
+            statements.push(self.statement()?);
+        }
+        self.take();
+        Ok(statements)
+    }
     fn expression(&mut self, min_precedence: u8) -> Result<Expression, String> {
         let mut left = match self.take() {
             Token::Number(value) => Expression::Number(value.parse().map_err(|_| format!("Invalid numeric literal: {value}"))?),
             Token::String(value) => Expression::String(value),
             Token::Identifier(name) => match name.as_str() {
-                "true" => Expression::Number(1.0),
-                "false" => Expression::Number(0.0),
+                "true" => Expression::Boolean(true),
+                "false" => Expression::Boolean(false),
                 "null" => return Err("null is not supported by the current compiler backend".into()),
                 _ => Expression::Variable(name),
             },
-            Token::Minus => Expression::UnaryMinus(Box::new(self.expression(3)?)),
+            Token::Minus => Expression::UnaryMinus(Box::new(self.expression(6)?)),
             Token::LeftParen => { let value = self.expression(0)?; self.expect(Token::RightParen, "Expected ')' after expression")?; value },
             other => return Err(format!("Expected an expression, found {other:?}")),
         };
         loop {
             let (op, precedence) = match self.peek() {
-                Token::Plus => (BinaryOp::Add, 1), Token::Minus => (BinaryOp::Subtract, 1),
-                Token::Star => (BinaryOp::Multiply, 2), Token::Slash => (BinaryOp::Divide, 2),
-                Token::Percent => (BinaryOp::Remainder, 2), _ => break,
+                Token::Or => (BinaryOp::Or, 1), Token::And => (BinaryOp::And, 2),
+                Token::Equal => (BinaryOp::Equal, 3), Token::NotEqual => (BinaryOp::NotEqual, 3),
+                Token::Greater => (BinaryOp::Greater, 3), Token::Less => (BinaryOp::Less, 3),
+                Token::GreaterEqual => (BinaryOp::GreaterEqual, 3), Token::LessEqual => (BinaryOp::LessEqual, 3),
+                Token::Plus => (BinaryOp::Add, 4), Token::Minus => (BinaryOp::Subtract, 4),
+                Token::Star => (BinaryOp::Multiply, 5), Token::Slash => (BinaryOp::Divide, 5),
+                Token::Percent => (BinaryOp::Remainder, 5),
+                Token::Identifier(ref name) if name == "or" => (BinaryOp::Or, 1),
+                Token::Identifier(ref name) if name == "and" => (BinaryOp::And, 2),
+                _ => break,
             };
             if precedence < min_precedence { break; }
             self.take();
@@ -125,6 +160,13 @@ fn lex(source: &str) -> Result<Vec<Token>, String> {
             ';' => { tokens.push(Token::Semicolon); i += 1; }
             '(' => { tokens.push(Token::LeftParen); i += 1; }
             ')' => { tokens.push(Token::RightParen); i += 1; }
+            '{' => { tokens.push(Token::LeftBrace); i += 1; }
+            '}' => { tokens.push(Token::RightBrace); i += 1; }
+            '!' if i + 1 < chars.len() && chars[i + 1] == '=' => { tokens.push(Token::NotEqual); i += 2; }
+            '>' => { if i + 1 < chars.len() && chars[i + 1] == '=' { tokens.push(Token::GreaterEqual); i += 2; } else { tokens.push(Token::Greater); i += 1; } }
+            '<' => { if i + 1 < chars.len() && chars[i + 1] == '=' { tokens.push(Token::LessEqual); i += 2; } else { tokens.push(Token::Less); i += 1; } }
+            '&' => { tokens.push(Token::And); i += 1; }
+            '|' => { tokens.push(Token::Or); i += 1; }
             '+' => { tokens.push(Token::Plus); i += 1; }
             '-' => { tokens.push(Token::Minus); i += 1; }
             '*' => { tokens.push(Token::Star); i += 1; }
@@ -135,8 +177,7 @@ fn lex(source: &str) -> Result<Vec<Token>, String> {
                 let start = i;
                 while i < chars.len() && chars[i].is_ascii_digit() { i += 1; }
                 if i < chars.len() && chars[i] == '.' {
-                    i += 1;
-                    let fraction_start = i;
+                    i += 1; let fraction_start = i;
                     while i < chars.len() && chars[i].is_ascii_digit() { i += 1; }
                     if i == fraction_start { return Err("Expected digits after decimal point".into()); }
                 }

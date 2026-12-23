@@ -3,10 +3,18 @@ use std::{
     io::{Read, Write},
     net::{TcpListener, UdpSocket},
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::{Command, Output, Stdio},
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
+
+fn stdout_text(output: &Output) -> String {
+    String::from_utf8(output.stdout.clone()).unwrap().replace("\r\n", "\n")
+}
+
+fn normalized_text(bytes: &[u8]) -> Vec<u8> {
+    String::from_utf8(bytes.to_vec()).unwrap().replace("\r\n", "\n").into_bytes()
+}
 
 fn temporary_directory(label: &str) -> PathBuf {
     let nonce = SystemTime::now()
@@ -58,7 +66,7 @@ fn runtime_file_read_and_returned_strings_work_after_compilation() {
         .unwrap();
     assert!(result.status.success());
     assert_eq!(
-        String::from_utf8(result.stdout).unwrap(),
+        stdout_text(&result),
         "created after compilation\nvalue captured at assignment\n"
     );
     assert_eq!(
@@ -87,7 +95,7 @@ fn environment_and_command_line_strings_are_runtime_values() {
         .unwrap();
     assert!(result.status.success());
     assert_eq!(
-        String::from_utf8(result.stdout).unwrap(),
+        stdout_text(&result),
         "argument-from-launch\nenvironment-from-launch\nset-inside-program\n"
     );
     assert_eq!(
@@ -118,7 +126,7 @@ fn sleep_runs_in_the_executable_and_preserves_statement_order() {
     let result = Command::new(&executable).output().unwrap();
     let elapsed = started.elapsed();
     assert!(result.status.success());
-    assert_eq!(String::from_utf8(result.stdout).unwrap(), "start\nfinish\n");
+    assert_eq!(stdout_text(&result), "start\nfinish\n");
     assert!(
         elapsed >= Duration::from_millis(70),
         "sleep returned too early: {elapsed:?}"
@@ -210,7 +218,7 @@ fn tcp_connect_send_receive_and_close_work() {
     let executable = compile(&directory, &source);
     let result = Command::new(&executable).output().unwrap();
     assert!(result.status.success());
-    assert_eq!(String::from_utf8(result.stdout).unwrap(), "pong\n");
+    assert_eq!(stdout_text(&result), "pong\n");
     server.join().unwrap();
     fs::remove_dir_all(directory).unwrap();
 }
@@ -228,12 +236,17 @@ fn udp_open_send_receive_and_close_work() {
 
     let directory = temporary_directory("runtime-udp");
     let source = format!(
-        "socket = net.udp.open(0); net.udp.send(socket \"ping\" \"127.0.0.1\" {port}); response = net.udp.receive(socket 4); print response; net.close(socket);"
+        "socket = net.udp.open(0); print \"opened\"; net.udp.send(socket \"ping\" \"127.0.0.1\" {port}); print \"sent\"; response = net.udp.receive(socket 4); print response; net.close(socket);"
     );
     let executable = compile(&directory, &source);
     let result = Command::new(&executable).output().unwrap();
-    assert!(result.status.success());
-    assert_eq!(String::from_utf8(result.stdout).unwrap(), "pong\n");
+    assert!(
+        result.status.success(),
+        "UDP program failed; stdout: {:?}; stderr: {}",
+        stdout_text(&result),
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert_eq!(stdout_text(&result), "opened\nsent\npong\n");
     server_thread.join().unwrap();
     fs::remove_dir_all(directory).unwrap();
 }
@@ -263,7 +276,7 @@ fn text_style_tags_emit_matching_ansi_enable_and_disable_codes() {
     let result = Command::new(&executable).output().unwrap();
     assert!(result.status.success());
     assert_eq!(
-        result.stdout,
+        normalized_text(&result.stdout),
         b"\x1b[1mbold\x1b[22m \x1b[3mitalic\x1b[23m \x1b[4munderlined\x1b[24m \x1b[9mstruck\x1b[29m\n\x1b[1mshort bold\x1b[22m \x1b[3mshort italic\x1b[23m \x1b[4mshort underline\x1b[24m \x1b[9mshort strike\x1b[29m"
     );
     assert_eq!(result.stderr, b"\x1b[1mwarning\x1b[22m");
@@ -320,7 +333,7 @@ fn signal_wait_catches_a_termination_signal() {
     assert!(status.success());
     let result = child.wait_with_output().unwrap();
     assert!(result.status.success());
-    assert_eq!(result.stdout, b"terminate\n");
+    assert_eq!(stdout_text(&result), "terminate\n");
     fs::remove_dir_all(directory).unwrap();
 }
 

@@ -159,9 +159,6 @@ fn run() -> Result<(), String> {
     } else {
         (requested_output.clone(), requested_output.clone())
     };
-    else {
-        (requested_output.clone(), requested_output.clone())
-    }
 
     let object_path = executable_path.with_extension(if target.is_windows { "obj" } else { "o" });
     let spinner = CompilationSpinner::start();
@@ -388,7 +385,7 @@ fn compile_windows_resources(output: &Path, metadata: &AppMetadata) -> Result<Pa
         ));
     }
     let _ = fs::remove_file(&rc_path);
-    Ok(output_file)
+    Ok(resource_path)
 }
 
 fn rc_path_escape(path: &Path) -> String {
@@ -3748,7 +3745,6 @@ struct CompilationTarget {
     is_windows: bool,
     is_macos: bool,
     is_linux: bool,
-    is_cross_target: bool,
 }
 
 impl CompilationTarget {
@@ -3760,32 +3756,18 @@ impl CompilationTarget {
                 is_windows: host_os == "windows",
                 is_macos: host_os == "macos",
                 is_linux: host_os == "linux",
-                is_cross_target: false,
             });
         };
 
         let parsed = target_lexicon::Triple::from_str(&triple)
             .map_err(|e| format!("Invalid target triple '{triple}': {e}"))?;
         let target_os = parsed.operating_system.to_string();
-        let normalized_target_os = if target_os == "darwin" { "macos" } else { &target_os };
-        let is_cross_target = normalized_target_os != host_os
-            || parsed.architecture.to_string() != host_architecture();
-
         Ok(Self {
             triple: Some(triple),
             is_windows: target_os == "windows",
             is_macos: target_os == "darwin" || target_os == "macos",
             is_linux: target_os == "linux",
-            is_cross_target,
         })
-    }
-}
-
-fn host_architecture() -> String {
-    match std::env::consts::ARCH {
-        "x86_64" => "x86_64".to_owned(),
-        "aarch64" => "aarch64".to_owned(),
-        other => other.to_owned(),
     }
 }
 

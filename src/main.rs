@@ -1300,8 +1300,9 @@ fn emit_runtime_string_source(
 
 fn emit_object(program: &parser::Program, path: &Path, opt_level: &str) -> Result<(), String> {
     let mut flag_builder = settings::builder();
+    let position_independent = if cfg!(target_os = "macos") { "true" } else { "false" };
     flag_builder
-        .set("is_pic", "false")
+        .set("is_pic", position_independent)
         .map_err(|e| e.to_string())?;
     flag_builder
         .set(

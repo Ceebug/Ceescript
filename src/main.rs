@@ -3848,7 +3848,7 @@ mod target_tests {
             .expect("Linux metadata should be generated for a cross target");
         let desktop = fs::read_to_string(linux_output.with_extension("desktop"))
             .expect("Linux desktop entry should exist");
-        assert!(desktop.contains("Exec=linux-app\\n"));
+        assert!(desktop.contains("Exec=linux-app\n"));
 
         let macos_bundle = directory.join("macos-app.app");
         fs::create_dir_all(&macos_bundle).expect("macOS bundle directory should be created");

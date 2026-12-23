@@ -337,7 +337,7 @@ fn write_linux_application_metadata(output: &Path, metadata: &AppMetadata) -> Re
 fn compile_windows_resources(output: &Path, metadata: &AppMetadata) -> Result<PathBuf, String> {
     let rc_path = output.with_extension("ceescript.rc");
     let resource_path = output.with_extension("ceescript.res");
-    let mut rc = String::from("#pragma code_page(65001)\n#include <windows.h>\n");
+    let mut rc = String::from("#pragma code_page(65001)\n");
     if let Some(icon) = &metadata.icon {
         let icon = icon
             .canonicalize()

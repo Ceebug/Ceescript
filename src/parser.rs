@@ -1,7 +1,5 @@
 #[derive(Debug)]
-pub struct Program {
-    pub statements: Vec<Statement>,
-}
+pub struct Program { pub statements: Vec<Statement> }
 
 #[derive(Debug)]
 pub enum Statement {
@@ -12,7 +10,7 @@ pub enum Statement {
 
 #[derive(Debug, Clone)]
 pub enum Expression {
-    Number(i64),
+    Number(f64),
     String(String),
     Variable(String),
     UnaryMinus(Box<Expression>),
@@ -61,7 +59,7 @@ impl Parser {
                 Ok(Statement::Print(value))
             }
             "exit" | "exitapp" => {
-                let code = if self.peek() == Token::Semicolon { Expression::Number(0) } else { self.expression(0)? };
+                let code = if self.peek() == Token::Semicolon { Expression::Number(0.0) } else { self.expression(0)? };
                 self.expect(Token::Semicolon, "Expected ';' after exit")?;
                 Ok(Statement::Exit(code))
             }
@@ -79,11 +77,11 @@ impl Parser {
     }
     fn expression(&mut self, min_precedence: u8) -> Result<Expression, String> {
         let mut left = match self.take() {
-            Token::Number(value) => Expression::Number(value.parse().map_err(|_| format!("Invalid integer literal: {value}"))?),
+            Token::Number(value) => Expression::Number(value.parse().map_err(|_| format!("Invalid numeric literal: {value}"))?),
             Token::String(value) => Expression::String(value),
             Token::Identifier(name) => match name.as_str() {
-                "true" => Expression::Number(1),
-                "false" => Expression::Number(0),
+                "true" => Expression::Number(1.0),
+                "false" => Expression::Number(0.0),
                 "null" => return Err("null is not supported by the current compiler backend".into()),
                 _ => Expression::Variable(name),
             },
@@ -133,7 +131,17 @@ fn lex(source: &str) -> Result<Vec<Token>, String> {
             '/' => { tokens.push(Token::Slash); i += 1; }
             '%' => { tokens.push(Token::Percent); i += 1; }
             '=' => { if i + 1 < chars.len() && chars[i + 1] == '=' { tokens.push(Token::Constant); i += 2; } else { tokens.push(Token::Equal); i += 1; } }
-            c if c.is_ascii_digit() => { let start = i; while i < chars.len() && chars[i].is_ascii_digit() { i += 1; } tokens.push(Token::Number(chars[start..i].iter().collect())); }
+            c if c.is_ascii_digit() => {
+                let start = i;
+                while i < chars.len() && chars[i].is_ascii_digit() { i += 1; }
+                if i < chars.len() && chars[i] == '.' {
+                    i += 1;
+                    let fraction_start = i;
+                    while i < chars.len() && chars[i].is_ascii_digit() { i += 1; }
+                    if i == fraction_start { return Err("Expected digits after decimal point".into()); }
+                }
+                tokens.push(Token::Number(chars[start..i].iter().collect()));
+            }
             c if c.is_ascii_alphabetic() || c == '_' => { let start = i; while i < chars.len() && (chars[i].is_ascii_alphanumeric() || chars[i] == '_') { i += 1; } tokens.push(Token::Identifier(chars[start..i].iter().collect::<String>().to_ascii_lowercase())); }
             other => return Err(format!("Unexpected character '{other}'")),
         }
@@ -149,7 +157,7 @@ mod tests {
         let program = parse("PRINT \"Hello\"; ExIt 3;").unwrap();
         assert_eq!(program.statements.len(), 2);
         assert!(matches!(&program.statements[0], Statement::Print(Expression::String(value)) if value == "Hello"));
-        assert!(matches!(&program.statements[1], Statement::Exit(Expression::Number(3))));
+        assert!(matches!(&program.statements[1], Statement::Exit(Expression::Number(3.0))));
     }
     #[test] fn parses_multiline_string_escape() {
         let program = parse("print \"one/n//ntwo\";").unwrap();
@@ -160,5 +168,9 @@ mod tests {
         let program = parse("amount = 2 + 3 * 4; limit == 20;").unwrap();
         assert!(matches!(&program.statements[0], Statement::Assign { name, constant: false, value: Expression::Binary { op: BinaryOp::Add, .. } } if name == "amount"));
         assert!(matches!(&program.statements[1], Statement::Assign { constant: true, .. }));
+    }
+    #[test] fn parses_decimal_literals() {
+        let program = parse("radius = 2.5;").unwrap();
+        assert!(matches!(&program.statements[0], Statement::Assign { value: Expression::Number(value), .. } if *value == 2.5));
     }
 }

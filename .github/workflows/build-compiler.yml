@@ -34,52 +34,30 @@ jobs:
         include:
           - name: Linux x86_64
             os: ubuntu-latest
-            target: x86_64-unknown-linux-gnu
             artifact: csc-linux-x86_64
             binary: csc
             release_asset: csc-linux
           - name: Linux ARM64
             os: ubuntu-24.04-arm
-            target: aarch64-unknown-linux-gnu
             artifact: csc-linux-arm64
             binary: csc
             release_asset: csc-linux-arm64
-          - name: Linux x86
-            os: ubuntu-latest
-            target: i686-unknown-linux-gnu
-            artifact: csc-linux-x86
-            binary: csc
-            release_asset: csc-linux-x86
-            x86_linux: true
           - name: Windows x86_64
             os: windows-latest
-            target: x86_64-pc-windows-msvc
             artifact: csc-windows-x86_64
             binary: csc.exe
             release_asset: csc-windows.exe
-            windows_arch: x86_64
           - name: Windows ARM64
             os: windows-11-arm
-            target: aarch64-pc-windows-msvc
             artifact: csc-windows-arm64
             binary: csc.exe
             release_asset: csc-windows-arm64.exe
-            windows_arch: aarch64
-          - name: Windows x86
-            os: windows-latest
-            target: i686-pc-windows-gnu
-            artifact: csc-windows-x86
-            binary: csc.exe
-            release_asset: csc-windows-x86.exe
-            windows_arch: i686
           - name: macOS ARM64
             os: macos-latest
-            target: aarch64-apple-darwin
             artifact: csc-macos-arm64
             binary: csc
           - name: macOS x86_64
             os: macos-15-intel
-            target: x86_64-apple-darwin
             artifact: csc-macos-x86_64
             binary: csc
 
@@ -89,25 +67,6 @@ jobs:
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: ${{ matrix.target }}
-
-      - name: Install Linux 32-bit build dependencies
-        if: matrix.x86_linux
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y clang gcc-multilib libc6-dev-i386
-
-      - name: Configure Linux 32-bit Clang
-        if: matrix.x86_linux
-        shell: bash
-        run: |
-          cat > "$RUNNER_TEMP/clang-i686" <<'EOF'
-          #!/bin/sh
-          exec clang -m32 "$@"
-          EOF
-          chmod +x "$RUNNER_TEMP/clang-i686"
-          echo "CC=$RUNNER_TEMP/clang-i686" >> "$GITHUB_ENV"
 
       - name: Install LLVM MinGW on Windows
         if: runner.os == 'Windows'
@@ -118,6 +77,7 @@ jobs:
           $assetName = "llvm-mingw-$($release.tag_name)-ucrt-$hostArch.zip"
           $asset = $release.assets | Where-Object { $_.name -eq $assetName } | Select-Object -First 1
           if (-not $asset) { throw "LLVM-MinGW release asset '$assetName' was not found." }
+
 
           $archive = Join-Path $env:RUNNER_TEMP $assetName
           $installRoot = Join-Path $env:RUNNER_TEMP 'llvm-mingw'
@@ -130,37 +90,20 @@ jobs:
           if (-not $clang) { throw 'LLVM-MinGW clang.exe was not found in the extracted release.' }
           $clang.Directory.FullName | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
 
-      - name: Configure Windows target Clang
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $cc = switch ('${{ matrix.windows_arch }}') {
-            'aarch64' { 'aarch64-w64-mingw32-clang' }
-            'i686' { 'i686-w64-mingw32-clang' }
-            default { 'x86_64-w64-mingw32-clang' }
-          }
-          if (-not (Get-Command $cc -ErrorAction SilentlyContinue)) {
-            throw "LLVM MinGW target compiler '$cc' was not found on PATH."
-          }
-          "CC=$cc" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-          if ('${{ matrix.windows_arch }}' -eq 'i686') {
-            "CARGO_TARGET_I686_PC_WINDOWS_GNU_LINKER=$cc" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-          }
-
       - name: Cache Rust dependencies
         uses: Swatinem/rust-cache@v2
         with:
-          key: ${{ matrix.target }}
+          key: ${{ matrix.name }}
 
       - name: Run compiler tests
-        run: cargo test --all-targets --target ${{ matrix.target }}
+        run: cargo test --all-targets
 
       - name: Build compiler
-        run: cargo build --release --target ${{ matrix.target }}
+        run: cargo build --release
 
       - name: Prepare compiler artifact
         shell: bash
-        run: cp "target/${{ matrix.target }}/release/${{ matrix.binary }}" "${{ matrix.artifact }}"
+        run: cp "target/release/${{ matrix.binary }}" "${{ matrix.artifact }}"
 
       - name: Upload compiler
         uses: actions/upload-artifact@v7

@@ -1,3 +1,6 @@
+#if defined(__APPLE__)
+#define _DARWIN_C_SOURCE
+#endif
 #ifndef _WIN32
 #define _POSIX_C_SOURCE 200809L
 #endif
@@ -472,8 +475,13 @@ static speed_t cs_serial_speed(unsigned int baud) {
         case 50: return B50; case 75: return B75; case 110: return B110;
         case 300: return B300; case 600: return B600; case 1200: return B1200;
         case 2400: return B2400; case 4800: return B4800; case 9600: return B9600;
-        case 19200: return B19200; case 38400: return B38400; case 57600: return B57600;
+        case 19200: return B19200; case 38400: return B38400;
+#ifdef B57600
+        case 57600: return B57600;
+#endif
+#ifdef B115200
         case 115200: return B115200;
+#endif
 #ifdef B230400
         case 230400: return B230400;
 #endif

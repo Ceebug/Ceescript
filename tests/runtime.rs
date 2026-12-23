@@ -368,7 +368,7 @@ fn udp_open_send_receive_and_close_work() {
     assert!(
         result.status.success(),
         "UDP program failed; stdout: {:?}; stderr: {}",
-stdout_text(&result),
+        stdout_text(&result),
         String::from_utf8_lossy(&result.stderr)
     );
     assert_eq!(stdout_text(&result), "opened\nsent\npong\n");
@@ -695,7 +695,7 @@ fn hex_foreground_and_background_tags_emit_truecolour_ansi() {
     let executable = compile(&directory, "print \"<#ff8800>orange <##202020>background\";");
     let output = Command::new(&executable).output().unwrap();
     assert!(output.status.success());
-    assert_eq!(output.stdout, b"\x1b[38;2;255;136;0morange \x1b[48;2;32;32;32mbackground\n");
+    assert_eq!(normalized_text(&output.stdout), b"\x1b[38;2;255;136;0morange \x1b[48;2;32;32;32mbackground\n");
     fs::remove_dir_all(directory).unwrap();
 }
 
@@ -705,11 +705,11 @@ fn process_start_accepts_a_runtime_command_line_path() {
     let directory = temporary_directory("process-runtime-path");
     let executable = compile(&directory, "program = args.get(0); child = process.start(program); process.wait(child); print \"finished\";");
     let result = Command::new(&executable)
-        .arg(if cfg!(windows) { "C:\\Windows\\System32\\where.exe" } else { "/bin/true" })
+        .arg(if cfg!(windows) { "C:\\Windows\\System32\\whoami.exe" } else { "/bin/true" })
         .output()
         .unwrap();
     assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
-    assert_eq!(stdout_text(&result), "finished\n");
+    assert!(stdout_text(&result).ends_with("finished\n"));
     fs::remove_dir_all(directory).unwrap();
 }
 

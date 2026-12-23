@@ -28,106 +28,28 @@ Application metadata is emitted in each platform's native format:
 
 ## Install the compiler
 
-Download the compiler executable for your operating system from the [latest Ceescript release](https://github.com/Ceebug/Ceescript/releases/latest). Under **Assets**, choose `csc-windows.exe` for Windows, `csc-linux` for Linux, or `csc-macos` for macOS. Place it in a directory that is on your `PATH`, or add its directory to `PATH` as shown below.
+Use the installer for your operating system. It detects your CPU architecture automatically, downloads the matching compiler, and installs Clang when it is missing.
 
-### Install Clang
-
-To compile Ceescript programs, Clang must be installed and available on `PATH`.
-
-To install Clang on Linux and macOS, use your system's native package manager—**`apt` / `dnf` on Linux** and **Xcode Command Line Tools or Homebrew on macOS**.
-
-#### Linux
-
-Linux package managers automatically configure their `PATH` and include standard C/C++ headers.
-
-- **Ubuntu / Debian:**
-  ```bash
-  sudo apt update && sudo apt install -y clang
-  ```
-- **Fedora / RHEL:**
-  ```bash
-  sudo dnf install -y clang
-  ```
-- **Arch Linux:**
-  ```bash
-  sudo pacman -S clang
-  ```
-- **Verify:**
-  ```bash
-  clang --version
-  ```
-
-#### macOS
-
-macOS provides Apple Clang through its developer tools, or you can install upstream LLVM through Homebrew.
-
-- **Option 1: Apple Clang**
-
-  Run this in Terminal to trigger the official macOS installer:
-  ```bash
-  xcode-select --install
-  ```
-  This installs Apple's Clang along with macOS SDK headers and Git.
-
-- **Option 2: Upstream LLVM via Homebrew**
-
-  ```bash
-  brew install llvm
-  ```
-  Homebrew keeps LLVM keg-only, so add it to your shell's `PATH` to use it by default:
-  ```bash
-  echo 'export PATH="$(brew --prefix llvm)/bin:$PATH"' >> ~/.zshrc
-  source ~/.zshrc
-  ```
-
-- **Verify:**
-  ```bash
-  clang --version
-  ```
-
-#### Windows
-
-Install the LLVM MinGW/UCRT toolchain:
-```powershell
-winget install -e --id MartinStorsjo.LLVM-MinGW.UCRT
-```
-Add the toolchain's `bin` directory to your user `PATH`. For the standard WinGet installation location, locate the installed `clang.exe` and `llvm-rc.exe` under `%LOCALAPPDATA%\Microsoft\WinGet\Packages\MartinStorsjo.LLVM-MinGW.UCRT_*\` and add the directory containing them. Then open a new terminal and verify:
-```powershell
-clang --version
-llvm-rc --version
-```
-
-### Add `csc` to PATH
-
-Put the downloaded compiler executable in a permanent directory, then add that directory to your user `PATH`.
-
-- **Linux / macOS:**
-  ```bash
-  mkdir -p "$HOME/.local/bin"
-  # Rename/move the downloaded csc-linux or csc-macos file:
-  mv ~/Downloads/csc-linux "$HOME/.local/bin/csc"
-  chmod +x "$HOME/.local/bin/csc"
-  echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.profile
-  source ~/.profile
-  ```
-  If you use zsh, add the same `export PATH=...` line to `~/.zshrc` instead.
-
-- **Windows:**
-  Create `%LOCALAPPDATA%\Ceescript\bin` and move the downloaded `csc-windows.exe` there as `csc.exe`. Then run this in PowerShell:
+- **Windows (PowerShell):**
   ```powershell
-  $compilerDir = "$env:LOCALAPPDATA\Ceescript\bin"
-  $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
-  if (($userPath -split ';') -notcontains $compilerDir) {
-      [Environment]::SetEnvironmentVariable('Path', "$userPath;$compilerDir", 'User')
-  }
+  irm https://raw.githubusercontent.com/Ceebug/Ceescript/main/installers/windows/install.ps1 | iex
   ```
-  Open a new terminal after changing `PATH`.
+- **Linux:**
+  ```sh
+  curl -fsSL https://raw.githubusercontent.com/Ceebug/Ceescript/main/installers/linux/install.sh | sh
+  ```
+- **macOS:**
+  ```sh
+  curl -fsSL https://raw.githubusercontent.com/Ceebug/Ceescript/main/installers/macos/install.sh | sh
+  ```
 
-Verify the compiler is installed and check its version:
+See [the installer documentation](installers/README.md) for details, supported architectures, and dependency handling.
+
+After installation, open a new terminal and verify:
+
 ```sh
 csc --version
 ```
-
 Compile and run a program:
 ```sh
 csc hello.ces -o hello

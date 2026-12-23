@@ -86,6 +86,7 @@ fn run() -> Result<(), String> {
 #[derive(Clone)]
 enum Value {
     Number(f64),
+    Boolean(bool),
     String(String),
 }
 
@@ -96,6 +97,7 @@ fn evaluate(
     use parser::{BinaryOp, Expression};
     match expression {
         Expression::Number(value) => Ok(Value::Number(*value)),
+        Expression::Boolean(value) => Ok(Value::Boolean(*value)),
         Expression::String(value) => Ok(Value::String(interpolate(value, variables)?)),
         Expression::Variable(name) => variables
             .get(name)
@@ -103,29 +105,147 @@ fn evaluate(
             .ok_or_else(|| format!("Undefined variable '{name}'")),
         Expression::UnaryMinus(value) => match evaluate(value, variables)? {
             Value::Number(value) => Ok(Value::Number(-value)),
-            Value::String(_) => Err("Unary minus requires a number".into()),
+            _ => Err("Unary minus requires a number".into()),
         },
         Expression::Binary { left, op, right } => {
             let left = evaluate(left, variables)?;
             let right = evaluate(right, variables)?;
-            match (left, right) {
-                (Value::Number(a), Value::Number(b)) => {
-                    let value = match op {
-                        BinaryOp::Add => a + b,
-                        BinaryOp::Subtract => a - b,
-                        BinaryOp::Multiply => a * b,
-                        BinaryOp::Divide => a / b,
-                        BinaryOp::Remainder => a % b,
-                    };
-                    if value.is_nan() {
-                        return Err("Invalid arithmetic result".into());
+            match op {
+                BinaryOp::And | BinaryOp::Or => match (left, right) {
+                    (Value::Boolean(a), Value::Boolean(b)) => {
+                        Ok(Value::Boolean(if matches!(op, BinaryOp::And) {
+                            a && b
+                        } else {
+                            a || b
+                        }))
                     }
-                    Ok(Value::Number(value))
+                    _ => Err("Boolean operators require true or false values".into()),
+                },
+                BinaryOp::Equal | BinaryOp::NotEqual => {
+                    let equal = match (&left, &right) {
+                        (Value::Number(a), Value::Number(b)) => a == b,
+                        (Value::Boolean(a), Value::Boolean(b)) => a == b,
+                        (Value::String(a), Value::String(b)) => a == b,
+                        _ => false,
+                    };
+                    Ok(Value::Boolean(if matches!(op, BinaryOp::Equal) {
+                        equal
+                    } else {
+                        !equal
+                    }))
                 }
-                _ => Err("Arithmetic operators require numeric values".into()),
+                BinaryOp::Greater
+                | BinaryOp::Less
+                | BinaryOp::GreaterEqual
+                | BinaryOp::LessEqual => {
+                    let ordering = match (&left, &right) {
+                        (Value::Number(a), Value::Number(b)) => a.partial_cmp(b),
+                        (Value::String(a), Value::String(b)) => Some(a.cmp(b)),
+                        _ => {
+                            return Err(
+                                "Comparison requires values of the same comparable type".into()
+                            );
+                        }
+                    }
+                    .ok_or("Cannot compare NaN values")?;
+                    use std::cmp::Ordering;
+                    Ok(Value::Boolean(match op {
+                        BinaryOp::Greater => ordering == Ordering::Greater,
+                        BinaryOp::Less => ordering == Ordering::Less,
+                        BinaryOp::GreaterEqual => ordering != Ordering::Less,
+                        BinaryOp::LessEqual => ordering != Ordering::Greater,
+                        _ => unreachable!(),
+                    }))
+                }
+                _ => match (left, right) {
+                    (Value::Number(a), Value::Number(b)) => {
+                        let value = match op {
+                            BinaryOp::Add => a + b,
+                            BinaryOp::Subtract => a - b,
+                            BinaryOp::Multiply => a * b,
+                            BinaryOp::Divide => a / b,
+                            BinaryOp::Remainder => a % b,
+                            _ => unreachable!(),
+                        };
+                        if value.is_nan() {
+                            return Err("Invalid arithmetic result".into());
+                        }
+                        Ok(Value::Number(value))
+                    }
+                    _ => Err("Arithmetic operators require numeric values".into()),
+                },
             }
         }
     }
+}
+
+fn execute_statements(
+    statements: &[parser::Statement],
+    variables: &mut HashMap<String, Value>,
+    constants: &mut HashSet<String>,
+    output: &mut Vec<String>,
+) -> Result<Option<i32>, String> {
+    for statement in statements {
+        match statement {
+            parser::Statement::Assign {
+                name,
+                value,
+                constant,
+            } => {
+                if constants.contains(name) {
+                    return Err(format!("Cannot reassign constant '{name}'"));
+                }
+                let value = evaluate(value, variables)?;
+                variables.insert(name.clone(), value);
+                if *constant {
+                    constants.insert(name.clone());
+                }
+            }
+            parser::Statement::Print(expression) => {
+                let value = evaluate(expression, variables)?;
+                output.push(match value {
+                    Value::String(value) => value,
+                    Value::Number(value) => value.to_string(),
+                    Value::Boolean(value) => value.to_string(),
+                });
+            }
+            parser::Statement::Exit(expression) => match evaluate(expression, variables)? {
+                Value::Number(code)
+                    if code.fract() == 0.0
+                        && code >= i32::MIN as f64
+                        && code <= i32::MAX as f64 =>
+                {
+                    return Ok(Some(code as i32));
+                }
+                Value::Number(_) => {
+                    return Err("Exit code must be a whole number within the 32-bit range".into());
+                }
+                _ => return Err("Exit code must be a number".into()),
+            },
+            parser::Statement::If {
+                condition,
+                then_branch,
+                else_branch,
+            } => match evaluate(condition, variables)? {
+                Value::Boolean(true) => {
+                    if let Some(code) =
+                        execute_statements(then_branch, variables, constants, output)?
+                    {
+                        return Ok(Some(code));
+                    }
+                }
+                Value::Boolean(false) => {
+                    if let Some(code) =
+                        execute_statements(else_branch, variables, constants, output)?
+                    {
+                        return Ok(Some(code));
+                    }
+                }
+                _ => return Err("An if condition must evaluate to true or false".into()),
+            },
+        }
+    }
+    Ok(None)
 }
 
 fn interpolate(text: &str, variables: &HashMap<String, Value>) -> Result<String, String> {
@@ -149,6 +269,7 @@ fn interpolate(text: &str, variables: &HashMap<String, Value>) -> Result<String,
         };
         match value {
             Value::Number(value) => output.push_str(&value.to_string()),
+            Value::Boolean(value) => output.push_str(&value.to_string()),
             Value::String(value) => output.push_str(&value),
         }
         remaining = &after_open[close + 1..];
@@ -211,71 +332,37 @@ fn emit_object(program: &parser::Program, path: &Path, opt_level: &str) -> Resul
 
         let mut variables = HashMap::<String, Value>::new();
         let mut constants = HashSet::<String>::new();
-        let mut exit_code = 0i64;
-        let mut print_index = 0usize;
-
-        for statement in &program.statements {
-            match statement {
-                parser::Statement::Assign {
-                    name,
-                    value,
-                    constant,
-                } => {
-                    if constants.contains(name) {
-                        return Err(format!("Cannot reassign constant '{name}'"));
-                    }
-                    let value = evaluate(value, &variables)?;
-                    variables.insert(name.clone(), value);
-                    if *constant {
-                        constants.insert(name.clone());
-                    }
-                }
-                parser::Statement::Print(expression) => {
-                    let value = evaluate(expression, &variables)?;
-                    let text = match value {
-                        Value::String(value) => value,
-                        Value::Number(value) => value.to_string(),
-                    };
-                    let data_id = module
-                        .declare_data(
-                            &format!("ceescript_string_{print_index}"),
-                            Linkage::Local,
-                            false,
-                            false,
-                        )
-                        .map_err(|e| e.to_string())?;
-                    let mut data = cranelift_module::DataDescription::new();
-                    let mut bytes = text.as_bytes().to_vec();
-                    bytes.push(0);
-                    data.define(bytes.into_boxed_slice());
-                    module
-                        .define_data(data_id, &data)
-                        .map_err(|e| e.to_string())?;
-                    let global = module.declare_data_in_func(data_id, builder.func);
-                    let address = builder.ins().symbol_value(pointer_type, global);
-                    let function_ref = module.declare_func_in_func(puts_id, builder.func);
-                    builder.ins().call(function_ref, &[address]);
-                    print_index += 1;
-                }
-                parser::Statement::Exit(expression) => match evaluate(expression, &variables)? {
-                    Value::Number(code)
-                        if code.fract() == 0.0
-                            && code >= i32::MIN as f64
-                            && code <= i32::MAX as f64 =>
-                    {
-                        exit_code = code as i64
-                    }
-                    Value::Number(_) => {
-                        return Err(
-                            "Exit code must be a whole number within the 32-bit range".into()
-                        );
-                    }
-                    Value::String(_) => return Err("Exit code must be a number".into()),
-                },
-            }
+        let mut output = Vec::new();
+        let exit_code = execute_statements(
+            &program.statements,
+            &mut variables,
+            &mut constants,
+            &mut output,
+        )?
+        .unwrap_or(0);
+        for (print_index, text) in output.iter().enumerate() {
+            let data_id = module
+                .declare_data(
+                    &format!("ceescript_string_{print_index}"),
+                    Linkage::Local,
+                    false,
+                    false,
+                )
+                .map_err(|e| e.to_string())?;
+            let mut data = cranelift_module::DataDescription::new();
+            let mut bytes = text.as_bytes().to_vec();
+            bytes.push(0);
+            data.define(bytes.into_boxed_slice());
+            module
+                .define_data(data_id, &data)
+                .map_err(|e| e.to_string())?;
+            let global = module.declare_data_in_func(data_id, builder.func);
+            let address = builder.ins().symbol_value(pointer_type, global);
+            let function_ref = module.declare_func_in_func(puts_id, builder.func);
+            builder.ins().call(function_ref, &[address]);
         }
 
-        let result = builder.ins().iconst(types::I32, exit_code);
+        let result = builder.ins().iconst(types::I32, exit_code as i64);
         builder.ins().return_(&[result]);
         builder.finalize(frontend_config);
     }

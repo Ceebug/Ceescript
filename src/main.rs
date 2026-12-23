@@ -279,8 +279,10 @@ fn write_application_metadata(output: &Path, metadata: &AppMetadata, target: &Co
         Ok(())
     } else if target.is_macos {
         write_macos_application_metadata(output, metadata)
-    } else {
+    } else if target.is_linux {
         write_linux_application_metadata(output, metadata)
+    } else {
+        Err("Application metadata is supported only for Linux, Windows, and macOS targets".into())
     }
 }
 
@@ -3745,6 +3747,7 @@ struct CompilationTarget {
     triple: Option<String>,
     is_windows: bool,
     is_macos: bool,
+    is_linux: bool,
     is_cross_target: bool,
 }
 
@@ -3756,6 +3759,7 @@ impl CompilationTarget {
                 triple: None,
                 is_windows: host_os == "windows",
                 is_macos: host_os == "macos",
+                is_linux: host_os == "linux",
                 is_cross_target: false,
             });
         };
@@ -3771,6 +3775,7 @@ impl CompilationTarget {
             triple: Some(triple),
             is_windows: target_os == "windows",
             is_macos: target_os == "darwin" || target_os == "macos",
+            is_linux: target_os == "linux",
             is_cross_target,
         })
     }

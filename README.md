@@ -1,6 +1,6 @@
 <p align="center">
-  <img alt="Ceescript" src="assets/logo/dark.png#gh-dark-mode-only" width="50%">
-  <img alt="Ceescript" src="/assets/logo/light.png#gh-light-mode-only" width="50%">
+  <img alt="Ceescript" src="assets/logo/dark.png#gh-dark-mode-only" width="500px">
+  <img alt="Ceescript" src="/assets/logo/light.png#gh-light-mode-only" width="500px">
 </p>
 
 

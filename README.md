@@ -1,4 +1,5 @@
-# CeeScript
+![Ceescript](assets/logo/dark.png#gh-dark-mode-only)
+![Ceescript](/assets/logo/light.png#gh-light-mode-only)
 
 CeeScript is a case-insensitive, terminal-oriented programming language using the `.cs` source-file extension.
 

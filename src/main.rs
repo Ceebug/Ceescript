@@ -8,11 +8,11 @@ use std::{
 };
 
 use cranelift_codegen::{
-    ir::{condcodes::IntCC, types, AbiParam, InstBuilder, UserFuncName},
+    ir::{condcodes::IntCC, types, AbiParam, InstBuilder, MemFlagsData, Type, UserFuncName, Value as IrValue},
     settings::{self, Configurable},
 };
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
-use cranelift_module::{default_libcall_names, Linkage, Module};
+use cranelift_module::{default_libcall_names, FuncId, Linkage, Module};
 use cranelift_object::{ObjectBuilder, ObjectModule};
 
 fn main() {
@@ -135,6 +135,7 @@ fn run() -> Result<(), String> {
 
     let object_path = executable_path.with_extension(if cfg!(windows) { "obj" } else { "o" });
     emit_object(&program, &object_path, &opt_level)?;
+    let (runtime_source_path, runtime_object_path) = compile_runtime_support(&object_path)?;
 
     #[cfg(target_os = "windows")]
     let resource_path = if metadata.has_values() {
@@ -145,8 +146,10 @@ fn run() -> Result<(), String> {
     #[cfg(not(target_os = "windows"))]
     let resource_path: Option<PathBuf> = None;
 
-    link_object(&object_path, &executable_path, resource_path.as_deref())?;
+    link_object(&object_path, &executable_path, resource_path.as_deref(), Some(&runtime_object_path))?;
     let _ = fs::remove_file(&object_path);
+    let _ = fs::remove_file(&runtime_source_path);
+    let _ = fs::remove_file(&runtime_object_path);
     if let Some(resource) = resource_path {
         let _ = fs::remove_file(resource);
     }
@@ -501,17 +504,54 @@ fn desktop_exec_escape(path: &Path) -> String {
 }
 
 #[derive(Clone)]
+enum RuntimeStringSource {
+    FileRead(String),
+    EnvironmentGet(String),
+    Argument(u32),
+    StdinRead,
+    Variable(String),
+    TcpReceive { variable: String, maximum: u32 },
+    UdpReceive { variable: String, maximum: u32 },
+    SecureRandom(u32),
+    NativeCall { operation: u32, arguments: Vec<String> },
+}
+
+#[derive(Clone)]
 enum Value {
     Number(f64),
     Boolean(bool),
     String(String),
+    RuntimeString(RuntimeStringSource),
+    ProcessHandle(String),
+    NetworkHandle(String),
 }
 
-enum CompiledFileAction {
+#[derive(Clone)]
+enum StreamKind { Stdout, Stderr }
+
+enum StringOperand { Static(String), Runtime(RuntimeStringSource) }
+
+enum CompiledAction {
+    Print { contents: String },
+    PrintRuntimeString { source: RuntimeStringSource },
+    LoadRuntimeString { name: String, source: RuntimeStringSource },
+    StreamWrite { stream: StreamKind, contents: StringOperand },
     Write { path: String, contents: String, mode: parser::WriteMode },
+    WriteRuntimeString { path: String, source: RuntimeStringSource, mode: parser::WriteMode },
     Create { path: String },
     Delete { path: String },
     Rename { source: String, destination: String },
+    Sleep { milliseconds: u32 },
+    EnvironmentSet { name: String, value: String },
+    EnvironmentRemove { name: String },
+    ProcessStart { variable: String, path: String },
+    ProcessWait { variable: String },
+    ProcessKill { variable: String },
+    TcpConnect { variable: String, host: String, port: u32 },
+    TcpSend { variable: String, contents: StringOperand },
+    TcpClose { variable: String },
+    UdpOpen { variable: String, port: u32 },
+    UdpSend { variable: String, contents: StringOperand, host: String, port: u32 },
 }
 
 fn evaluate(
@@ -532,12 +572,133 @@ fn evaluate(
                 Value::String(path) => path,
                 _ => return Err("file.read path must be a string".into()),
             };
-            let bytes = fs::read(&path).map_err(|error| format!("file.read could not read '{path}': {error}"))?;
-            match String::from_utf8(bytes.clone()) {
-                Ok(contents) => Ok(Value::String(contents)),
-                Err(_) => Ok(Value::String(bytes.iter().map(u8::to_string).collect::<Vec<_>>().join(", "))),
-            }
+            Ok(Value::RuntimeString(RuntimeStringSource::FileRead(path)))
         }
+        Expression::Call { name, arguments } if matches!(name.as_str(), "system.info" | "terminal.info" | "file.watch" | "serial.read" | "serial.write" | "bluetooth.scan" | "bluetooth.pair" | "signal.wait") => {
+            let (operation, expected) = match name.as_str() {
+                "system.info" => (1, 0),
+                "terminal.info" => (2, 0),
+                "file.watch" => (3, 1),
+                "serial.read" => (4, 3),
+                "serial.write" => (5, 3),
+                "bluetooth.scan" => (6, 0),
+                "signal.wait" => (7, 1),
+                "bluetooth.pair" => (8, 1),
+                _ => unreachable!(),
+            };
+            if arguments.len() != expected {
+                return Err(format!("{name} expects {expected} argument(s)"));
+            }
+            let mut values = Vec::with_capacity(arguments.len());
+            for (index, argument) in arguments.iter().enumerate() {
+                let value = evaluate(argument, variables)?;
+                if matches!(name.as_str(), "serial.read" | "serial.write") && index == 1 {
+                    match &value {
+                        Value::Number(number) if number.is_finite() && number.fract() == 0.0 && *number >= 1.0 && *number <= 4_000_000.0 => {},
+                        Value::Number(_) => return Err(format!("{name} baud rate must be a whole number from 1 to 4000000")),
+                        _ => return Err(format!("{name} baud rate must be a number")),
+                    }
+                }
+                if name == "serial.read" && index == 2 {
+                    match &value {
+                        Value::Number(number) if number.is_finite() && number.fract() == 0.0 && *number >= 1.0 && *number <= 1_048_576.0 => {},
+                        Value::Number(_) => return Err("serial.read maximum byte count must be a whole number from 1 to 1048576".into()),
+                        _ => return Err("serial.read maximum byte count must be a number".into()),
+                    }
+                }
+                if name == "serial.write" && index == 2 && !matches!(value, Value::String(_)) {
+                    return Err("serial.write contents must be a string".into());
+                }
+                let text = match value {
+                    Value::String(value) => value,
+                    Value::Number(value) if value.is_finite() && value.fract() == 0.0 && value >= 0.0 && value <= u32::MAX as f64 => (value as u32).to_string(),
+                    Value::Number(_) => return Err(format!("{name} argument {} must be a non-negative whole number or string", index + 1)),
+                    _ => return Err(format!("{name} argument {} must be a string or number", index + 1)),
+                };
+                if index == 0 && matches!(name.as_str(), "file.watch" | "serial.read" | "serial.write" | "signal.wait" | "bluetooth.pair") && text.is_empty() {
+                    return Err(format!("{name} first argument cannot be empty"));
+                }
+                values.push(text);
+            }
+            Ok(Value::RuntimeString(RuntimeStringSource::NativeCall { operation, arguments: values }))
+        }
+        Expression::Call { name, arguments } if name == "random.secure" => {
+            if arguments.len() != 1 {
+                return Err("random.secure expects exactly one byte count".into());
+            }
+            let byte_count = match evaluate(&arguments[0], variables)? {
+                Value::Number(value)
+                    if value.is_finite() && value.fract() == 0.0 && value >= 1.0 && value <= 1_048_576.0 => value as u32,
+                Value::Number(_) => return Err("random.secure byte count must be a whole number from 1 to 1048576".into()),
+                _ => return Err("random.secure byte count must be a number".into()),
+            };
+            Ok(Value::RuntimeString(RuntimeStringSource::SecureRandom(byte_count)))
+        }
+        Expression::Call { name, arguments } if name == "net.udp.receive" => {
+            if arguments.len() != 2 {
+                return Err("net.udp.receive expects a socket handle and maximum byte count".into());
+            }
+            let variable = match evaluate(&arguments[0], variables)? {
+                Value::NetworkHandle(variable) => variable,
+                _ => return Err("net.udp.receive expects a handle returned by net.udp.open".into()),
+            };
+            let maximum = match evaluate(&arguments[1], variables)? {
+                Value::Number(value)
+                    if value.is_finite() && value.fract() == 0.0 && value >= 1.0 && value <= 65507.0 => value as u32,
+                Value::Number(_) => return Err("net.udp.receive maximum must be a whole number from 1 to 65507".into()),
+                _ => return Err("net.udp.receive maximum must be a number".into()),
+            };
+            Ok(Value::RuntimeString(RuntimeStringSource::UdpReceive { variable, maximum }))
+        }
+        Expression::Call { name, arguments } if name == "net.receive" => {
+            if arguments.len() != 2 {
+                return Err("net.receive expects a connection handle and maximum byte count".into());
+            }
+            let variable = match evaluate(&arguments[0], variables)? {
+                Value::NetworkHandle(variable) => variable,
+                _ => return Err("net.receive expects a handle returned by net.tcp.connect".into()),
+            };
+            let maximum = match evaluate(&arguments[1], variables)? {
+                Value::Number(value)
+                    if value.is_finite() && value.fract() == 0.0 && value >= 1.0 && value <= 16_777_216.0 => value as u32,
+                Value::Number(_) => return Err("net.receive maximum must be a whole number from 1 to 16777216".into()),
+                _ => return Err("net.receive maximum must be a number".into()),
+            };
+            Ok(Value::RuntimeString(RuntimeStringSource::TcpReceive { variable, maximum }))
+        }
+        Expression::Call { name, arguments } if name == "stdin.read" => {
+            if !arguments.is_empty() {
+                return Err("stdin.read expects no arguments".into());
+            }
+            Ok(Value::RuntimeString(RuntimeStringSource::StdinRead))
+        }
+        Expression::Call { name, arguments } if name == "args.get" => {
+            if arguments.len() != 1 {
+                return Err("args.get expects exactly one argument".into());
+            }
+            let index = match evaluate(&arguments[0], variables)? {
+                Value::Number(value)
+                    if value.is_finite() && value.fract() == 0.0 && value >= 0.0 && value < u32::MAX as f64 => value as u32,
+                Value::Number(_) => return Err("args.get index must be a non-negative whole number within the 32-bit range".into()),
+                _ => return Err("args.get index must be a number".into()),
+            };
+            Ok(Value::RuntimeString(RuntimeStringSource::Argument(index)))
+        }
+        Expression::Call { name, arguments } if name == "env.get" => {
+            if arguments.len() != 1 {
+                return Err("env.get expects exactly one argument".into());
+            }
+            let name = match evaluate(&arguments[0], variables)? {
+                Value::String(name) if !name.is_empty() => name,
+                Value::String(_) => return Err("env.get variable name cannot be empty".into()),
+                _ => return Err("env.get variable name must be a string".into()),
+            };
+            Ok(Value::RuntimeString(RuntimeStringSource::EnvironmentGet(name)))
+        }
+        Expression::Call { name, arguments } => Err(format!(
+            "Runtime function '{name}' with {} argument(s) is not supported in this expression context yet",
+            arguments.len()
+        )),
         Expression::UnaryMinus(value) => match evaluate(value, variables)? {
             Value::Number(value) => Ok(Value::Number(-value)),
             _ => Err("Unary minus requires a number".into()),
@@ -561,6 +722,12 @@ fn evaluate(
                         (Value::Number(a), Value::Number(b)) => a == b,
                         (Value::Boolean(a), Value::Boolean(b)) => a == b,
                         (Value::String(a), Value::String(b)) => a == b,
+                        (Value::RuntimeString(_), _) | (_, Value::RuntimeString(_)) => {
+                            return Err("Runtime string comparisons are not supported yet".into());
+                        }
+                        (Value::ProcessHandle(_), _) | (_, Value::ProcessHandle(_)) => {
+                            return Err("Process handles cannot be compared".into());
+                        }
                         _ => false,
                     };
                     Ok(Value::Boolean(if matches!(op, BinaryOp::Equal) {
@@ -618,8 +785,7 @@ fn execute_statements(
     statements: &[parser::Statement],
     variables: &mut HashMap<String, Value>,
     constants: &mut HashSet<String>,
-    output: &mut Vec<String>,
-    file_actions: &mut Vec<CompiledFileAction>,
+    file_actions: &mut Vec<CompiledAction>,
 ) -> Result<Option<i32>, String> {
     for statement in statements {
         match statement {
@@ -631,37 +797,222 @@ fn execute_statements(
                 if constants.contains(name) {
                     return Err(format!("Cannot reassign constant '{name}'"));
                 }
-                let value = evaluate(value, variables)?;
+                let mut value = if let parser::Expression::Call { name: function, arguments } = value {
+                    if function == "net.udp.open" {
+                        if arguments.len() != 1 {
+                            return Err("net.udp.open expects exactly one local port".into());
+                        }
+                        let port = match evaluate(&arguments[0], variables)? {
+                            Value::Number(value)
+                                if value.is_finite() && value.fract() == 0.0 && value >= 0.0 && value <= 65535.0 => value as u32,
+                            Value::Number(_) => return Err("net.udp.open port must be a whole number from 0 to 65535".into()),
+                            _ => return Err("net.udp.open port must be a number".into()),
+                        };
+                        file_actions.push(CompiledAction::UdpOpen {
+                            variable: name.clone(),
+                            port,
+                        });
+                        Value::NetworkHandle(name.clone())
+                    } else if function == "net.tcp.connect" {
+                        if arguments.len() != 2 {
+                            return Err("net.tcp.connect expects a host and port".into());
+                        }
+                        let host = match evaluate(&arguments[0], variables)? {
+                            Value::String(host) if !host.is_empty() => host,
+                            Value::String(_) => return Err("net.tcp.connect host cannot be empty".into()),
+                            _ => return Err("net.tcp.connect host must be a string".into()),
+                        };
+                        let port = match evaluate(&arguments[1], variables)? {
+                            Value::Number(value)
+                                if value.is_finite() && value.fract() == 0.0 && value >= 1.0 && value <= 65535.0 => value as u32,
+                            Value::Number(_) => return Err("net.tcp.connect port must be a whole number from 1 to 65535".into()),
+                            _ => return Err("net.tcp.connect port must be a number".into()),
+                        };
+                        file_actions.push(CompiledAction::TcpConnect {
+                            variable: name.clone(),
+                            host,
+                            port,
+                        });
+                        Value::NetworkHandle(name.clone())
+                    } else if function == "process.start" {
+                        if arguments.len() != 1 {
+                            return Err("process.start expects exactly one executable path".into());
+                        }
+                        let executable = match evaluate(&arguments[0], variables)? {
+                            Value::String(path) if !path.is_empty() => path,
+                            Value::String(_) => return Err("process.start executable path cannot be empty".into()),
+                            _ => return Err("process.start executable path must be a string".into()),
+                        };
+                        file_actions.push(CompiledAction::ProcessStart {
+                            variable: name.clone(),
+                            path: executable,
+                        });
+                        Value::ProcessHandle(name.clone())
+                    } else {
+                        evaluate(value, variables)?
+                    }
+                } else {
+                    evaluate(value, variables)?
+                };
+                if let Value::RuntimeString(source) = value {
+                    file_actions.push(CompiledAction::LoadRuntimeString {
+                        name: name.clone(),
+                        source,
+                    });
+                    value = Value::RuntimeString(RuntimeStringSource::Variable(name.clone()));
+                }
                 variables.insert(name.clone(), value);
                 if *constant {
                     constants.insert(name.clone());
                 }
             }
+            parser::Statement::Expression(expression) => match expression {
+                parser::Expression::Call { name, arguments } if name == "net.udp.send" => {
+                    if arguments.len() != 4 {
+                        return Err("net.udp.send expects a socket handle, string, host, and destination port".into());
+                    }
+                    let variable = match evaluate(&arguments[0], variables)? {
+                        Value::NetworkHandle(variable) => variable,
+                        _ => return Err("net.udp.send expects a handle returned by net.udp.open".into()),
+                    };
+                    let contents = match evaluate(&arguments[1], variables)? {
+                        Value::String(value) => StringOperand::Static(value),
+                        Value::RuntimeString(source) => StringOperand::Runtime(source),
+                        _ => return Err("net.udp.send data must be a string".into()),
+                    };
+                    let host = match evaluate(&arguments[2], variables)? {
+                        Value::String(host) if !host.is_empty() => host,
+                        Value::String(_) => return Err("net.udp.send host cannot be empty".into()),
+                        _ => return Err("net.udp.send host must be a string".into()),
+                    };
+                    let port = match evaluate(&arguments[3], variables)? {
+                        Value::Number(value)
+                            if value.is_finite() && value.fract() == 0.0 && value >= 1.0 && value <= 65535.0 => value as u32,
+                        Value::Number(_) => return Err("net.udp.send destination port must be a whole number from 1 to 65535".into()),
+                        _ => return Err("net.udp.send destination port must be a number".into()),
+                    };
+                    file_actions.push(CompiledAction::UdpSend { variable, contents, host, port });
+                }
+                parser::Expression::Call { name, arguments } if name == "net.send" || name == "net.close" => {
+                    if (name == "net.send" && arguments.len() != 2) || (name == "net.close" && arguments.len() != 1) {
+                        return Err(if name == "net.send" { "net.send expects a connection handle and string" } else { "net.close expects exactly one connection handle" }.into());
+                    }
+                    let variable = match evaluate(&arguments[0], variables)? {
+                        Value::NetworkHandle(variable) => variable,
+                        _ => return Err(format!("{name} expects a handle returned by net.tcp.connect")),
+                    };
+                    if name == "net.close" {
+                        file_actions.push(CompiledAction::TcpClose { variable });
+                    } else {
+                        let contents = match evaluate(&arguments[1], variables)? {
+                            Value::String(value) => StringOperand::Static(value),
+                            Value::RuntimeString(source) => StringOperand::Runtime(source),
+                            _ => return Err("net.send data must be a string".into()),
+                        };
+                        file_actions.push(CompiledAction::TcpSend { variable, contents });
+                    }
+                }
+                parser::Expression::Call { name, arguments } if name == "stdout.write" || name == "stderr.write" => {
+                    if arguments.len() != 1 {
+                        return Err(format!("{name} expects exactly one string argument"));
+                    }
+                    let contents = match evaluate(&arguments[0], variables)? {
+                        Value::String(value) => StringOperand::Static(value),
+                        Value::RuntimeString(source) => StringOperand::Runtime(source),
+                        _ => return Err(format!("{name} argument must be a string")),
+                    };
+                    let stream = if name == "stdout.write" { StreamKind::Stdout } else { StreamKind::Stderr };
+                    file_actions.push(CompiledAction::StreamWrite { stream, contents });
+                }
+                parser::Expression::Call { name, arguments } if name == "process.wait" || name == "process.kill" => {
+                    if arguments.len() != 1 {
+                        return Err(format!("{name} expects exactly one process handle"));
+                    }
+                    let variable = match evaluate(&arguments[0], variables)? {
+                        Value::ProcessHandle(variable) => variable,
+                        _ => return Err(format!("{name} expects a handle returned by process.start")),
+                    };
+                    if name == "process.wait" {
+                        file_actions.push(CompiledAction::ProcessWait { variable });
+                    } else {
+                        file_actions.push(CompiledAction::ProcessKill { variable });
+                    }
+                }
+                parser::Expression::Call { name, arguments } if name == "env.set" => {
+                    if arguments.len() != 2 {
+                        return Err("env.set expects exactly two arguments".into());
+                    }
+                    let name = match evaluate(&arguments[0], variables)? {
+                        Value::String(value) if !value.is_empty() => value,
+                        Value::String(_) => return Err("env.set variable name cannot be empty".into()),
+                        _ => return Err("env.set variable name must be a string".into()),
+                    };
+                    let value = match evaluate(&arguments[1], variables)? {
+                        Value::String(value) => value,
+                        _ => return Err("env.set value must be a string".into()),
+                    };
+                    file_actions.push(CompiledAction::EnvironmentSet { name, value });
+                }
+                parser::Expression::Call { name, arguments } if name == "env.remove" => {
+                    if arguments.len() != 1 {
+                        return Err("env.remove expects exactly one argument".into());
+                    }
+                    let name = match evaluate(&arguments[0], variables)? {
+                        Value::String(value) if !value.is_empty() => value,
+                        Value::String(_) => return Err("env.remove variable name cannot be empty".into()),
+                        _ => return Err("env.remove variable name must be a string".into()),
+                    };
+                    file_actions.push(CompiledAction::EnvironmentRemove { name });
+                }
+                parser::Expression::Call { name, arguments } if name == "time.sleep" => {
+                    if arguments.len() != 1 {
+                        return Err("time.sleep expects exactly one argument".into());
+                    }
+                    let milliseconds = match evaluate(&arguments[0], variables)? {
+                        Value::Number(value)
+                            if value.is_finite()
+                                && value.fract() == 0.0
+                                && value >= 0.0
+                                && value <= u32::MAX as f64 => value as u32,
+                        Value::Number(_) => return Err("time.sleep duration must be a non-negative whole number within the 32-bit range".into()),
+                        _ => return Err("time.sleep duration must be a number".into()),
+                    };
+                    file_actions.push(CompiledAction::Sleep { milliseconds });
+                }
+                parser::Expression::Call { name, .. } => return Err(format!("Runtime function '{name}' is not implemented yet")),
+                _ => return Err("Only runtime function calls can be used as standalone statements".into()),
+            },
             parser::Statement::Print(expression) => {
                 let value = evaluate(expression, variables)?;
-                output.push(match value {
-                    Value::String(value) => value,
-                    Value::Number(value) => value.to_string(),
-                    Value::Boolean(value) => value.to_string(),
-                });
+                match value {
+                    Value::RuntimeString(source) => file_actions.push(CompiledAction::PrintRuntimeString { source }),
+                    Value::String(contents) => file_actions.push(CompiledAction::Print { contents }),
+                    Value::Number(value) => file_actions.push(CompiledAction::Print { contents: value.to_string() }),
+                    Value::Boolean(value) => file_actions.push(CompiledAction::Print { contents: value.to_string() }),
+                    Value::ProcessHandle(_) => return Err("Process handles cannot be printed".into()),
+                    Value::NetworkHandle(_) => return Err("Network handles cannot be printed".into()),
+                }
             }
             parser::Statement::FileWrite { path, contents, mode } => {
                 let path = match evaluate(path, variables)? { Value::String(v) => v, _ => return Err("file.write path must be a string".into()) };
-                let contents = match evaluate(contents, variables)? { Value::String(v) => v, _ => return Err("file.write contents must be a string".into()) };
-                file_actions.push(CompiledFileAction::Write { path, contents, mode: *mode });
+                match evaluate(contents, variables)? {
+                    Value::String(contents) => file_actions.push(CompiledAction::Write { path, contents, mode: *mode }),
+                    Value::RuntimeString(source) => file_actions.push(CompiledAction::WriteRuntimeString { path, source, mode: *mode }),
+                    _ => return Err("file.write contents must be a string".into()),
+                }
             }
             parser::Statement::FileCreate(path) => {
                 let path = match evaluate(path, variables)? { Value::String(v) => v, _ => return Err("file.create path must be a string".into()) };
-                file_actions.push(CompiledFileAction::Create { path });
+                file_actions.push(CompiledAction::Create { path });
             }
             parser::Statement::FileDelete(path) => {
                 let path = match evaluate(path, variables)? { Value::String(v) => v, _ => return Err("file.delete path must be a string".into()) };
-                file_actions.push(CompiledFileAction::Delete { path });
+                file_actions.push(CompiledAction::Delete { path });
             }
             parser::Statement::FileRename { source, destination } => {
                 let source = match evaluate(source, variables)? { Value::String(v) => v, _ => return Err("file.rename source path must be a string".into()) };
                 let destination = match evaluate(destination, variables)? { Value::String(v) => v, _ => return Err("file.rename destination path must be a string".into()) };
-                file_actions.push(CompiledFileAction::Rename { source, destination });
+                file_actions.push(CompiledAction::Rename { source, destination });
             }
             parser::Statement::Exit(expression) => match evaluate(expression, variables)? {
                 Value::Number(code)
@@ -683,14 +1034,14 @@ fn execute_statements(
             } => match evaluate(condition, variables)? {
                 Value::Boolean(true) => {
                     if let Some(code) =
-                        execute_statements(then_branch, variables, constants, output, file_actions)?
+                        execute_statements(then_branch, variables, constants, file_actions)?
                     {
                         return Ok(Some(code));
                     }
                 }
                 Value::Boolean(false) => {
                     if let Some(code) =
-                        execute_statements(else_branch, variables, constants, output, file_actions)?
+                        execute_statements(else_branch, variables, constants, file_actions)?
                     {
                         return Ok(Some(code));
                     }
@@ -725,11 +1076,226 @@ fn interpolate(text: &str, variables: &HashMap<String, Value>) -> Result<String,
             Value::Number(value) => output.push_str(&value.to_string()),
             Value::Boolean(value) => output.push_str(&value.to_string()),
             Value::String(value) => output.push_str(&value),
+            Value::RuntimeString(_) => return Err("Runtime strings cannot be interpolated yet".into()),
+            Value::ProcessHandle(_) => return Err("Process handles cannot be interpolated".into()),
+            Value::NetworkHandle(_) => return Err("Network handles cannot be interpolated".into()),
         }
         remaining = &after_open[close + 1..];
     }
     output.push_str(remaining);
     Ok(output)
+}
+
+struct RuntimeImports {
+    fopen: FuncId,
+    fclose: FuncId,
+    getenv: FuncId,
+    fseek: FuncId,
+    ftell: FuncId,
+    calloc: FuncId,
+    fread: FuncId,
+    strlen: FuncId,
+    memcpy: FuncId,
+    stdin_read: FuncId,
+    tcp_receive: FuncId,
+    udp_receive: FuncId,
+    secure_random: FuncId,
+}
+
+fn declare_runtime_string(
+    module: &mut ObjectModule,
+    builder: &mut FunctionBuilder,
+    pointer_type: Type,
+    label: &str,
+    index: usize,
+    value: &str,
+) -> Result<IrValue, String> {
+    let data_id = module
+        .declare_data(&format!("ceescript_runtime_{label}_{index}"), Linkage::Local, false, false)
+        .map_err(|e| e.to_string())?;
+    let mut data = cranelift_module::DataDescription::new();
+    let mut bytes = value.as_bytes().to_vec();
+    bytes.push(0);
+    data.define(bytes.into_boxed_slice());
+    module.define_data(data_id, &data).map_err(|e| e.to_string())?;
+    let global = module.declare_data_in_func(data_id, builder.func);
+    Ok(builder.ins().symbol_value(pointer_type, global))
+}
+
+fn emit_return_if(builder: &mut FunctionBuilder, condition: IrValue) {
+    let failed_block = builder.create_block();
+    let success_block = builder.create_block();
+    builder.ins().brif(condition, failed_block, &[], success_block, &[]);
+    builder.switch_to_block(failed_block);
+    let code = builder.ins().iconst(types::I32, 1);
+    builder.ins().return_(&[code]);
+    builder.seal_block(failed_block);
+    builder.switch_to_block(success_block);
+    builder.seal_block(success_block);
+}
+
+fn emit_runtime_string_source(
+    source: &RuntimeStringSource,
+    index: usize,
+    module: &mut ObjectModule,
+    builder: &mut FunctionBuilder,
+    pointer_type: Type,
+    long_type: Type,
+    imports: &RuntimeImports,
+    argc: IrValue,
+    argv: IrValue,
+    network_handles: &HashMap<String, IrValue>,
+) -> Result<(IrValue, bool), String> {
+    match source {
+        RuntimeStringSource::NativeCall { operation, arguments } => {
+            let mut signature = module.make_signature();
+            signature.params.push(AbiParam::new(types::I32));
+            for _ in 0..3 { signature.params.push(AbiParam::new(pointer_type)); }
+            signature.returns.push(AbiParam::new(pointer_type));
+            let function = module.declare_function("cs_native_call", Linkage::Import, &signature).map_err(|e| e.to_string())?;
+            let operation = builder.ins().iconst(types::I32, *operation as i64);
+            let mut params = vec![operation];
+            for argument_index in 0..3 {
+                let value = arguments.get(argument_index).map(String::as_str).unwrap_or("");
+                params.push(declare_runtime_string(module, builder, pointer_type, &format!("native_argument_{index}"), argument_index, value)?);
+            }
+            let function_ref = module.declare_func_in_func(function, builder.func);
+            let call = builder.ins().call(function_ref, &params);
+            let address = builder.inst_results(call)[0];
+            let null_pointer = builder.ins().iconst(pointer_type, 0);
+            let failed = builder.ins().icmp(IntCC::Equal, address, null_pointer);
+            emit_return_if(builder, failed);
+            Ok((address, true))
+        }
+        RuntimeStringSource::SecureRandom(byte_count) => {
+            let random_ref = module.declare_func_in_func(imports.secure_random, builder.func);
+            let byte_count = builder.ins().iconst(types::I32, *byte_count as i64);
+            let random_call = builder.ins().call(random_ref, &[byte_count]);
+            let address = builder.inst_results(random_call)[0];
+            let null_pointer = builder.ins().iconst(pointer_type, 0);
+            let failed = builder.ins().icmp(IntCC::Equal, address, null_pointer);
+            emit_return_if(builder, failed);
+            Ok((address, true))
+        }
+        RuntimeStringSource::UdpReceive { variable, maximum } => {
+            let handle = *network_handles.get(variable).ok_or_else(|| format!("UDP socket '{variable}' was used before it was opened"))?;
+            let receive_ref = module.declare_func_in_func(imports.udp_receive, builder.func);
+            let maximum = builder.ins().iconst(types::I32, *maximum as i64);
+            let receive_call = builder.ins().call(receive_ref, &[handle, maximum]);
+            let address = builder.inst_results(receive_call)[0];
+            let null_pointer = builder.ins().iconst(pointer_type, 0);
+            let failed = builder.ins().icmp(IntCC::Equal, address, null_pointer);
+            emit_return_if(builder, failed);
+            Ok((address, true))
+        }
+        RuntimeStringSource::TcpReceive { variable, maximum } => {
+            let handle = *network_handles.get(variable).ok_or_else(|| format!("TCP connection '{variable}' was used before it was connected"))?;
+            let receive_ref = module.declare_func_in_func(imports.tcp_receive, builder.func);
+            let maximum = builder.ins().iconst(types::I32, *maximum as i64);
+            let receive_call = builder.ins().call(receive_ref, &[handle, maximum]);
+            let address = builder.inst_results(receive_call)[0];
+            let null_pointer = builder.ins().iconst(pointer_type, 0);
+            let failed = builder.ins().icmp(IntCC::Equal, address, null_pointer);
+            emit_return_if(builder, failed);
+            Ok((address, true))
+        }
+        RuntimeStringSource::StdinRead => {
+            let read_ref = module.declare_func_in_func(imports.stdin_read, builder.func);
+            let read_call = builder.ins().call(read_ref, &[]);
+            let address = builder.inst_results(read_call)[0];
+            let null_pointer = builder.ins().iconst(pointer_type, 0);
+            let failed = builder.ins().icmp(IntCC::Equal, address, null_pointer);
+            emit_return_if(builder, failed);
+            Ok((address, true))
+        }
+        RuntimeStringSource::Variable(_) => Err("Internal error: runtime string variable was not resolved".into()),
+        RuntimeStringSource::Argument(index) => {
+            let required_count = *index as i64 + 2;
+            let missing = builder.ins().icmp_imm_u(IntCC::UnsignedLessThan, argc, required_count);
+            emit_return_if(builder, missing);
+            let pointer_bytes = if pointer_type == types::I64 { 8 } else { 4 };
+            let offset = builder.ins().iconst(pointer_type, (*index as i64 + 1) * pointer_bytes);
+            let argument_address = builder.ins().iadd(argv, offset);
+            let argument = builder.ins().load(pointer_type, MemFlagsData::new(), argument_address, 0);
+            Ok((argument, false))
+        }
+        RuntimeStringSource::EnvironmentGet(name) => {
+            let name_address = declare_runtime_string(module, builder, pointer_type, "environment_lookup", index, name)?;
+            let getenv_ref = module.declare_func_in_func(imports.getenv, builder.func);
+            let call = builder.ins().call(getenv_ref, &[name_address]);
+            let address = builder.inst_results(call)[0];
+            let null_pointer = builder.ins().iconst(pointer_type, 0);
+            let missing = builder.ins().icmp(IntCC::Equal, address, null_pointer);
+            emit_return_if(builder, missing);
+            let strlen_ref = module.declare_func_in_func(imports.strlen, builder.func);
+            let length_call = builder.ins().call(strlen_ref, &[address]);
+            let length = builder.inst_results(length_call)[0];
+            let allocation_size = builder.ins().iadd_imm_u(length, 1);
+            let one = builder.ins().iconst(pointer_type, 1);
+            let calloc_ref = module.declare_func_in_func(imports.calloc, builder.func);
+            let allocation_call = builder.ins().call(calloc_ref, &[one, allocation_size]);
+            let copy = builder.inst_results(allocation_call)[0];
+            let allocation_failed = builder.ins().icmp(IntCC::Equal, copy, null_pointer);
+            emit_return_if(builder, allocation_failed);
+            let memcpy_ref = module.declare_func_in_func(imports.memcpy, builder.func);
+            builder.ins().call(memcpy_ref, &[copy, address, allocation_size]);
+            Ok((copy, true))
+        }
+        RuntimeStringSource::FileRead(path) => {
+            let path_address = declare_runtime_string(module, builder, pointer_type, "read_path", index, path)?;
+            let mode_address = declare_runtime_string(module, builder, pointer_type, "read_mode", index, "rb")?;
+            let fopen_ref = module.declare_func_in_func(imports.fopen, builder.func);
+            let open_call = builder.ins().call(fopen_ref, &[path_address, mode_address]);
+            let handle = builder.inst_results(open_call)[0];
+            let null_pointer = builder.ins().iconst(pointer_type, 0);
+            let open_failed = builder.ins().icmp(IntCC::Equal, handle, null_pointer);
+            emit_return_if(builder, open_failed);
+
+            let fseek_ref = module.declare_func_in_func(imports.fseek, builder.func);
+            let zero_offset = builder.ins().iconst(long_type, 0);
+            let seek_end = builder.ins().iconst(types::I32, 2);
+            let seek_end_call = builder.ins().call(fseek_ref, &[handle, zero_offset, seek_end]);
+            let seek_end_result = builder.inst_results(seek_end_call)[0];
+            let seek_end_failed = builder.ins().icmp_imm_s(IntCC::NotEqual, seek_end_result, 0);
+            emit_return_if(builder, seek_end_failed);
+
+            let ftell_ref = module.declare_func_in_func(imports.ftell, builder.func);
+            let size_call = builder.ins().call(ftell_ref, &[handle]);
+            let file_size = builder.inst_results(size_call)[0];
+            let invalid_size = builder.ins().icmp_imm_s(IntCC::SignedLessThan, file_size, 0);
+            emit_return_if(builder, invalid_size);
+
+            let zero_offset = builder.ins().iconst(long_type, 0);
+            let seek_start = builder.ins().iconst(types::I32, 0);
+            let seek_start_call = builder.ins().call(fseek_ref, &[handle, zero_offset, seek_start]);
+            let seek_start_result = builder.inst_results(seek_start_call)[0];
+            let seek_start_failed = builder.ins().icmp_imm_s(IntCC::NotEqual, seek_start_result, 0);
+            emit_return_if(builder, seek_start_failed);
+
+            let size = if long_type == pointer_type {
+                file_size
+            } else {
+                builder.ins().uextend(pointer_type, file_size)
+            };
+            let allocation_size = builder.ins().iadd_imm_u(size, 1);
+            let one = builder.ins().iconst(pointer_type, 1);
+            let calloc_ref = module.declare_func_in_func(imports.calloc, builder.func);
+            let alloc_call = builder.ins().call(calloc_ref, &[one, allocation_size]);
+            let buffer = builder.inst_results(alloc_call)[0];
+            let allocation_failed = builder.ins().icmp(IntCC::Equal, buffer, null_pointer);
+            emit_return_if(builder, allocation_failed);
+
+            let fread_ref = module.declare_func_in_func(imports.fread, builder.func);
+            let read_one = builder.ins().iconst(pointer_type, 1);
+            let read_call = builder.ins().call(fread_ref, &[buffer, read_one, size, handle]);
+            let bytes_read = builder.inst_results(read_call)[0];
+            let read_failed = builder.ins().icmp(IntCC::NotEqual, bytes_read, size);
+            emit_return_if(builder, read_failed);
+            let fclose_ref = module.declare_func_in_func(imports.fclose, builder.func);
+            builder.ins().call(fclose_ref, &[handle]);
+            Ok((buffer, true))
+        }
+    }
 }
 
 fn emit_object(program: &parser::Program, path: &Path, opt_level: &str) -> Result<(), String> {
@@ -760,13 +1326,6 @@ fn emit_object(program: &parser::Program, path: &Path, opt_level: &str) -> Resul
     let mut module = ObjectModule::new(object_builder);
     let pointer_type = module.target_config().pointer_type();
 
-    let mut puts_signature = module.make_signature();
-    puts_signature.params.push(AbiParam::new(pointer_type));
-    puts_signature.returns.push(AbiParam::new(types::I32));
-    let puts_id = module
-        .declare_function("puts", Linkage::Import, &puts_signature)
-        .map_err(|e| e.to_string())?;
-
     let mut fopen_signature = module.make_signature();
     fopen_signature.params.push(AbiParam::new(pointer_type));
     fopen_signature.params.push(AbiParam::new(pointer_type));
@@ -795,7 +1354,161 @@ fn emit_object(program: &parser::Program, path: &Path, opt_level: &str) -> Resul
     fclose_signature.returns.push(AbiParam::new(types::I32));
     let fclose_id = module.declare_function("fclose", Linkage::Import, &fclose_signature).map_err(|e| e.to_string())?;
 
+    let mut getenv_signature = module.make_signature();
+    getenv_signature.params.push(AbiParam::new(pointer_type));
+    getenv_signature.returns.push(AbiParam::new(pointer_type));
+    let getenv_id = module.declare_function("getenv", Linkage::Import, &getenv_signature).map_err(|e| e.to_string())?;
+
+    let long_type = if cfg!(target_os = "windows") { types::I32 } else { types::I64 };
+    let mut fseek_signature = module.make_signature();
+    fseek_signature.params.push(AbiParam::new(pointer_type));
+    fseek_signature.params.push(AbiParam::new(long_type));
+    fseek_signature.params.push(AbiParam::new(types::I32));
+    fseek_signature.returns.push(AbiParam::new(types::I32));
+    let fseek_id = module.declare_function("fseek", Linkage::Import, &fseek_signature).map_err(|e| e.to_string())?;
+
+    let mut ftell_signature = module.make_signature();
+    ftell_signature.params.push(AbiParam::new(pointer_type));
+    ftell_signature.returns.push(AbiParam::new(long_type));
+    let ftell_id = module.declare_function("ftell", Linkage::Import, &ftell_signature).map_err(|e| e.to_string())?;
+
+    let mut calloc_signature = module.make_signature();
+    calloc_signature.params.push(AbiParam::new(pointer_type));
+    calloc_signature.params.push(AbiParam::new(pointer_type));
+    calloc_signature.returns.push(AbiParam::new(pointer_type));
+    let calloc_id = module.declare_function("calloc", Linkage::Import, &calloc_signature).map_err(|e| e.to_string())?;
+
+    let mut fread_signature = module.make_signature();
+    fread_signature.params.push(AbiParam::new(pointer_type));
+    fread_signature.params.push(AbiParam::new(pointer_type));
+    fread_signature.params.push(AbiParam::new(pointer_type));
+    fread_signature.params.push(AbiParam::new(pointer_type));
+    fread_signature.returns.push(AbiParam::new(pointer_type));
+    let fread_id = module.declare_function("fread", Linkage::Import, &fread_signature).map_err(|e| e.to_string())?;
+
+    let mut strlen_signature = module.make_signature();
+    strlen_signature.params.push(AbiParam::new(pointer_type));
+    strlen_signature.returns.push(AbiParam::new(pointer_type));
+    let strlen_id = module.declare_function("strlen", Linkage::Import, &strlen_signature).map_err(|e| e.to_string())?;
+
+    let mut memcpy_signature = module.make_signature();
+    memcpy_signature.params.push(AbiParam::new(pointer_type));
+    memcpy_signature.params.push(AbiParam::new(pointer_type));
+    memcpy_signature.params.push(AbiParam::new(pointer_type));
+    memcpy_signature.returns.push(AbiParam::new(pointer_type));
+    let memcpy_id = module.declare_function("memcpy", Linkage::Import, &memcpy_signature).map_err(|e| e.to_string())?;
+
+    let mut stdin_read_signature = module.make_signature();
+    stdin_read_signature.returns.push(AbiParam::new(pointer_type));
+    let stdin_read_id = module.declare_function("cs_stdin_read", Linkage::Import, &stdin_read_signature).map_err(|e| e.to_string())?;
+
+    let mut print_signature = module.make_signature();
+    print_signature.params.push(AbiParam::new(pointer_type));
+    print_signature.returns.push(AbiParam::new(types::I32));
+    let print_id = module.declare_function("cs_print", Linkage::Import, &print_signature).map_err(|e| e.to_string())?;
+
+    let mut stream_write_signature = module.make_signature();
+    stream_write_signature.params.push(AbiParam::new(pointer_type));
+    stream_write_signature.returns.push(AbiParam::new(types::I32));
+    let stdout_write_id = module.declare_function("cs_stdout_write", Linkage::Import, &stream_write_signature).map_err(|e| e.to_string())?;
+    let stderr_write_id = module.declare_function("cs_stderr_write", Linkage::Import, &stream_write_signature).map_err(|e| e.to_string())?;
+
+    let mut free_signature = module.make_signature();
+    free_signature.params.push(AbiParam::new(pointer_type));
+    let free_id = module.declare_function("free", Linkage::Import, &free_signature).map_err(|e| e.to_string())?;
+
+    let mut sleep_signature = module.make_signature();
+    sleep_signature.params.push(AbiParam::new(types::I32));
+    #[cfg(target_os = "windows")]
+    let sleep_id = module.declare_function("Sleep", Linkage::Import, &sleep_signature).map_err(|e| e.to_string())?;
+    #[cfg(not(target_os = "windows"))]
+    let (sleep_seconds_id, sleep_microseconds_id) = (
+        module.declare_function("sleep", Linkage::Import, &sleep_signature).map_err(|e| e.to_string())?,
+        module.declare_function("usleep", Linkage::Import, &sleep_signature).map_err(|e| e.to_string())?,
+    );
+
+    let mut env_set_signature = module.make_signature();
+    env_set_signature.params.push(AbiParam::new(pointer_type));
+    env_set_signature.params.push(AbiParam::new(pointer_type));
+    #[cfg(not(target_os = "windows"))]
+    env_set_signature.params.push(AbiParam::new(types::I32));
+    env_set_signature.returns.push(AbiParam::new(types::I32));
+    #[cfg(target_os = "windows")]
+    let env_set_id = module.declare_function("_putenv_s", Linkage::Import, &env_set_signature).map_err(|e| e.to_string())?;
+    #[cfg(not(target_os = "windows"))]
+    let env_set_id = module.declare_function("setenv", Linkage::Import, &env_set_signature).map_err(|e| e.to_string())?;
+
+    let mut env_remove_signature = module.make_signature();
+    env_remove_signature.params.push(AbiParam::new(pointer_type));
+    #[cfg(target_os = "windows")]
+    env_remove_signature.params.push(AbiParam::new(pointer_type));
+    env_remove_signature.returns.push(AbiParam::new(types::I32));
+    #[cfg(target_os = "windows")]
+    let env_remove_id = module.declare_function("_putenv_s", Linkage::Import, &env_remove_signature).map_err(|e| e.to_string())?;
+    #[cfg(not(target_os = "windows"))]
+    let env_remove_id = module.declare_function("unsetenv", Linkage::Import, &env_remove_signature).map_err(|e| e.to_string())?;
+
+    let mut process_start_signature = module.make_signature();
+    process_start_signature.params.push(AbiParam::new(pointer_type));
+    process_start_signature.returns.push(AbiParam::new(pointer_type));
+    let process_start_id = module.declare_function("cs_process_start", Linkage::Import, &process_start_signature).map_err(|e| e.to_string())?;
+
+    let mut process_handle_signature = module.make_signature();
+    process_handle_signature.params.push(AbiParam::new(pointer_type));
+    process_handle_signature.returns.push(AbiParam::new(types::I32));
+    let process_wait_id = module.declare_function("cs_process_wait", Linkage::Import, &process_handle_signature).map_err(|e| e.to_string())?;
+    let process_kill_id = module.declare_function("cs_process_kill", Linkage::Import, &process_handle_signature).map_err(|e| e.to_string())?;
+
+    let mut tcp_connect_signature = module.make_signature();
+    tcp_connect_signature.params.push(AbiParam::new(pointer_type));
+    tcp_connect_signature.params.push(AbiParam::new(types::I32));
+    tcp_connect_signature.returns.push(AbiParam::new(pointer_type));
+    let tcp_connect_id = module.declare_function("cs_tcp_connect", Linkage::Import, &tcp_connect_signature).map_err(|e| e.to_string())?;
+
+    let mut tcp_send_signature = module.make_signature();
+    tcp_send_signature.params.push(AbiParam::new(pointer_type));
+    tcp_send_signature.params.push(AbiParam::new(pointer_type));
+    tcp_send_signature.returns.push(AbiParam::new(types::I32));
+    let tcp_send_id = module.declare_function("cs_tcp_send", Linkage::Import, &tcp_send_signature).map_err(|e| e.to_string())?;
+
+    let mut tcp_receive_signature = module.make_signature();
+    tcp_receive_signature.params.push(AbiParam::new(pointer_type));
+    tcp_receive_signature.params.push(AbiParam::new(types::I32));
+    tcp_receive_signature.returns.push(AbiParam::new(pointer_type));
+    let tcp_receive_id = module.declare_function("cs_tcp_receive", Linkage::Import, &tcp_receive_signature).map_err(|e| e.to_string())?;
+
+    let mut tcp_close_signature = module.make_signature();
+    tcp_close_signature.params.push(AbiParam::new(pointer_type));
+    tcp_close_signature.returns.push(AbiParam::new(types::I32));
+    let tcp_close_id = module.declare_function("cs_tcp_close", Linkage::Import, &tcp_close_signature).map_err(|e| e.to_string())?;
+
+    let mut udp_open_signature = module.make_signature();
+    udp_open_signature.params.push(AbiParam::new(types::I32));
+    udp_open_signature.returns.push(AbiParam::new(pointer_type));
+    let udp_open_id = module.declare_function("cs_udp_open", Linkage::Import, &udp_open_signature).map_err(|e| e.to_string())?;
+
+    let mut udp_send_signature = module.make_signature();
+    udp_send_signature.params.push(AbiParam::new(pointer_type));
+    udp_send_signature.params.push(AbiParam::new(pointer_type));
+    udp_send_signature.params.push(AbiParam::new(pointer_type));
+    udp_send_signature.params.push(AbiParam::new(types::I32));
+    udp_send_signature.returns.push(AbiParam::new(types::I32));
+    let udp_send_id = module.declare_function("cs_udp_send", Linkage::Import, &udp_send_signature).map_err(|e| e.to_string())?;
+
+    let mut udp_receive_signature = module.make_signature();
+    udp_receive_signature.params.push(AbiParam::new(pointer_type));
+    udp_receive_signature.params.push(AbiParam::new(types::I32));
+    udp_receive_signature.returns.push(AbiParam::new(pointer_type));
+    let udp_receive_id = module.declare_function("cs_udp_receive", Linkage::Import, &udp_receive_signature).map_err(|e| e.to_string())?;
+
+    let mut secure_random_signature = module.make_signature();
+    secure_random_signature.params.push(AbiParam::new(types::I32));
+    secure_random_signature.returns.push(AbiParam::new(pointer_type));
+    let secure_random_id = module.declare_function("cs_random_secure", Linkage::Import, &secure_random_signature).map_err(|e| e.to_string())?;
+
     let mut main_signature = module.make_signature();
+    main_signature.params.push(AbiParam::new(types::I32));
+    main_signature.params.push(AbiParam::new(pointer_type));
     main_signature.returns.push(AbiParam::new(types::I32));
     let main_id = module
         .declare_function("main", Linkage::Export, &main_signature)
@@ -809,43 +1522,25 @@ fn emit_object(program: &parser::Program, path: &Path, opt_level: &str) -> Resul
         let mut context = FunctionBuilderContext::new();
         let mut builder = FunctionBuilder::new(&mut function, &mut context);
         let entry = builder.create_block();
+        builder.append_block_params_for_function_params(entry);
         builder.switch_to_block(entry);
+        let argc = builder.block_params(entry)[0];
+        let argv = builder.block_params(entry)[1];
         builder.seal_block(entry);
 
         let mut variables = HashMap::<String, Value>::new();
         let mut constants = HashSet::<String>::new();
-        let mut output = Vec::new();
         let mut file_actions = Vec::new();
         let exit_code = execute_statements(
             &program.statements,
             &mut variables,
             &mut constants,
-            &mut output,
             &mut file_actions,
         )?
         .unwrap_or(0);
-        for (print_index, text) in output.iter().enumerate() {
-            let data_id = module
-                .declare_data(
-                    &format!("ceescript_string_{print_index}"),
-                    Linkage::Local,
-                    false,
-                    false,
-                )
-                .map_err(|e| e.to_string())?;
-            let mut data = cranelift_module::DataDescription::new();
-            let mut bytes = text.as_bytes().to_vec();
-            bytes.push(0);
-            data.define(bytes.into_boxed_slice());
-            module
-                .define_data(data_id, &data)
-                .map_err(|e| e.to_string())?;
-            let global = module.declare_data_in_func(data_id, builder.func);
-            let address = builder.ins().symbol_value(pointer_type, global);
-            let function_ref = module.declare_func_in_func(puts_id, builder.func);
-            builder.ins().call(function_ref, &[address]);
-        }
-
+        let mut runtime_strings = HashMap::<String, IrValue>::new();
+        let mut process_handles = HashMap::<String, IrValue>::new();
+        let mut network_handles = HashMap::<String, IrValue>::new();
         for (index, action) in file_actions.iter().enumerate() {
             let declare_string = |label: &str, value: &str, module: &mut ObjectModule, builder: &mut FunctionBuilder| -> Result<cranelift_codegen::ir::Value, String> {
                 let data_id = module.declare_data(&format!("ceescript_file_{label}_{index}"), Linkage::Local, false, false).map_err(|e| e.to_string())?;
@@ -858,7 +1553,106 @@ fn emit_object(program: &parser::Program, path: &Path, opt_level: &str) -> Resul
                 Ok(builder.ins().symbol_value(pointer_type, global))
             };
             let call_result = match action {
-                CompiledFileAction::Write { path, contents, mode } => {
+                CompiledAction::Print { contents } => {
+                    let address = declare_string("print", contents, &mut module, &mut builder)?;
+                    let print_ref = module.declare_func_in_func(print_id, builder.func);
+                    builder.ins().call(print_ref, &[address]);
+                    None
+                }
+                CompiledAction::PrintRuntimeString { source } => {
+                    let (address, should_free) = if let RuntimeStringSource::Variable(name) = source {
+                        (*runtime_strings.get(name).ok_or_else(|| format!("Runtime string '{name}' was used before it was initialized"))?, false)
+                    } else {
+                        let imports = RuntimeImports {
+                            fopen: fopen_id,
+                            fclose: fclose_id,
+                            getenv: getenv_id,
+                            fseek: fseek_id,
+                            ftell: ftell_id,
+                            calloc: calloc_id,
+                            fread: fread_id,
+                            strlen: strlen_id,
+                            memcpy: memcpy_id,
+                            stdin_read: stdin_read_id,
+                            tcp_receive: tcp_receive_id,
+                            udp_receive: udp_receive_id,
+                            secure_random: secure_random_id,
+                        };
+                        emit_runtime_string_source(
+                            source, index, &mut module, &mut builder, pointer_type, long_type, &imports, argc, argv, &network_handles,
+                        )?
+                    };
+                    let print_ref = module.declare_func_in_func(print_id, builder.func);
+                    builder.ins().call(print_ref, &[address]);
+                    if should_free {
+                        let free_ref = module.declare_func_in_func(free_id, builder.func);
+                        builder.ins().call(free_ref, &[address]);
+                    }
+                    None
+                }
+                CompiledAction::LoadRuntimeString { name, source } => {
+                    let imports = RuntimeImports {
+                        fopen: fopen_id,
+                        fclose: fclose_id,
+                        getenv: getenv_id,
+                        fseek: fseek_id,
+                        ftell: ftell_id,
+                        calloc: calloc_id,
+                        fread: fread_id,
+                        strlen: strlen_id,
+                        memcpy: memcpy_id,
+                        stdin_read: stdin_read_id,
+                        tcp_receive: tcp_receive_id,
+                        udp_receive: udp_receive_id,
+                        secure_random: secure_random_id,
+                    };
+                    let (address, _owned) = emit_runtime_string_source(
+                        source, index, &mut module, &mut builder, pointer_type, long_type, &imports, argc, argv, &network_handles,
+                    )?;
+                    runtime_strings.insert(name.clone(), address);
+                    None
+                }
+                CompiledAction::StreamWrite { stream, contents } => {
+                    let (address, should_free) = match contents {
+                        StringOperand::Static(value) => (
+                            declare_string("stream_contents", value, &mut module, &mut builder)?,
+                            false,
+                        ),
+                        StringOperand::Runtime(RuntimeStringSource::Variable(name)) => (
+                            *runtime_strings.get(name).ok_or_else(|| format!("Runtime string '{name}' was used before it was initialized"))?,
+                            false,
+                        ),
+                        StringOperand::Runtime(source) => {
+                            let imports = RuntimeImports {
+                                fopen: fopen_id,
+                                fclose: fclose_id,
+                                getenv: getenv_id,
+                                fseek: fseek_id,
+                                ftell: ftell_id,
+                                calloc: calloc_id,
+                                fread: fread_id,
+                                strlen: strlen_id,
+                                memcpy: memcpy_id,
+                                udp_receive: udp_receive_id,
+                                secure_random: secure_random_id,
+                                tcp_receive: tcp_receive_id,
+                                stdin_read: stdin_read_id,
+                            };
+                            emit_runtime_string_source(
+                                source, index, &mut module, &mut builder, pointer_type, long_type, &imports, argc, argv, &network_handles,
+                            )?
+                        }
+                    };
+                    let write_id = match stream { StreamKind::Stdout => stdout_write_id, StreamKind::Stderr => stderr_write_id };
+                    let write_ref = module.declare_func_in_func(write_id, builder.func);
+                    let write_call = builder.ins().call(write_ref, &[address]);
+                    if should_free {
+                        let free_ref = module.declare_func_in_func(free_id, builder.func);
+                        builder.ins().call(free_ref, &[address]);
+                    }
+                    Some(write_call)
+                }
+                CompiledAction::Write { path, contents, mode } => {
                     let path_address = declare_string("path", path, &mut module, &mut builder)?;
                     let mode_text = match mode { parser::WriteMode::Overwrite => "w", parser::WriteMode::Append => "a" };
                     let mode_address = declare_string("mode", mode_text, &mut module, &mut builder)?;
@@ -878,12 +1672,66 @@ fn emit_object(program: &parser::Program, path: &Path, opt_level: &str) -> Resul
                     builder.seal_block(write_block);
                     let content_address = declare_string("contents", contents, &mut module, &mut builder)?;
                     let fputs_ref = module.declare_func_in_func(fputs_id, builder.func);
-                    builder.ins().call(fputs_ref, &[content_address, handle]);
+                    let write_call = builder.ins().call(fputs_ref, &[content_address, handle]);
+                    let write_result = builder.inst_results(write_call)[0];
+                    let write_failed = builder.ins().icmp_imm_s(IntCC::SignedLessThan, write_result, 0);
                     let fclose_ref = module.declare_func_in_func(fclose_id, builder.func);
-                    builder.ins().call(fclose_ref, &[handle]);
+                    let close_call = builder.ins().call(fclose_ref, &[handle]);
+                    let close_result = builder.inst_results(close_call)[0];
+                    let close_failed = builder.ins().icmp_imm_s(IntCC::NotEqual, close_result, 0);
+                    emit_return_if(&mut builder, write_failed);
+                    emit_return_if(&mut builder, close_failed);
                     None
                 }
-                CompiledFileAction::Create { path } => {
+                CompiledAction::WriteRuntimeString { path, source, mode } => {
+                    let path_address = declare_string("runtime_write_path", path, &mut module, &mut builder)?;
+                    let mode_text = match mode { parser::WriteMode::Overwrite => "w", parser::WriteMode::Append => "a" };
+                    let mode_address = declare_string("runtime_write_mode", mode_text, &mut module, &mut builder)?;
+                    let fopen_ref = module.declare_func_in_func(fopen_id, builder.func);
+                    let open_call = builder.ins().call(fopen_ref, &[path_address, mode_address]);
+                    let handle = builder.inst_results(open_call)[0];
+                    let null_pointer = builder.ins().iconst(pointer_type, 0);
+                    let open_failed = builder.ins().icmp(IntCC::Equal, handle, null_pointer);
+                    emit_return_if(&mut builder, open_failed);
+                    let (contents_address, should_free) = if let RuntimeStringSource::Variable(name) = source {
+                        (*runtime_strings.get(name).ok_or_else(|| format!("Runtime string '{name}' was used before it was initialized"))?, false)
+                    } else {
+                        let imports = RuntimeImports {
+                            fopen: fopen_id,
+                            fclose: fclose_id,
+                            getenv: getenv_id,
+                            fseek: fseek_id,
+                            ftell: ftell_id,
+                            calloc: calloc_id,
+                            fread: fread_id,
+                            strlen: strlen_id,
+                            memcpy: memcpy_id,
+                            stdin_read: stdin_read_id,
+                            tcp_receive: tcp_receive_id,
+                            udp_receive: udp_receive_id,
+                            secure_random: secure_random_id,
+                        };
+                        emit_runtime_string_source(
+                            source, index, &mut module, &mut builder, pointer_type, long_type, &imports, argc, argv, &network_handles,
+                        )?
+                    };
+                    let fputs_ref = module.declare_func_in_func(fputs_id, builder.func);
+                    let write_call = builder.ins().call(fputs_ref, &[contents_address, handle]);
+                    let write_result = builder.inst_results(write_call)[0];
+                    let write_failed = builder.ins().icmp_imm_s(IntCC::SignedLessThan, write_result, 0);
+                    let fclose_ref = module.declare_func_in_func(fclose_id, builder.func);
+                    let close_call = builder.ins().call(fclose_ref, &[handle]);
+                    let close_result = builder.inst_results(close_call)[0];
+                    let close_failed = builder.ins().icmp_imm_s(IntCC::NotEqual, close_result, 0);
+                    if should_free {
+                        let free_ref = module.declare_func_in_func(free_id, builder.func);
+                        builder.ins().call(free_ref, &[contents_address]);
+                    }
+                    emit_return_if(&mut builder, write_failed);
+                    emit_return_if(&mut builder, close_failed);
+                    None
+                }
+                CompiledAction::Create { path } => {
                     let path_address = declare_string("path", path, &mut module, &mut builder)?;
                     let mode_address = declare_string("mode", "wx", &mut module, &mut builder)?;
                     let fopen_ref = module.declare_func_in_func(fopen_id, builder.func);
@@ -904,16 +1752,197 @@ fn emit_object(program: &parser::Program, path: &Path, opt_level: &str) -> Resul
                     builder.ins().call(fclose_ref, &[handle]);
                     None
                 }
-                CompiledFileAction::Delete { path } => {
+                CompiledAction::Delete { path } => {
                     let path_address = declare_string("path", path, &mut module, &mut builder)?;
                     let remove_ref = module.declare_func_in_func(remove_id, builder.func);
                     Some(builder.ins().call(remove_ref, &[path_address]))
                 }
-                CompiledFileAction::Rename { source, destination } => {
+                CompiledAction::Rename { source, destination } => {
                     let source_address = declare_string("source", source, &mut module, &mut builder)?;
                     let destination_address = declare_string("destination", destination, &mut module, &mut builder)?;
                     let rename_ref = module.declare_func_in_func(rename_id, builder.func);
                     Some(builder.ins().call(rename_ref, &[source_address, destination_address]))
+                }
+                CompiledAction::Sleep { milliseconds } => {
+                    #[cfg(target_os = "windows")]
+                    {
+                        let duration = builder.ins().iconst(types::I32, *milliseconds as i64);
+                        let sleep_ref = module.declare_func_in_func(sleep_id, builder.func);
+                        builder.ins().call(sleep_ref, &[duration]);
+                    }
+                    #[cfg(not(target_os = "windows"))]
+                    {
+                        let seconds = *milliseconds / 1000;
+                        let microseconds = (*milliseconds % 1000) * 1000;
+                        if seconds > 0 {
+                            let duration = builder.ins().iconst(types::I32, seconds as i64);
+                            let sleep_ref = module.declare_func_in_func(sleep_seconds_id, builder.func);
+                            builder.ins().call(sleep_ref, &[duration]);
+                        }
+                        if microseconds > 0 {
+                            let duration = builder.ins().iconst(types::I32, microseconds as i64);
+                            let sleep_ref = module.declare_func_in_func(sleep_microseconds_id, builder.func);
+                            builder.ins().call(sleep_ref, &[duration]);
+                        }
+                    }
+                    None
+                }
+                CompiledAction::EnvironmentSet { name, value } => {
+                    let name_address = declare_string("environment_name", name, &mut module, &mut builder)?;
+                    let value_address = declare_string("environment_value", value, &mut module, &mut builder)?;
+                    let env_ref = module.declare_func_in_func(env_set_id, builder.func);
+                    #[cfg(target_os = "windows")]
+                    {
+                        Some(builder.ins().call(env_ref, &[name_address, value_address]))
+                    }
+                    #[cfg(not(target_os = "windows"))]
+                    {
+                        let overwrite = builder.ins().iconst(types::I32, 1);
+                        Some(builder.ins().call(env_ref, &[name_address, value_address, overwrite]))
+                    }
+                }
+                CompiledAction::EnvironmentRemove { name } => {
+                    let name_address = declare_string("environment_name", name, &mut module, &mut builder)?;
+                    let env_ref = module.declare_func_in_func(env_remove_id, builder.func);
+                    #[cfg(target_os = "windows")]
+                    {
+                        let empty = declare_string("environment_empty", "", &mut module, &mut builder)?;
+                        Some(builder.ins().call(env_ref, &[name_address, empty]))
+                    }
+                    #[cfg(not(target_os = "windows"))]
+                    Some(builder.ins().call(env_ref, &[name_address]))
+                }
+                CompiledAction::UdpOpen { variable, port } => {
+                    let port = builder.ins().iconst(types::I32, *port as i64);
+                    let open_ref = module.declare_func_in_func(udp_open_id, builder.func);
+                    let open_call = builder.ins().call(open_ref, &[port]);
+                    let handle = builder.inst_results(open_call)[0];
+                    let failed = builder.ins().icmp_imm_s(IntCC::Equal, handle, -1);
+                    emit_return_if(&mut builder, failed);
+                    network_handles.insert(variable.clone(), handle);
+                    None
+                }
+                CompiledAction::UdpSend { variable, contents, host, port } => {
+                    let handle = *network_handles.get(variable).ok_or_else(|| format!("UDP socket '{variable}' was used before it was opened"))?;
+                    let host_address = declare_string("udp_destination_host", host, &mut module, &mut builder)?;
+                    let port = builder.ins().iconst(types::I32, *port as i64);
+                    let (address, should_free) = match contents {
+                        StringOperand::Static(value) => (
+                            declare_string("udp_send_data", value, &mut module, &mut builder)?,
+                            false,
+                        ),
+                        StringOperand::Runtime(RuntimeStringSource::Variable(name)) => (
+                            *runtime_strings.get(name).ok_or_else(|| format!("Runtime string '{name}' was used before it was initialized"))?,
+                            false,
+                        ),
+                        StringOperand::Runtime(source) => {
+                            let imports = RuntimeImports {
+                                fopen: fopen_id,
+                                fclose: fclose_id,
+                                getenv: getenv_id,
+                                fseek: fseek_id,
+                                ftell: ftell_id,
+                                calloc: calloc_id,
+                                fread: fread_id,
+                                strlen: strlen_id,
+                                memcpy: memcpy_id,
+                                stdin_read: stdin_read_id,
+                                tcp_receive: tcp_receive_id,
+                                udp_receive: udp_receive_id,
+                                secure_random: secure_random_id,
+                            };
+                            emit_runtime_string_source(
+                                source, index, &mut module, &mut builder, pointer_type, long_type, &imports, argc, argv, &network_handles,
+                            )?
+                        }
+                    };
+                    let send_ref = module.declare_func_in_func(udp_send_id, builder.func);
+                    let send_call = builder.ins().call(send_ref, &[handle, address, host_address, port]);
+                    if should_free {
+                        let free_ref = module.declare_func_in_func(free_id, builder.func);
+                        builder.ins().call(free_ref, &[address]);
+                    }
+                    Some(send_call)
+                }
+                CompiledAction::TcpConnect { variable, host, port } => {
+                    let host_address = declare_string("tcp_host", host, &mut module, &mut builder)?;
+                    let port = builder.ins().iconst(types::I32, *port as i64);
+                    let connect_ref = module.declare_func_in_func(tcp_connect_id, builder.func);
+                    let connect_call = builder.ins().call(connect_ref, &[host_address, port]);
+                    let handle = builder.inst_results(connect_call)[0];
+                    let failed = builder.ins().icmp_imm_s(IntCC::Equal, handle, -1);
+                    emit_return_if(&mut builder, failed);
+                    network_handles.insert(variable.clone(), handle);
+                    None
+                }
+                CompiledAction::TcpSend { variable, contents } => {
+                    let handle = *network_handles.get(variable).ok_or_else(|| format!("TCP connection '{variable}' was used before it was connected"))?;
+                    let (address, should_free) = match contents {
+                        StringOperand::Static(value) => (
+                            declare_string("tcp_send_data", value, &mut module, &mut builder)?,
+                            false,
+                        ),
+                        StringOperand::Runtime(RuntimeStringSource::Variable(name)) => (
+                            *runtime_strings.get(name).ok_or_else(|| format!("Runtime string '{name}' was used before it was initialized"))?,
+                            false,
+                        ),
+                        StringOperand::Runtime(source) => {
+                            let imports = RuntimeImports {
+                                fopen: fopen_id,
+                                fclose: fclose_id,
+                                getenv: getenv_id,
+                                fseek: fseek_id,
+                                ftell: ftell_id,
+                                calloc: calloc_id,
+                                fread: fread_id,
+                                strlen: strlen_id,
+                                udp_receive: udp_receive_id,
+                                secure_random: secure_random_id,
+                                memcpy: memcpy_id,
+                                stdin_read: stdin_read_id,
+                                tcp_receive: tcp_receive_id,
+                            };
+                            emit_runtime_string_source(
+                                source, index, &mut module, &mut builder, pointer_type, long_type, &imports, argc, argv, &network_handles,
+                            )?
+                        }
+                    };
+                    let send_ref = module.declare_func_in_func(tcp_send_id, builder.func);
+                    let send_call = builder.ins().call(send_ref, &[handle, address]);
+                    if should_free {
+                        let free_ref = module.declare_func_in_func(free_id, builder.func);
+                        builder.ins().call(free_ref, &[address]);
+                    }
+                    Some(send_call)
+                }
+                CompiledAction::TcpClose { variable } => {
+                    let handle = *network_handles.get(variable).ok_or_else(|| format!("TCP connection '{variable}' was used before it was connected"))?;
+                    let close_ref = module.declare_func_in_func(tcp_close_id, builder.func);
+                    Some(builder.ins().call(close_ref, &[handle]))
+                }
+                CompiledAction::ProcessStart { variable, path } => {
+                    let path_address = declare_string("process_path", path, &mut module, &mut builder)?;
+                    let start_ref = module.declare_func_in_func(process_start_id, builder.func);
+                    let start_call = builder.ins().call(start_ref, &[path_address]);
+                    let handle = builder.inst_results(start_call)[0];
+                    let failed = builder.ins().icmp_imm_s(IntCC::Equal, handle, -1);
+                    emit_return_if(&mut builder, failed);
+                    process_handles.insert(variable.clone(), handle);
+                    None
+                }
+                CompiledAction::ProcessWait { variable } => {
+                    let handle = *process_handles.get(variable).ok_or_else(|| format!("Process handle '{variable}' was used before it was started"))?;
+                    let wait_ref = module.declare_func_in_func(process_wait_id, builder.func);
+                    let wait_call = builder.ins().call(wait_ref, &[handle]);
+                    let wait_result = builder.inst_results(wait_call)[0];
+                    let failed = builder.ins().icmp_imm_s(IntCC::Equal, wait_result, -1);
+                    emit_return_if(&mut builder, failed);
+                    None
+                }
+                CompiledAction::ProcessKill { variable } => {
+                    let handle = *process_handles.get(variable).ok_or_else(|| format!("Process handle '{variable}' was used before it was started"))?;
+                    let kill_ref = module.declare_func_in_func(process_kill_id, builder.func);
+                    Some(builder.ins().call(kill_ref, &[handle]))
                 }
             };
             if let Some(call) = call_result {
@@ -948,13 +1977,40 @@ fn emit_object(program: &parser::Program, path: &Path, opt_level: &str) -> Resul
     Ok(())
 }
 
-fn link_object(object: &Path, output: &Path, resource: Option<&Path>) -> Result<(), String> {
+fn compile_runtime_support(object: &Path) -> Result<(PathBuf, PathBuf), String> {
+    let source_path = object.with_extension("ceescript-runtime.c");
+    let runtime_object = object.with_extension("ceescript-runtime.o");
+    fs::write(&source_path, include_str!("runtime.c"))
+        .map_err(|e| format!("Could not write native runtime support source: {e}"))?;
+    let compiler = if cfg!(windows) { "clang" } else { "cc" };
+    let result = Command::new(compiler)
+        .arg("-c")
+        .arg(&source_path)
+        .arg("-o")
+        .arg(&runtime_object)
+        .output()
+        .map_err(|e| format!("Could not start runtime support compiler '{compiler}': {e}"))?;
+    if !result.status.success() {
+        return Err(format!(
+            "Could not compile CeeScript runtime support:\n{}",
+            String::from_utf8_lossy(&result.stderr)
+        ));
+    }
+    Ok((source_path, runtime_object))
+}
+
+fn link_object(object: &Path, output: &Path, resource: Option<&Path>, runtime: Option<&Path>) -> Result<(), String> {
     let linker = if cfg!(windows) { "clang" } else { "cc" };
     let mut command = Command::new(linker);
     command.arg(object);
     if let Some(resource) = resource {
         command.arg(resource);
     }
+    if let Some(runtime) = runtime {
+        command.arg(runtime);
+    }
+    #[cfg(target_os = "windows")]
+    command.args(["-lws2_32", "-lbcrypt", "-lbthprops"]);
     let result = command
         .arg("-o")
         .arg(output)

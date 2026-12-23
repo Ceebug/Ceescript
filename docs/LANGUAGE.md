@@ -1,10 +1,10 @@
-# Ceescript language guide
+# CeeScript language guide
 
-Ceescript is a case-insensitive programming language. Source files use the `.cs` extension. This guide describes the language syntax and behaviour as the language is designed to work.
+CeeScript is a case-insensitive programming language. Source files use the `.cs` extension. This guide describes the language syntax and behaviour as the language is designed to work.
 
 ## 1. Basic program structure
 
-A Ceescript program is a sequence of statements. Every statement ends with a semicolon (`;`). Blocks use braces (`{` and `}`).
+A CeeScript program is a sequence of statements. Every statement ends with a semicolon (`;`). Blocks use braces (`{` and `}`).
 
 ```cs
 print "Hello!";
@@ -39,7 +39,7 @@ A comment is ignored by the compiler. A closing `#` is required.
 
 ## 3. Values and data types
 
-Ceescript has these built-in value types:
+CeeScript has these built-in value types:
 
 - **Boolean:** `true` and `false`.
 - **Number:** numeric values, including whole numbers and floating-point values.
@@ -58,7 +58,7 @@ items = ["apple", "pear", 3, true, null];
 nothing = null;
 ```
 
-Arrays use JSON array syntax and JSON value/structure rules. Ceescript does not provide a built-in JSON parsing function; JSON text that needs to be interpreted must be handled by the program.
+Arrays use JSON array syntax and JSON value/structure rules. CeeScript does not provide a built-in JSON parsing function; JSON text that needs to be interpreted must be handled by the program.
 
 ## 4. Variables
 
@@ -82,7 +82,7 @@ Use two equals signs when declaring a constant:
 
 ```cs
 maxPlayers == 8;
-appName == "Ceescript demo";
+appName == "CeeScript demo";
 ```
 
 A constant cannot be reassigned. Attempting to assign a new value to it is an error.
@@ -172,6 +172,25 @@ print "<#73a7ff>Blue text<##101820> on a dark background";
 
 The hexadecimal value specifies the colour. A later tag changes that colour again.
 
+### 5.4 Text style tags
+
+Text can also be styled with MiniMessage-style tags. Each opening tag enables a style, and its matching closing tag disables that style:
+
+| Style | Opening tag | Closing tag | ANSI enable / disable |
+|---|---|---|---|
+| Bold | `<bold>` or `<b>` | `</bold>` or `</b>` | `1` / `22` |
+| Italic | `<italic>` or `<i>` | `</italic>` or `</i>` | `3` / `23` |
+| Underline | `<underline>` or `<u>` | `</underline>` or `</u>` | `4` / `24` |
+| Strikethrough | `<strikethrough>` or `<st>` | `</strikethrough>` or `</st>` | `9` / `29` |
+
+```cs
+print "<bold>Important</bold> normal text";
+print "<i>Italic</i> and <u>underlined</u>";
+print "<st>Deprecated</st> <b>Current</b>";
+```
+
+The tags are converted to ANSI escape sequences when text is written to the terminal. They work with `print`, `stdout.write`, and `stderr.write`. Closing a tag disables only its corresponding style rather than resetting every active style.
+
 ## 6. Output and terminal display
 
 ### 6.1 Print
@@ -180,7 +199,7 @@ The hexadecimal value specifies the colour. A later tag changes that colour agai
 
 ```cs
 print "Hello, world!";
-name = "Ceescript";
+name = "CeeScript";
 print "Welcome to (name)";
 ```
 
@@ -248,7 +267,7 @@ For example, `input("Name:")` displays `Name: ` before the user types.
 
 ### 7.1 Arithmetic operators
 
-Ceescript supports the standard arithmetic operators:
+CeeScript supports the standard arithmetic operators:
 
 | Operator | Meaning |
 |---|---|
@@ -511,7 +530,7 @@ numbers = [1, 2, 3, 4];
 mixed = ["text", 12, true, null, [1, 2]];
 ```
 
-Array values and nested structure follow JSON rules. Ceescript provides array operations with JavaScript-equivalent behaviour.
+Array values and nested structure follow JSON rules. CeeScript provides array operations with JavaScript-equivalent behaviour.
 
 | Operation | Purpose |
 |---|---|
@@ -542,7 +561,7 @@ last = items.pop();
 
 ## 13. Built-in mathematical functions
 
-Ceescript provides mathematical functions using familiar function-call syntax. The trigonometric family includes `sin` and `asin`, along with corresponding standard trigonometric functions.
+CeeScript provides mathematical functions using familiar function-call syntax. The trigonometric family includes `sin` and `asin`, along with corresponding standard trigonometric functions.
 
 ```cs
 magnitude = abs(-12);
@@ -579,13 +598,13 @@ Paths are relative to the directory from which the program was executed. Absolut
 
 ### 15.1 Read
 
-`file.read` reads a file. Text files are returned as strings. If the file is not valid UTF-8, its bytes are returned as a string of base-10 byte values separated by commas.
+`file.read` reads a text file at executable runtime and returns its contents as a string. The file must exist and be readable when the compiled program runs. Binary-file handling and embedded NUL characters are not supported yet.
 
 ```cs
 contents = file.read("notes.txt");
 ```
 
-**Current compiler limitation:** `file.read` is evaluated when the compiler builds the executable, using the compiler process's current working directory. The resulting contents are embedded in the executable. It is not yet a runtime file read. A missing or unreadable file causes compilation to fail.
+The path is resolved relative to the compiled program's current working directory unless it is absolute. A missing or unreadable file causes the compiled program to exit with code `1`.
 
 ### 15.2 Write
 
@@ -599,7 +618,7 @@ file.write("notes.txt" "These are the new notes." overwrite);
 file.write("notes.txt" "\nAnother line." append);
 ```
 
-The file is opened when the compiled program runs, not when the compiler is run. The path is resolved relative to the program's current working directory unless it is absolute. If the file cannot be opened, the compiled program exits with code `1`.
+The file is opened when the compiled program runs, not when the compiler is run. The path is resolved relative to the program's current working directory unless it is absolute. If the file cannot be opened, written, or closed successfully, the compiled program exits with code `1`.
 
 ### 15.3 Create
 
@@ -701,12 +720,171 @@ fn abortApplication {
 abortApplication();
 ```
 
-## 18. Complete example
+## 18. Runtime services
+
+### 18.1 Time
+
+`time.sleep(milliseconds)` pauses the compiled program for the requested number of milliseconds. It runs when the executable runs, blocks the current thread, and does not create another thread.
+
+```cs
+time.sleep(250);
+```
+
+The duration must be a non-negative whole number that fits in a 32-bit unsigned integer.
+
+### 18.2 Environment variables
+
+`env.set(name value)` sets an environment variable for the running program. `env.remove(name)` removes it. These changes affect the compiled program and any child processes it later starts; they do not modify the parent shell's environment.
+
+```cs
+env.set("APP_MODE" "production");
+env.remove("APP_MODE");
+```
+
+Both functions run at executable runtime and end the program with exit code `1` if the operating system reports an error.
+
+`env.get(name)` reads an environment variable when the executable runs and returns its value as a string. If the variable is not set, the program exits with code `1`.
+
+```cs
+mode = env.get("APP_MODE");
+print mode;
+```
+
+### 18.3 Command-line arguments
+
+`args.get(index)` returns a command-line argument as a string. The index is zero-based and excludes the executable name. If the requested argument was not supplied, the program exits with code `1`.
+
+```cs
+filename = args.get(0);
+print filename;
+```
+
+Runtime strings returned by `file.read`, `env.get`, and `args.get` can be printed or used as the contents passed to `file.write`. Runtime-string interpolation and comparisons are not supported yet.
+
+### 18.4 Process management
+
+`process.start(path)` launches an executable directly, without invoking a command shell, and returns a process handle. Assign the handle to a variable, then pass it to `process.wait(handle)` to wait for the child to exit or `process.kill(handle)` to request termination.
+
+```cs
+child = process.start("//usr//bin//tool");
+process.wait(child);
+```
+
+The initial implementation starts the executable without additional command-line arguments. `process.wait` blocks the current thread and does not expose the child's exit code yet. `process.kill` uses the operating system's process-termination facility. A process handle can only be passed to `process.wait` or `process.kill`.
+
+### 18.5 Console streams
+
+`stdin.read()` reads one line from standard input, excluding the line ending, and returns it as a string. At end-of-input it returns an empty string. `stdout.write(text)` and `stderr.write(text)` write a string to the corresponding output stream without adding a newline.
+
+```cs
+input = stdin.read();
+stdout.write(input);
+stderr.write("An example diagnostic");
+```
+
+These functions run at executable runtime. Runtime strings from `file.read`, `env.get`, `args.get`, and `stdin.read` can be passed to either output function.
+
+### 18.6 TCP networking
+
+`net.tcp.connect(host port)` opens a TCP connection and returns a handle. `net.send(handle text)` sends all of a string, `net.receive(handle maximum)` waits for and returns up to the requested number of bytes, and `net.close(handle)` closes the connection.
+
+```cs
+connection = net.tcp.connect("example.com" 80);
+net.send(connection "GET / HTTP/1.0\r\n\r\n");
+response = net.receive(connection 4096);
+print response;
+net.close(connection);
+```
+
+The port must be from `1` to `65535`; the receive maximum must be from `1` to `16777216`. TCP operations are blocking. A receive may return fewer bytes than requested because TCP is a byte stream, not a message protocol. These initial functions are for text data; embedded NUL bytes and binary-safe buffers are not supported yet.
+
+### 18.7 UDP networking
+
+`net.udp.open(localPort)` opens a UDP socket bound to the requested local port. Port `0` asks the operating system to choose an available port. `net.udp.send(handle text host port)` sends one datagram, and `net.udp.receive(handle maximum)` waits for one datagram and returns its payload. Use `net.close(handle)` to close the socket.
+
+```cs
+socket = net.udp.open(0);
+net.udp.send(socket "hello" "127.0.0.1" 9000);
+message = net.udp.receive(socket 1024);
+print message;
+net.close(socket);
+```
+
+The destination port must be from `1` to `65535`; the receive maximum must be from `1` to `65507`. UDP sockets currently use IPv4. UDP receive returns one datagram and truncates it if it exceeds the requested maximum. These initial functions are for text data; embedded NUL bytes and binary-safe buffers are not supported yet.
+
+### 18.8 Secure random data
+
+`random.secure(byteCount)` obtains cryptographically secure random bytes from the operating system and returns them as lowercase hexadecimal text. The requested byte count must be from `1` to `1048576`; the returned string contains twice that many characters.
+
+```cs
+token = random.secure(32);
+print token;
+```
+
+### 18.9 System information
+
+`system.info()` returns operating-system, architecture, processor-count, and host information supported by the current platform.
+
+```cs
+information = system.info();
+print information;
+```
+
+### 18.10 Terminal information
+
+`terminal.info()` returns whether standard output is an interactive terminal and, when available, its column and row dimensions and terminal type.
+
+```cs
+terminal = terminal.info();
+print terminal;
+```
+
+### 18.11 File watching
+
+`file.watch(path)` waits until the specified directory changes and returns an event name such as `created`, `modified`, `deleted`, or `renamed`. This is a blocking operation.
+
+```cs
+event = file.watch(".//config");
+print event;
+```
+
+### 18.12 Serial ports
+
+`serial.read(path, baudRate, maximumBytes)` opens a serial port, configures its baud rate, reads up to the requested number of bytes, and closes it. `serial.write(path, baudRate, contents)` opens the port, writes the supplied text, closes it, and returns `written` on success. Supported baud rates depend on the operating system and device. Reads wait for data for up to approximately one second on POSIX systems. Use a device path such as `//dev//ttyUSB0` on Linux, `//dev//cu.usbserial-*` on macOS, or a COM port such as `COM3` on Windows.
+
+```cs
+received = serial.read("//dev//ttyUSB0" 9600 128);
+print received;
+writeStatus = serial.write("//dev//ttyUSB0" 9600 "hello");
+print writeStatus;
+```
+
+### 18.13 Bluetooth discovery
+
+`bluetooth.scan()` performs a discovery scan and returns the devices reported by the operating system. On Linux, this currently uses BlueZ's `bluetoothctl` command, which must be installed and available on `PATH`. Windows uses the Windows Bluetooth device API. macOS uses `system_profiler` to report Bluetooth devices known to the operating system. The returned text is platform-formatted device information. `bluetooth.pair(address)` requests pairing on Linux and Windows; pairing is not currently implemented on macOS.
+
+```cs
+devices = bluetooth.scan();
+print devices;
+pairStatus = bluetooth.pair("00:11:22:33:44:55");
+print pairStatus;
+```
+
+### 18.14 Signal handling
+
+`signal.wait(name)` installs a handler for a supported process signal and blocks until it is received. Supported names are `interrupt`, `terminate`, and `hangup` on POSIX systems; Windows supports `interrupt` and `break` console events. It returns the name supplied to the function.
+
+```cs
+received = signal.wait("interrupt");
+print received;
+```
+
+## 19. Complete example
 
 ```cs
 # A small example using variables, functions, conditions, loops and arrays. #
 
-appName == "Ceescript example";
+appName == "CeeScript example";
 items = ["first", "second", "third"];
 
 fn greet name {
@@ -731,7 +909,7 @@ if count >= 3 {
 exit 0;
 ```
 
-## 19. Compiler
+## 20. Compiler
 
 Build the compiler from the repository with Rust stable:
 
@@ -757,7 +935,7 @@ Set application metadata and an icon:
 csc hello.cs -o hello \
     --app-name "My Application" \
     --app-version 1.0.0 \
-    --app-description "An example Ceescript application" \
+    --app-description "An example CeeScript application" \
     --app-author "Your Name"
 ```
 
@@ -791,4 +969,4 @@ Compiler options:
 
 Cargo builds the compiler itself for the current host operating system by default. Run `cargo build --release`, then use `target/release/csc` (or `target\release\csc.exe` on Windows).
 
-The Ceescript compiler produces a native program for its host platform. Linux metadata creates a `.desktop` entry beside the executable. Windows metadata and `.ico` icons are embedded in the `.exe` using a resource compiler. macOS metadata creates a `.app` bundle with an `Info.plist`, `PkgInfo`, and optional `.icns` icon. Cross-compilation of Ceescript programs is not implemented yet.
+The CeeScript compiler produces a native program for its host platform. Linux metadata creates a `.desktop` entry beside the executable. Windows metadata and `.ico` icons are embedded in the `.exe` using a resource compiler. macOS metadata creates a `.app` bundle with an `Info.plist`, `PkgInfo`, and optional `.icns` icon. Cross-compilation of CeeScript programs is not implemented yet.

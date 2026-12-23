@@ -1,0 +1,429 @@
+use std::{
+    fs,
+    io::{Read, Write},
+    net::{TcpListener, UdpSocket},
+    path::{Path, PathBuf},
+    process::{Command, Output, Stdio},
+    thread,
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+
+fn stdout_text(output: &Output) -> String {
+    String::from_utf8(output.stdout.clone()).unwrap().replace("\r\n", "\n")
+}
+
+fn normalized_text(bytes: &[u8]) -> Vec<u8> {
+    String::from_utf8(bytes.to_vec()).unwrap().replace("\r\n", "\n").into_bytes()
+}
+
+fn temporary_directory(label: &str) -> PathBuf {
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let path =
+        std::env::temp_dir().join(format!("ceescript-{label}-{}-{nonce}", std::process::id()));
+    fs::create_dir_all(&path).unwrap();
+    path
+}
+
+fn compile(directory: &Path, source: &str) -> PathBuf {
+    let source_path = directory.join("program.cs");
+    let output_path = directory.join(if cfg!(windows) {
+        "program.exe"
+    } else {
+        "program"
+    });
+    fs::write(&source_path, source).unwrap();
+    let result = Command::new(env!("CARGO_BIN_EXE_csc"))
+        .arg(&source_path)
+        .arg("-o")
+        .arg(&output_path)
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "compiler failed: {}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    output_path
+}
+
+#[test]
+fn runtime_file_read_and_returned_strings_work_after_compilation() {
+    let directory = temporary_directory("runtime-read");
+    let executable = compile(
+        &directory,
+        "contents = file.read(\"input.txt\"); mode = env.get(\"CEE_TEST_MODE\"); file.write(\"copy.txt\" contents overwrite); file.write(\"input.txt\" \"changed after assignment\" overwrite); env.set(\"CEE_TEST_MODE\" \"changed\"); print contents; print mode;",
+    );
+
+    // The input deliberately does not exist until after compilation.
+    fs::write(directory.join("input.txt"), "created after compilation").unwrap();
+    let result = Command::new(&executable)
+        .current_dir(&directory)
+        .env("CEE_TEST_MODE", "value captured at assignment")
+        .output()
+        .unwrap();
+    assert!(result.status.success());
+    assert_eq!(
+        stdout_text(&result),
+        "created after compilation\nvalue captured at assignment\n"
+    );
+    assert_eq!(
+        fs::read_to_string(directory.join("copy.txt")).unwrap(),
+        "created after compilation"
+    );
+    assert_eq!(
+        fs::read_to_string(directory.join("input.txt")).unwrap(),
+        "changed after assignment"
+    );
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn environment_and_command_line_strings_are_runtime_values() {
+    let directory = temporary_directory("runtime-values");
+    let executable = compile(
+        &directory,
+        "argument = args.get(0); mode = env.get(\"CEE_TEST_MODE\"); env.set(\"CEE_TEST_MUTATION\" \"set-inside-program\"); changed = env.get(\"CEE_TEST_MUTATION\"); print argument; print mode; print changed; file.write(\"values.txt\" argument overwrite); env.remove(\"CEE_TEST_MUTATION\");",
+    );
+    let result = Command::new(&executable)
+        .current_dir(&directory)
+        .arg("argument-from-launch")
+        .env("CEE_TEST_MODE", "environment-from-launch")
+        .output()
+        .unwrap();
+    assert!(result.status.success());
+    assert_eq!(
+        stdout_text(&result),
+        "argument-from-launch\nenvironment-from-launch\nset-inside-program\n"
+    );
+    assert_eq!(
+        fs::read_to_string(directory.join("values.txt")).unwrap(),
+        "argument-from-launch"
+    );
+
+    let remove_executable = compile(
+        &directory,
+        "env.remove(\"CEE_TEST_MUTATION\"); print env.get(\"CEE_TEST_MUTATION\");",
+    );
+    let result = Command::new(&remove_executable)
+        .env("CEE_TEST_MUTATION", "must-be-removed")
+        .output()
+        .unwrap();
+    assert_eq!(result.status.code(), Some(1));
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn sleep_runs_in_the_executable_and_preserves_statement_order() {
+    let directory = temporary_directory("runtime-sleep");
+    let executable = compile(
+        &directory,
+        "print \"start\"; time.sleep(80); print \"finish\";",
+    );
+    let started = Instant::now();
+    let result = Command::new(&executable).output().unwrap();
+    let elapsed = started.elapsed();
+    assert!(result.status.success());
+    assert_eq!(stdout_text(&result), "start\nfinish\n");
+    assert!(
+        elapsed >= Duration::from_millis(70),
+        "sleep returned too early: {elapsed:?}"
+    );
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn missing_runtime_file_and_argument_fail_when_program_runs() {
+    let directory = temporary_directory("runtime-errors");
+    let missing_file = compile(&directory, "print file.read(\"missing.txt\");");
+    let result = Command::new(&missing_file)
+        .current_dir(&directory)
+        .output()
+        .unwrap();
+    assert_eq!(result.status.code(), Some(1));
+
+    let missing_argument = compile(&directory, "print args.get(0);");
+    let result = Command::new(&missing_argument).output().unwrap();
+    assert_eq!(result.status.code(), Some(1));
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn process_start_wait_and_kill_work_without_a_shell() {
+    let directory = temporary_directory("runtime-process");
+    let executable = compile(
+        &directory,
+        "finished = process.start(\"//usr//bin//true\"); process.wait(finished); running = process.start(\"//usr//bin//yes\"); process.kill(running); process.wait(running); print \"processes handled\";",
+    );
+    let result = Command::new(&executable)
+        .stdout(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(result.status.success());
+
+    let missing = compile(
+        &directory,
+        "child = process.start(\"//definitely//not//a//real//executable\"); process.wait(child);",
+    );
+    let result = Command::new(&missing).output().unwrap();
+    assert_eq!(result.status.code(), Some(1));
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn standard_input_and_output_stream_functions_work() {
+    let directory = temporary_directory("runtime-stdio");
+    let executable = compile(
+        &directory,
+        "line = stdin.read(); stdout.write(line); stderr.write(\"diagnostic\");",
+    );
+    let mut child = Command::new(&executable)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"input from stdin\n")
+        .unwrap();
+    let result = child.wait_with_output().unwrap();
+    assert!(result.status.success());
+    assert_eq!(result.stdout, b"input from stdin");
+    assert_eq!(result.stderr, b"diagnostic");
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn tcp_connect_send_receive_and_close_work() {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let server = thread::spawn(move || {
+        let (mut connection, _) = listener.accept().unwrap();
+        let mut request = [0u8; 4];
+        connection.read_exact(&mut request).unwrap();
+        assert_eq!(&request, b"ping");
+        connection.write_all(b"pong").unwrap();
+    });
+
+    let directory = temporary_directory("runtime-tcp");
+    let source = format!(
+        "connection = net.tcp.connect(\"127.0.0.1\" {port}); net.send(connection \"ping\"); response = net.receive(connection 4); print response; net.close(connection);"
+    );
+    let executable = compile(&directory, &source);
+    let result = Command::new(&executable).output().unwrap();
+    assert!(result.status.success());
+    assert_eq!(stdout_text(&result), "pong\n");
+    server.join().unwrap();
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn udp_open_send_receive_and_close_work() {
+    let server = UdpSocket::bind(("127.0.0.1", 0)).unwrap();
+    let port = server.local_addr().unwrap().port();
+    let server_thread = thread::spawn(move || {
+        let mut request = [0u8; 16];
+        let (length, client) = server.recv_from(&mut request).unwrap();
+        assert_eq!(&request[..length], b"ping");
+        server.send_to(b"pong", client).unwrap();
+    });
+
+    let directory = temporary_directory("runtime-udp");
+    let source = format!(
+        "socket = net.udp.open(0); print \"opened\"; net.udp.send(socket \"ping\" \"127.0.0.1\" {port}); print \"sent\"; response = net.udp.receive(socket 4); print response; net.close(socket);"
+    );
+    let executable = compile(&directory, &source);
+    let result = Command::new(&executable).output().unwrap();
+    assert!(
+        result.status.success(),
+        "UDP program failed; stdout: {:?}; stderr: {}",
+        stdout_text(&result),
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert_eq!(stdout_text(&result), "opened\nsent\npong\n");
+    server_thread.join().unwrap();
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn secure_random_returns_the_requested_number_of_hex_encoded_bytes() {
+    let directory = temporary_directory("runtime-random");
+    let executable = compile(&directory, "secret = random.secure(32); print secret;");
+    let result = Command::new(&executable).output().unwrap();
+    assert!(result.status.success());
+    let output = String::from_utf8(result.stdout).unwrap();
+    let secret = output.trim_end();
+    assert_eq!(secret.len(), 64);
+    assert!(secret
+        .chars()
+        .all(|character| character.is_ascii_hexdigit()));
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn text_style_tags_emit_matching_ansi_enable_and_disable_codes() {
+    let directory = temporary_directory("runtime-text-styles");
+    let executable = compile(
+        &directory,
+        "print \"<bold>bold</bold> <italic>italic</italic> <underline>underlined</underline> <strikethrough>struck</strikethrough>\"; stdout.write(\"<b>short bold</b> <i>short italic</i> <u>short underline</u> <st>short strike</st>\"); stderr.write(\"<bold>warning</bold>\");",
+    );
+    let result = Command::new(&executable).output().unwrap();
+    assert!(result.status.success());
+    assert_eq!(
+        normalized_text(&result.stdout),
+        b"\x1b[1mbold\x1b[22m \x1b[3mitalic\x1b[23m \x1b[4munderlined\x1b[24m \x1b[9mstruck\x1b[29m\n\x1b[1mshort bold\x1b[22m \x1b[3mshort italic\x1b[23m \x1b[4mshort underline\x1b[24m \x1b[9mshort strike\x1b[29m"
+    );
+    assert_eq!(result.stderr, b"\x1b[1mwarning\x1b[22m");
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn system_and_terminal_information_are_available_at_runtime() {
+    let directory = temporary_directory("runtime-system-info");
+    let executable = compile(&directory, "print system.info(); print terminal.info();");
+    let result = Command::new(&executable).output().unwrap();
+    assert!(result.status.success());
+    let output = String::from_utf8(result.stdout).unwrap();
+    assert!(output.contains("OS: "), "missing OS information: {output}");
+    assert!(output.contains("Architecture: "), "missing architecture information: {output}");
+    assert!(output.contains("interactive: "), "missing terminal information: {output}");
+    assert!(output.contains("columns: "), "missing terminal dimensions: {output}");
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn file_watch_waits_for_a_directory_change() {
+    let directory = temporary_directory("runtime-file-watch");
+    let watched = directory.join("watched");
+    fs::create_dir(&watched).unwrap();
+    let watched_source_path = watched.display().to_string().replace('/', "//");
+    let executable = compile(&directory, &format!("event = file.watch(\"{watched_source_path}\"); print event;"));
+    let child = Command::new(&executable).stdout(Stdio::piped()).spawn().unwrap();
+    thread::sleep(Duration::from_millis(120));
+    fs::write(watched.join("created.txt"), "change").unwrap();
+    let result = child.wait_with_output().unwrap();
+    assert!(result.status.success());
+    let event = String::from_utf8(result.stdout).unwrap();
+    assert!(
+        ["created\n", "modified\n", "deleted\n", "renamed\n"].contains(&event.as_str()),
+        "unexpected file-watch event: {event:?}"
+    );
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn signal_wait_catches_a_termination_signal() {
+    let directory = temporary_directory("runtime-signal");
+    let executable = compile(&directory, "received = signal.wait(\"terminate\"); print received;");
+    let child = Command::new(&executable).stdout(Stdio::piped()).spawn().unwrap();
+    thread::sleep(Duration::from_millis(150));
+    let status = Command::new("kill")
+        .arg("-TERM")
+        .arg(child.id().to_string())
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let result = child.wait_with_output().unwrap();
+    assert!(result.status.success());
+    assert_eq!(stdout_text(&result), "terminate\n");
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn serial_read_reports_an_unavailable_device_at_runtime() {
+    let directory = temporary_directory("runtime-serial");
+    let executable = compile(&directory, "data = serial.read(\"//dev//ceescript-no-such-serial-device\" 9600 32); print data;");
+    let result = Command::new(&executable).output().unwrap();
+    assert_eq!(result.status.code(), Some(1));
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn bluetooth_scan_and_pair_use_the_platform_command() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let directory = temporary_directory("runtime-bluetooth");
+    let bin = directory.join("bin");
+    fs::create_dir(&bin).unwrap();
+    let command = bin.join("bluetoothctl");
+    fs::write(
+        &command,
+        "#!/bin/sh\nif [ \"$1\" = \"devices\" ]; then echo 'Device 00:11:22:33:44:55 Test Device'; fi\nif [ \"$1\" = \"pair\" ]; then printf '%s' \"$2\" > \"$PAIR_LOG\"; fi\nexit 0\n",
+    )
+    .unwrap();
+    let mut permissions = fs::metadata(&command).unwrap().permissions();
+    permissions.set_mode(0o755);
+    fs::set_permissions(&command, permissions).unwrap();
+
+    let executable = compile(
+        &directory,
+        "devices = bluetooth.scan(); print devices; result = bluetooth.pair(\"00:11:22:33:44:55\"); print result;",
+    );
+    let pair_log = directory.join("pair-arguments.txt");
+    let result = Command::new(&executable)
+        .env("PATH", format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default()))
+        .env("PAIR_LOG", &pair_log)
+        .output()
+        .unwrap();
+    assert!(result.status.success());
+    let output = String::from_utf8(result.stdout).unwrap();
+    assert!(output.contains("Test Device") && output.ends_with("paired\n"), "unexpected Bluetooth output: {output:?}; stderr: {}", String::from_utf8_lossy(&result.stderr));
+    assert_eq!(fs::read_to_string(pair_log).unwrap(), "00:11:22:33:44:55");
+    fs::remove_dir_all(directory).unwrap();
+}
+
+
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_bluetooth_discovery_uses_system_profiler() {
+    let directory = temporary_directory("runtime-macos-bluetooth");
+    let executable = compile(&directory, "devices = bluetooth.scan(); print devices;");
+    let result = Command::new(&executable).output().unwrap();
+    assert!(
+        result.status.success(),
+        "macOS Bluetooth discovery failed: {}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert!(!result.stdout.is_empty(), "system_profiler returned no Bluetooth information");
+    fs::remove_dir_all(directory).unwrap();
+}
+
+
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_application_metadata_creates_a_valid_app_bundle() {
+    let directory = temporary_directory("runtime-macos-app");
+    let source = directory.join("program.cs");
+    let bundle = directory.join("Sample.app");
+    fs::write(&source, "print \"hello from macOS\";").unwrap();
+    let result = Command::new(env!("CARGO_BIN_EXE_csc"))
+        .arg(&source)
+        .arg("-o")
+        .arg(&bundle)
+        .arg("--app-name")
+        .arg("Sample App")
+        .arg("--app-version")
+        .arg("1.2.3")
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "macOS app bundle creation failed: {}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let executable = bundle.join("Contents/MacOS/Sample");
+    assert!(executable.is_file(), "app executable was not created");
+    let plist = fs::read_to_string(bundle.join("Contents/Info.plist")).unwrap();
+    assert!(plist.contains("<string>Sample App</string>"));
+    assert!(plist.contains("<string>1.2.3</string>"));
+    fs::remove_dir_all(directory).unwrap();
+}

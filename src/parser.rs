@@ -4,6 +4,7 @@ pub struct Program { pub statements: Vec<Statement> }
 #[derive(Debug)]
 pub enum Statement {
     Print(Expression),
+    Expression(Expression),
     FileWrite { path: Expression, contents: Expression, mode: WriteMode },
     FileCreate(Expression),
     FileDelete(Expression),
@@ -20,6 +21,7 @@ pub enum WriteMode { Overwrite, Append }
 pub enum Expression {
     Number(f64), Boolean(bool), String(String), Variable(String),
     FileRead(Box<Expression>),
+    Call { name: String, arguments: Vec<Expression> },
     UnaryMinus(Box<Expression>),
     Binary { left: Box<Expression>, op: BinaryOp, right: Box<Expression> },
 }
@@ -75,6 +77,11 @@ impl Parser {
                 let code = if self.peek() == Token::Semicolon { Expression::Number(0.0) } else { self.expression(0)? };
                 self.expect(Token::Semicolon, "Expected ';' after exit")?;
                 Ok(Statement::Exit(code))
+            }
+            name if self.peek() == Token::Dot || self.peek() == Token::LeftParen => {
+                let expression = self.named_call(name.to_owned())?;
+                self.expect(Token::Semicolon, "Expected ';' after function call")?;
+                Ok(Statement::Expression(expression))
             }
             name => {
                 let constant = match self.peek() {
@@ -143,6 +150,36 @@ impl Parser {
         self.take();
         Ok(statements)
     }
+    fn named_call(&mut self, name: String) -> Result<Expression, String> {
+        let mut qualified_name = name;
+        while self.peek() == Token::Dot {
+            self.take();
+            match self.take() {
+                Token::Identifier(part) => {
+                    qualified_name.push('.');
+                    qualified_name.push_str(&part);
+                }
+                other => return Err(format!("Expected a name after '.', found {other:?}")),
+            }
+        }
+        self.expect(Token::LeftParen, &format!("Expected '(' after function name '{qualified_name}'"))?;
+        let mut arguments = Vec::new();
+        while self.peek() != Token::RightParen {
+            if self.peek() == Token::End {
+                return Err(format!("Unterminated argument list for {qualified_name}"));
+            }
+            arguments.push(self.expression(0)?);
+        }
+        self.take();
+        if qualified_name == "file.read" {
+            if arguments.len() != 1 {
+                return Err("file.read expects exactly one argument".into());
+            }
+            Ok(Expression::FileRead(Box::new(arguments.remove(0))))
+        } else {
+            Ok(Expression::Call { name: qualified_name, arguments })
+        }
+    }
     fn expression(&mut self, min_precedence: u8) -> Result<Expression, String> {
         let mut left = match self.take() {
             Token::Number(value) => Expression::Number(value.parse().map_err(|_| format!("Invalid numeric literal: {value}"))?),
@@ -151,18 +188,7 @@ impl Parser {
                 "true" => Expression::Boolean(true),
                 "false" => Expression::Boolean(false),
                 "null" => return Err("null is not supported by the current compiler backend".into()),
-                "file" => {
-                    self.expect(Token::Dot, "Expected '.' after file")?;
-                    match self.take() {
-                        Token::Identifier(operation) if operation == "read" => {}
-                        Token::Identifier(operation) => return Err(format!("file.{operation} cannot be used as an expression")),
-                        other => return Err(format!("Expected a file operation, found {other:?}")),
-                    }
-                    self.expect(Token::LeftParen, "Expected '(' after file.read")?;
-                    let path = self.expression(0)?;
-                    self.expect(Token::RightParen, "Expected ')' after file.read path")?;
-                    Expression::FileRead(Box::new(path))
-                }
+                _ if self.peek() == Token::Dot || self.peek() == Token::LeftParen => self.named_call(name.to_owned())?,
                 _ => Expression::Variable(name),
             },
             Token::Minus => Expression::UnaryMinus(Box::new(self.expression(6)?)),
@@ -203,7 +229,20 @@ fn lex(source: &str) -> Result<Vec<Token>, String> {
                 i += 1; let mut value = String::new(); let mut closed = false;
                 while i < chars.len() { match chars[i] {
                     '"' => { i += 1; closed = true; break; }
-                    '/' => { i += 1; if i >= chars.len() { value.push('/'); break; } match chars[i] { 'n' => { value.push('\n'); i += 1; }, '/' => { value.push('/'); i += 1; }, other => { value.push(other); i += 1; } } }
+                    '/' => {
+                        if value.ends_with('<') {
+                            value.push('/');
+                            i += 1;
+                            continue;
+                        }
+                        i += 1;
+                        if i >= chars.len() { value.push('/'); break; }
+                        match chars[i] {
+                            'n' => { value.push('\n'); i += 1; },
+                            '/' => { value.push('/'); i += 1; },
+                            other => { value.push(other); i += 1; }
+                        }
+                    }
                     other => { value.push(other); i += 1; }
                 }}
                 if !closed { return Err("Unterminated string literal".into()); }
@@ -274,6 +313,13 @@ mod tests {
         let program = parse("file.write(\"notes.txt\" \"hello\" overwrite); file.write(\"notes.txt\" \"!\" append);").unwrap();
         assert!(matches!(&program.statements[0], Statement::FileWrite { mode: WriteMode::Overwrite, .. }));
         assert!(matches!(&program.statements[1], Statement::FileWrite { mode: WriteMode::Append, .. }));
+    }
+    #[test] fn parses_namespaced_runtime_calls_and_space_separated_arguments() {
+        let program = parse("socket = net.tcp.connect(\"127.0.0.1\" 8080); delay = time.sleep(1000); argument = args.get(0); process.start(\"tool\");").unwrap();
+        assert!(matches!(&program.statements[0], Statement::Assign { value: Expression::Call { name, arguments }, .. } if name == "net.tcp.connect" && arguments.len() == 2));
+        assert!(matches!(&program.statements[1], Statement::Assign { value: Expression::Call { name, arguments }, .. } if name == "time.sleep" && arguments.len() == 1));
+        assert!(matches!(&program.statements[2], Statement::Assign { value: Expression::Call { name, arguments }, .. } if name == "args.get" && arguments.len() == 1));
+        assert!(matches!(&program.statements[3], Statement::Expression(Expression::Call { name, arguments }) if name == "process.start" && arguments.len() == 1));
     }
     #[test] fn parses_decimal_literals() {
         let program = parse("radius = 2.5;").unwrap();

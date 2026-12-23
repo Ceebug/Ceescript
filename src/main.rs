@@ -206,9 +206,8 @@ fn desktop_escape(value: &str) -> String {
     value
         .replace('\\', "\\\\")
         .replace('\n', "\\n")
-        .replace('\r', "")
-        .replace('`', "\\`")
-        .replace('$', "\\$")
+        .replace('\r', "\\r")
+        .replace('\t', "\\t")
 }
 
 #[cfg(target_os = "linux")]

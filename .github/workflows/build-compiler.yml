@@ -24,6 +24,8 @@ permissions:
 
 jobs:
   test-and-build:
+    permissions:
+      contents: write
     name: Test and build (${{ matrix.name }})
     runs-on: ${{ matrix.os }}
     strategy:
@@ -159,13 +161,20 @@ jobs:
           if-no-files-found: error
           archive: false
 
+      - name: Prepare release asset
+        if: github.event_name == 'release' && matrix.release_asset != ''
+        shell: bash
+        run: cp "${{ matrix.artifact }}" "${{ matrix.release_asset }}"
+
       - name: Attach compiler to GitHub release
         if: github.event_name == 'release' && matrix.release_asset != ''
         uses: softprops/action-gh-release@v2
         with:
-          files: ${{ matrix.artifact }}
+          files: ${{ matrix.release_asset }}
 
   universal-macos:
+    permissions:
+      contents: write
     name: Build universal macOS compiler
     needs: test-and-build
     runs-on: macos-latest

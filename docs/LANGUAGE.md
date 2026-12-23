@@ -746,4 +746,30 @@ Set the optimization level:
 csc hello.cs --opt-level 3 -o hello
 ```
 
-The compiler produces a native executable for its host platform. Cross-compilation requires a supported target toolchain.
+Set application metadata and an icon:
+
+```sh
+csc hello.cs -o hello \
+    --app-name "My Application" \
+    --app-version 1.0.0 \
+    --app-description "An example CeeScript application" \
+    --app-author "Your Name" \
+    --icon app.svg
+```
+
+Compiler options:
+
+- `-o`, `--output <path>`: output executable path.
+- `--opt-level <0|1|2|3>`: optimization level (default: `2`).
+- `--target <triple>`: target selection is reserved; compilation currently targets the host platform.
+- `--app-name <name>`: application name.
+- `--app-version <version>`: application version metadata.
+- `--app-description <text>`: application description metadata.
+- `--app-author <name>`: application author metadata.
+- `--icon <path>`: application icon.
+- `-h`, `--help`: show compiler help.
+
+Cargo builds the compiler itself for the current host operating system by default. Run `cargo build --release`, then use `target/release/csc` (or `target\release\csc.exe` on Windows).
+
+The CeeScript compiler produces a native executable for its host platform. On Linux, supplying application metadata creates a `.desktop` file beside the executable, and `--icon` makes that entry use the supplied icon file. Native Windows executable resources, macOS app bundles, and cross-compilation of CeeScript programs are not implemented yet.
+[exit status 0]

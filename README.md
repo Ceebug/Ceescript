@@ -4,7 +4,7 @@
 </p>
 
 
-Ceescript is a case-insensitive, terminal-oriented programming language using the `.cs` source-file extension.
+Ceescript is a case-insensitive, terminal-oriented programming language using the `.ces` source-file extension.
 
 This repository contains the Ceescript native compiler, `csc`.
 
@@ -130,10 +130,10 @@ csc --version
 
 Compile and run a program:
 ```sh
-csc hello.cs -o hello
+csc hello.ces -o hello
 ./hello
 ```
-On Windows, use `csc hello.cs -o hello.exe` and then run `.\hello.exe` in PowerShell.
+On Windows, use `csc hello.ces -o hello.exe` and then run `.\hello.exe` in PowerShell.
 
 ## Build from source
 
@@ -154,16 +154,16 @@ The compiler executable is `target/release/csc` (or `target\release\csc.exe` on 
 ## Usage
 
 ```sh
-csc hello.cs -o hello
-csc hello.cs --opt-level 3 -o hello
+csc hello.ces -o hello
+csc hello.ces --opt-level 3 -o hello
 # Linux: icon path can refer to an image used by the desktop entry
-csc hello.cs -o hello --app-name "My App" --app-version 1.0.0 --app-description "An example app" --app-author "Your Name" --icon app.svg
+csc hello.ces -o hello --app-name "My App" --app-version 1.0.0 --app-description "An example app" --app-author "Your Name" --icon app.svg
 
 # Windows: the icon must be .ico and is embedded in hello.exe
-csc hello.cs -o hello.exe --app-name "My App" --app-version 1.0.0 --app-description "An example app" --app-author "Your Name" --icon app.ico
+csc hello.ces -o hello.exe --app-name "My App" --app-version 1.0.0 --app-description "An example app" --app-author "Your Name" --icon app.ico
 
 # macOS: the icon must be .icns; metadata output is packaged as MyApp.app
-csc hello.cs -o MyApp.app --app-name "My App" --app-version 1.0.0 --app-description "An example app" --app-author "Your Name" --icon app.icns
+csc hello.ces -o MyApp.app --app-name "My App" --app-version 1.0.0 --app-description "An example app" --app-author "Your Name" --icon app.icns
 ```
 
 Options:

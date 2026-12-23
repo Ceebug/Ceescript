@@ -694,6 +694,35 @@ char *cs_native_call(uint32_t operation, const char *argument1, const char *argu
         if (cs_isatty(cs_stdout_fd()) && fputs("\x1b[2J\x1b[H", stdout) == EOF) return NULL;
         return cs_duplicate_text("");
     }
+    if (operation == 15 || operation == 16) {
+        FILE *stream = stderr;
+        const char *prefix = operation == 15 ? "Warning: " : "Info: ";
+        if (fputs(prefix, stream) == EOF || cs_write_styled(stream, argument1) != 0 || fputc('\n', stream) == EOF) return NULL;
+        return cs_duplicate_text("");
+    }
+    if (operation == 14) {
+        unsigned int columns = 0, rows = 0;
+#ifdef _WIN32
+        CONSOLE_SCREEN_BUFFER_INFO info;
+        HANDLE output = GetStdHandle(STD_OUTPUT_HANDLE);
+        if (output != INVALID_HANDLE_VALUE && GetConsoleScreenBufferInfo(output, &info)) {
+            columns = (unsigned int)(info.srWindow.Right - info.srWindow.Left + 1);
+            rows = (unsigned int)(info.srWindow.Bottom - info.srWindow.Top + 1);
+        }
+#else
+        struct winsize size;
+        memset(&size, 0, sizeof(size));
+        if (ioctl(STDOUT_FILENO, TIOCGWINSZ, &size) == 0) {
+            columns = (unsigned int)size.ws_col;
+            rows = (unsigned int)size.ws_row;
+        }
+#endif
+        char result[64];
+        if (strcmp(argument1, "x") == 0) snprintf(result, sizeof(result), "%u", columns);
+        else if (strcmp(argument1, "y") == 0) snprintf(result, sizeof(result), "%u", rows);
+        else snprintf(result, sizeof(result), "%ux%u", columns, rows);
+        return cs_duplicate_text(result);
+    }
     if (operation == 10) {
         if (cs_isatty(cs_stdout_fd()) && fputs("\x1b[2J\x1b[H", stdout) == EOF) return NULL;
         return cs_duplicate_text(argument1);

@@ -1,19 +1,19 @@
 # Ceescript language guide
 
-Ceescript is a case-insensitive programming language. Source files use the `.cs` extension. This guide describes the language syntax and behaviour as the language is designed to work.
+Ceescript is a case-insensitive programming language. Source files use the `.ces` extension. This guide describes the language syntax and behaviour as the language is designed to work.
 
 ## 1. Basic program structure
 
 A Ceescript program is a sequence of statements. Every statement ends with a semicolon (`;`). Blocks use braces (`{` and `}`).
 
-```cs
+```ces
 print "Hello!";
 print "This is another statement.";
 ```
 
 Keywords and identifiers are case-insensitive. These statements use the same keyword:
 
-```cs
+```ces
 print "Hello";
 PRINT "Hello";
 PrInT "Hello";
@@ -25,7 +25,7 @@ Names are also case-insensitive, so `score`, `Score`, and `SCORE` refer to the s
 
 A comment begins with `#` and ends at the next `#`. Comments can span multiple lines. A closing `#` is required.
 
-```cs
+```ces
 # This is a comment. #
 print "Visible output";
 
@@ -47,7 +47,7 @@ Ceescript has these built-in value types:
 
 Examples:
 
-```cs
+```ces
 enabled = true;
 count = 12;
 ratio = 2.5;
@@ -64,7 +64,7 @@ Arrays use JSON array syntax and JSON value/structure rules. Ceescript does not 
 
 Assigning a name creates or updates a public variable:
 
-```cs
+```ces
 score = 10;
 score = 15;
 print "Score: (score)";
@@ -78,14 +78,14 @@ A variable can be read by code that has access to its scope and has not been sha
 
 Use two equals signs when declaring a constant:
 
-```cs
+```ces
 maxPlayers == 8;
 appName == "Ceescript demo";
 ```
 
 A constant cannot be reassigned. Attempting to assign a new value to it is an error.
 
-```cs
+```ces
 maxPlayers == 8;
 # maxPlayers = 10;  This would be an error. #
 ```
@@ -94,7 +94,7 @@ maxPlayers == 8;
 
 Use `pvar` or `privatevar` to declare a private variable:
 
-```cs
+```ces
 pvar temporary = 5;
 privatevar message = "Only this file can access this root variable";
 ```
@@ -105,7 +105,7 @@ Inside a function, a private variable belongs to that function invocation. It is
 
 A public and private variable may have the same name. The private variable takes precedence in its own scope; the public variable remains a separate value.
 
-```cs
+```ces
 value = "public";
 
 fn example {
@@ -123,7 +123,7 @@ Different functions and separate function calls can each have private variables 
 
 Strings begin and end with double quotes. They can contain line breaks directly.
 
-```cs
+```ces
 message = "A string";
 paragraph = "First line
 Second line";
@@ -133,7 +133,7 @@ Second line";
 
 A slash (`/`) escapes the character immediately after it. The newline escape is `/n`.
 
-```cs
+```ces
 print "First line/nSecond line";
 print "A literal slash sequence: //n";
 ```
@@ -144,7 +144,7 @@ Each additional slash escapes the next slash. This lets a string contain a liter
 
 Place a function call inside parentheses within a string to insert its returned value:
 
-```cs
+```ces
 fn getName {
     return "Ceebug";
     exit;
@@ -162,7 +162,7 @@ Use colour tags to change text colours:
 - `<#hex>` sets the foreground colour.
 - `<##hex>` sets the background colour.
 
-```cs
+```ces
 print "<#ff8800>Orange text";
 print "<##202020>Text on a dark background";
 print "<#73a7ff>Blue text<##101820> on a dark background";
@@ -181,7 +181,7 @@ Text can also be styled with MiniMessage-style tags. Each opening tag enables a 
 | Underline | `<underline>` or `<u>` | `</underline>` or `</u>` | `4` / `24` |
 | Strikethrough | `<strikethrough>` or `<st>` | `</strikethrough>` or `</st>` | `9` / `29` |
 
-```cs
+```ces
 print "<bold>Important</bold> normal text";
 print "<i>Italic</i> and <u>underlined</u>";
 print "<st>Deprecated</st> <b>Current</b>";
@@ -195,7 +195,7 @@ The tags are converted to ANSI escape sequences when text is written to the term
 
 `print` writes text to the terminal:
 
-```cs
+```ces
 print "Hello, world!";
 name = "Ceescript";
 print "Welcome to (name)";
@@ -205,7 +205,7 @@ print "Welcome to (name)";
 
 The following commands are aliases and clear the terminal:
 
-```cs
+```ces
 cls;
 clearscreen;
 clear;
@@ -215,7 +215,7 @@ clear;
 
 The following commands replace the current screen contents with the supplied string or variable:
 
-```cs
+```ces
 rpls "Dashboard";
 replacescreen dashboard;
 rplacescreen "Status: ready";
@@ -225,7 +225,7 @@ rplacescreen "Status: ready";
 
 `getConsoleSize` returns the terminal dimensions in monospace character cells.
 
-```cs
+```ces
 dimensions = getConsoleSize();
 width = getConsoleSize(x);
 height = getConsoleSize(y);
@@ -237,13 +237,13 @@ With no argument, the function returns both dimensions (x and y). Pass `x` to ob
 
 `listInput` displays a selectable list. It has no title. The user navigates with the arrow keys. The selected entry is highlighted by swapping its foreground and background colours.
 
-```cs
+```ces
 choice = listInput("Start", "Settings", "Quit");
 ```
 
 A list entry can have a human-readable display name associated with its value:
 
-```cs
+```ces
 listvaluehumanname = name,
 ```
 
@@ -253,7 +253,7 @@ The selected value is returned. The display name is what the user sees in the li
 
 `input(prompt)` displays the prompt followed by a space, then reads the user's input:
 
-```cs
+```ces
 name = input("What is your name?");
 age = input("How old are you?");
 print "Hello, (name)";
@@ -277,7 +277,7 @@ Ceescript supports the standard arithmetic operators:
 
 Expressions follow BODMAS/operator precedence. Parentheses can be used to make evaluation order explicit.
 
-```cs
+```ces
 total = 5 + 3 * 2;
 adjusted = (5 + 3) * 2;
 remainder = 10 % 3;
@@ -285,7 +285,7 @@ remainder = 10 % 3;
 
 ### 7.2 Compound assignment and increment
 
-```cs
+```ces
 score = 10;
 score += 5;
 score -= 2;
@@ -308,7 +308,7 @@ These update the existing variable.
 
 A single `=` is used for equality comparisons. Variable assignment also uses `=` when it appears as a statement.
 
-```cs
+```ces
 if score = 10 {
     print "Score is ten";
 }
@@ -322,7 +322,7 @@ if score => 5 {
 
 Use `|` or `or` for logical OR. Use `&` or `and` for logical AND.
 
-```cs
+```ces
 if loggedIn = true and hasPermission = true {
     print "Access granted";
 }
@@ -338,7 +338,7 @@ Conditions must evaluate to the Boolean values `true` or `false`. Other values a
 
 ### 8.1 If
 
-```cs
+```ces
 if score >= 10 {
     print "You reached ten points";
 }
@@ -348,7 +348,7 @@ The block runs only when its condition evaluates to `true`.
 
 ### 8.2 Else
 
-```cs
+```ces
 if connected = true {
     print "Connected";
 } else {
@@ -360,7 +360,7 @@ if connected = true {
 
 `elif` and `else if` are interchangeable:
 
-```cs
+```ces
 if score >= 90 {
     print "Excellent";
 } elif score >= 70 {
@@ -380,7 +380,7 @@ Only the first matching branch is executed.
 
 A `while` loop repeats while its condition is `true`:
 
-```cs
+```ces
 count = 0;
 while count < 5 {
     print "Count: (count)";
@@ -392,7 +392,7 @@ while count < 5 {
 
 `break` exits the innermost loop:
 
-```cs
+```ces
 while true {
     print "This runs once";
     break;
@@ -403,7 +403,7 @@ while true {
 
 `continue` skips the rest of the current iteration and moves to the next iteration of the innermost loop:
 
-```cs
+```ces
 count = 0;
 while count < 5 {
     count++;
@@ -420,7 +420,7 @@ while count < 5 {
 
 Functions can be declared with `fn`, `func`, or `function`. These keywords are aliases.
 
-```cs
+```ces
 fn greet {
     print "Hello!";
     exit;
@@ -443,7 +443,7 @@ Function names are global. Two global functions cannot have the same name, and a
 
 Write parameter names after the function name:
 
-```cs
+```ces
 fn add a b {
     result = a + b;
     return result;
@@ -455,13 +455,13 @@ fn add a b {
 
 When a function takes multiple arguments, use parentheses and separate arguments with spaces:
 
-```cs
+```ces
 answer = add(5 10);
 ```
 
 When a function takes exactly one argument, parentheses may be omitted:
 
-```cs
+```ces
 fn greet name {
     print "Hello, (name)!";
     exit;
@@ -476,7 +476,7 @@ Extra arguments beyond the function's declared parameters are ignored. Omitted p
 
 `return` sets the value returned by a function. It does **not** stop execution of the function. Use `exit` to leave the function.
 
-```cs
+```ces
 fn getAnswer {
     return 42;
     exit;
@@ -491,7 +491,7 @@ A function cannot return multiple times in a row. Put the desired return before 
 
 Create another name for a function with `function alias`:
 
-```cs
+```ces
 function alias sayHello = greet;
 sayHello;
 ```
@@ -502,15 +502,15 @@ The alias refers to the original function. Imported functions are not renamed by
 
 Use `from` to import a function or variable from a file. Paths are resolved from the project root.
 
-```cs
-from "lib/math.cs" import add;
-from "lib/constants.cs" import maxPlayers;
+```ces
+from "lib/math.ces" import add;
+from "lib/constants.ces" import maxPlayers;
 ```
 
 Use `*` to import all importable functions and variables from a file:
 
-```cs
-from "lib/tools.cs" import *;
+```ces
+from "lib/tools.ces" import *;
 ```
 
 An imported function or variable keeps its original name. Import statements do not rename imported names.
@@ -523,7 +523,7 @@ Root-level `pvar` variables are private to their source file and are not importe
 
 Arrays use JSON array syntax:
 
-```cs
+```ces
 numbers = [1, 2, 3, 4];
 mixed = ["text", 12, true, null, [1, 2]];
 ```
@@ -544,7 +544,7 @@ Array values and nested structure follow JSON rules. Ceescript provides array op
 
 Examples:
 
-```cs
+```ces
 items = ["red", "green"];
 items.push("blue");
 first = items.shift();
@@ -561,7 +561,7 @@ last = items.pop();
 
 Ceescript provides mathematical functions using familiar function-call syntax. The trigonometric family includes `sin` and `asin`, along with corresponding standard trigonometric functions.
 
-```cs
+```ces
 magnitude = abs(-12);
 sine = sin(angle);
 angle = asin(sine);
@@ -573,7 +573,7 @@ Use the arithmetic operators for ordinary calculations and the built-in function
 
 Convert between supported types with conversion functions named in the form `[source type]to[target type]`. The names follow JavaScript-style conversion naming.
 
-```cs
+```ces
 textValue = numberToString(42);
 numberValue = stringToNumber("42");
 ```
@@ -598,7 +598,7 @@ Paths are relative to the directory from which the program was executed. Absolut
 
 `file.read` reads a text file at executable runtime and returns its contents as a string. The file must exist and be readable when the compiled program runs. Binary-file handling and embedded NUL characters are not supported yet.
 
-```cs
+```ces
 contents = file.read("notes.txt");
 ```
 
@@ -611,7 +611,7 @@ The path is resolved relative to the compiled program's current working director
 - `overwrite` replaces the existing file contents.
 - `append` adds the supplied text to the end of the existing file.
 
-```cs
+```ces
 file.write("notes.txt" "These are the new notes." overwrite);
 file.write("notes.txt" "\nAnother line." append);
 ```
@@ -622,7 +622,7 @@ The file is opened when the compiled program runs, not when the compiler is run.
 
 `file.create` creates an empty file at the supplied path when the compiled program runs. It exits with code `1` if the file cannot be created:
 
-```cs
+```ces
 file.create("notes.txt");
 ```
 
@@ -630,7 +630,7 @@ file.create("notes.txt");
 
 `file.delete` deletes the file at the supplied path when the compiled program runs. It exits with code `1` if the file cannot be deleted:
 
-```cs
+```ces
 file.delete("old-notes.txt");
 ```
 
@@ -638,7 +638,7 @@ file.delete("old-notes.txt");
 
 `file.rename` renames or moves a file using its source and destination paths when the compiled program runs. It exits with code `1` if the rename fails:
 
-```cs
+```ces
 file.rename("notes.txt" "archive/notes.txt");
 ```
 
@@ -648,7 +648,7 @@ file.rename("notes.txt" "archive/notes.txt");
 
 Use `error` with a message to raise an error:
 
-```cs
+```ces
 error "The configuration is invalid";
 ```
 
@@ -656,7 +656,7 @@ error "The configuration is invalid";
 
 An `onError` block defines the error handler for the file:
 
-```cs
+```ces
 onError {
 print "An error occurred";
 }
@@ -670,7 +670,7 @@ An import-name conflict is reported to the importing file's handler.
 
 Use `warn()` to raise a warning. An optional `onWarn` block handles warnings:
 
-```cs
+```ces
 onWarn {
     print "A warning was raised";
 }
@@ -682,7 +682,7 @@ warn("This operation may need attention");
 
 Use `info()` to report an informational message:
 
-```cs
+```ces
 info("Startup complete");
 ```
 
@@ -692,7 +692,7 @@ info("Startup complete");
 
 `exit` leaves the current function. At the root level, it ends the program.
 
-```cs
+```ces
 fn stopWork {
     exit;
 }
@@ -702,7 +702,7 @@ exit;
 
 An optional numeric argument sets the process exit code when the program exits:
 
-```cs
+```ces
 exit 0;
 ```
 
@@ -710,7 +710,7 @@ exit 0;
 
 `exitapp` ends the entire application, including when it is called from inside a function:
 
-```cs
+```ces
 fn abortApplication {
     exitapp 1;
 }
@@ -724,7 +724,7 @@ abortApplication();
 
 `time.sleep(milliseconds)` pauses the compiled program for the requested number of milliseconds. It runs when the executable runs, blocks the current thread, and does not create another thread.
 
-```cs
+```ces
 time.sleep(250);
 ```
 
@@ -734,7 +734,7 @@ The duration must be a non-negative whole number that fits in a 32-bit unsigned 
 
 `env.set(name value)` sets an environment variable for the running program. `env.remove(name)` removes it. These changes affect the compiled program and any child processes it later starts; they do not modify the parent shell's environment.
 
-```cs
+```ces
 env.set("APP_MODE" "production");
 env.remove("APP_MODE");
 ```
@@ -743,7 +743,7 @@ Both functions run at executable runtime and end the program with exit code `1` 
 
 `env.get(name)` reads an environment variable when the executable runs and returns its value as a string. If the variable is not set, the program exits with code `1`.
 
-```cs
+```ces
 mode = env.get("APP_MODE");
 print mode;
 ```
@@ -752,7 +752,7 @@ print mode;
 
 `args.get(index)` returns a command-line argument as a string. The index is zero-based and excludes the executable name. If the requested argument was not supplied, the program exits with code `1`.
 
-```cs
+```ces
 filename = args.get(0);
 print filename;
 ```
@@ -763,7 +763,7 @@ Runtime strings returned by `file.read`, `env.get`, `args.get`, `stdin.read`, `i
 
 `process.start(path)` launches an executable directly, without invoking a command shell, and returns a process handle. Assign the handle to a variable, then pass it to `process.wait(handle)` to wait for the child to exit or `process.kill(handle)` to request termination.
 
-```cs
+```ces
 child = process.start("//usr//bin//tool");
 process.wait(child);
 ```
@@ -774,7 +774,7 @@ The executable path may be a literal string or a runtime string such as the valu
 
 `stdin.read()` reads one line from standard input, excluding the line ending, and returns it as a string. At end-of-input it returns an empty string. `stdout.write(text)` and `stderr.write(text)` write a string to the corresponding output stream without adding a newline.
 
-```cs
+```ces
 input = stdin.read();
 stdout.write(input);
 stderr.write("An example diagnostic");
@@ -786,7 +786,7 @@ These functions run at executable runtime. Runtime strings from `file.read`, `en
 
 `net.tcp.connect(host port)` opens a TCP connection and returns a handle. `net.send(handle text)` sends all of a string, `net.receive(handle maximum)` waits for and returns up to the requested number of bytes, and `net.close(handle)` closes the connection.
 
-```cs
+```ces
 connection = net.tcp.connect("example.com" 80);
 net.send(connection "GET / HTTP/1.0\r\n\r\n");
 response = net.receive(connection 4096);
@@ -800,7 +800,7 @@ The port must be from `1` to `65535`; the receive maximum must be from `1` to `1
 
 `net.udp.open(localPort)` opens a UDP socket bound to the requested local port. Port `0` asks the operating system to choose an available port. `net.udp.send(handle text host port)` sends one datagram, and `net.udp.receive(handle maximum)` waits for one datagram and returns its payload. Use `net.close(handle)` to close the socket.
 
-```cs
+```ces
 socket = net.udp.open(0);
 net.udp.send(socket "hello" "127.0.0.1" 9000);
 message = net.udp.receive(socket 1024);
@@ -814,7 +814,7 @@ The destination port must be from `1` to `65535`; the receive maximum must be fr
 
 `random.secure(byteCount)` obtains cryptographically secure random bytes from the operating system and returns them as lowercase hexadecimal text. The requested byte count must be from `1` to `1048576`; it may be a numeric literal or a runtime string containing a whole-number byte count. The returned string contains twice that many characters.
 
-```cs
+```ces
 token = random.secure(32);
 print token;
 ```
@@ -823,7 +823,7 @@ print token;
 
 `system.info()` returns operating-system, architecture, processor-count, and host information supported by the current platform.
 
-```cs
+```ces
 information = system.info();
 print information;
 ```
@@ -832,7 +832,7 @@ print information;
 
 `terminal.info()` returns whether standard output is an interactive terminal and, when available, its column and row dimensions and terminal type.
 
-```cs
+```ces
 terminal = terminal.info();
 print terminal;
 ```
@@ -841,7 +841,7 @@ print terminal;
 
 `file.watch(path)` waits until the specified directory changes and returns an event name such as `created`, `modified`, `deleted`, or `renamed`. This is a blocking operation.
 
-```cs
+```ces
 event = file.watch(".//config");
 print event;
 ```
@@ -850,7 +850,7 @@ print event;
 
 `serial.read(path, baudRate, maximumBytes)` opens a serial port, configures its baud rate, reads up to the requested number of bytes, and closes it. `serial.write(path, baudRate, contents)` opens the port, writes the supplied text, closes it, and returns `written` on success. Supported baud rates depend on the operating system and device. Reads wait for data for up to approximately one second on POSIX systems. Use a device path such as `//dev//ttyUSB0` on Linux, `//dev//cu.usbserial-*` on macOS, or a COM port such as `COM3` on Windows.
 
-```cs
+```ces
 received = serial.read("//dev//ttyUSB0" 9600 128);
 print received;
 writeStatus = serial.write("//dev//ttyUSB0" 9600 "hello");
@@ -861,7 +861,7 @@ print writeStatus;
 
 `bluetooth.scan()` performs a discovery scan and returns the devices reported by the operating system. On Linux, this currently uses BlueZ's `bluetoothctl` command, which must be installed and available on `PATH`. Windows uses the Windows Bluetooth device API. macOS uses `system_profiler` to report Bluetooth devices known to the operating system. The returned text is platform-formatted device information. `bluetooth.pair(address)` requests pairing on Linux and Windows; pairing is not currently implemented on macOS.
 
-```cs
+```ces
 devices = bluetooth.scan();
 print devices;
 pairStatus = bluetooth.pair("00:11:22:33:44:55");
@@ -872,14 +872,14 @@ print pairStatus;
 
 `signal.wait(name)` installs a handler for a supported process signal and blocks until it is received. Supported names are `interrupt`, `terminate`, and `hangup` on POSIX systems; Windows supports `interrupt` and `break` console events. It returns the name supplied to the function.
 
-```cs
+```ces
 received = signal.wait("interrupt");
 print received;
 ```
 
 ## 19. Complete example
 
-```cs
+```ces
 # A small example using variables, functions, conditions, loops and arrays. #
 
 appName == "Ceescript example";
@@ -918,19 +918,19 @@ cargo build --release
 Compile a source file:
 
 ```sh
-csc hello.cs -o hello
+csc hello.ces -o hello
 ```
 
 Set the optimization level:
 
 ```sh
-csc hello.cs --opt-level 3 -o hello
+csc hello.ces --opt-level 3 -o hello
 ```
 
 Set application metadata and an icon:
 
 ```sh
-csc hello.cs -o hello \
+csc hello.ces -o hello \
     --app-name "My Application" \
     --app-version 1.0.0 \
     --app-description "An example Ceescript application" \
@@ -947,10 +947,10 @@ On Windows, LLVM's `llvm-rc` is used to compile embedded application resources. 
 
 ```sh
 # Windows
-csc hello.cs -o hello.exe --app-name "My App" --icon app.ico
+csc hello.ces -o hello.exe --app-name "My App" --icon app.ico
 
 # macOS
-csc hello.cs -o MyApp.app --app-name "My App" --icon app.icns
+csc hello.ces -o MyApp.app --app-name "My App" --icon app.icns
 ```
 
 Compiler options:

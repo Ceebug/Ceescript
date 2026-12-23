@@ -846,6 +846,59 @@ fn evaluate(
             };
             Ok(Value::RuntimeString(RuntimeStringSource::FileRead(path)))
         }
+        Expression::Call { name, arguments }
+            if matches!(name.as_str(), "abs" | "round" | "floor" | "ceil" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "sqrt" | "pow" | "numbertostring" | "stringtonumber") =>
+        {
+            let expected = if name == "pow" { 2 } else { 1 };
+            if arguments.len() != expected { return Err(format!("{name} expects {expected} argument(s)")); }
+            let mut values = Vec::with_capacity(arguments.len());
+            for argument in arguments {
+                values.push(evaluate(argument, variables, constants, functions, file_actions, in_function, return_value)?);
+            }
+            match name.as_str() {
+                "numbertostring" => match values.remove(0) {
+                    Value::Number(value) => Ok(Value::String(value.to_string())),
+                    _ => Err("numberToString expects a number".into()),
+                },
+                "stringtonumber" => match values.remove(0) {
+                    Value::String(value) => value.parse::<f64>().map(Value::Number).map_err(|_| "stringToNumber argument must contain a valid number".into()),
+                    _ => Err("stringToNumber expects a string".into()),
+                },
+                "pow" => match (&values[0], &values[1]) {
+                    (Value::Number(base), Value::Number(exponent)) => Ok(Value::Number(base.powf(*exponent))),
+                    _ => Err("pow expects two numbers".into()),
+                },
+                operation => match values.remove(0) {
+                    Value::Number(value) => Ok(Value::Number(match operation {
+                        "abs" => value.abs(), "round" => value.round(), "floor" => value.floor(),
+                        "ceil" => value.ceil(), "sin" => value.sin(), "cos" => value.cos(),
+                        "tan" => value.tan(), "asin" => value.asin(), "acos" => value.acos(),
+                        "atan" => value.atan(), "sqrt" => value.sqrt(), _ => unreachable!(),
+                    })),
+                    _ => Err(format!("{name} expects a number")),
+                },
+            }
+        }
+        Expression::Call { name, arguments } if name == "warn" || name == "info" => {
+            if arguments.len() != 1 { return Err(format!("{name} expects exactly one message")); }
+            let message = match evaluate(&arguments[0], variables, constants, functions, file_actions, in_function, return_value)? {
+                Value::String(message) => message,
+                _ => return Err(format!("{name} message must be a string")),
+            };
+            Ok(Value::RuntimeString(RuntimeStringSource::NativeCall {
+                operation: if name == "warn" { 15 } else { 16 }, arguments: vec![message],
+            }))
+        }
+        Expression::Call { name, arguments } if name == "getconsolesize" => {
+            if arguments.len() > 1 { return Err("getConsoleSize expects zero or one argument".into()); }
+            let axis = if let Some(argument) = arguments.first() {
+                match argument {
+                    Expression::Variable(axis) if axis == "x" || axis == "y" => axis.clone(),
+                    _ => return Err("getConsoleSize argument must be x or y".into()),
+                }
+            } else { String::new() };
+            Ok(Value::RuntimeString(RuntimeStringSource::NativeCall { operation: 14, arguments: vec![axis] }))
+        }
         Expression::Call { name, arguments } if matches!(name.as_str(), "cls" | "clearscreen" | "clear") => {
             if !arguments.is_empty() {
                 return Err(format!("{name} expects no arguments"));
@@ -3706,7 +3759,7 @@ fn link_object(
 fn usage() -> String {
     concat!(
         "Ceescript compiler (csc)\n",
-        "Usage: csc <source.cs> [options]\n",
+        "Usage: csc <source.ces> [options]\n",
         "Options:\n",
         "  -o, --output <path>          Set executable output path\n",
         "  --opt-level <0|1|2|3>        Set optimization level (default: 2)\n",

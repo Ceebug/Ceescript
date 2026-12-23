@@ -141,7 +141,7 @@ enum Token {
 }
 
 pub fn parse(source: &str) -> Result<Program, String> {
-    let tokens = lex(source).map_err(|error| locate_lex_error(source, error))?;
+    let tokens = lex(source).map_err(|(error, offset)| locate_lex_error(source, error, offset))?;
     let positions = token_positions(source);
     let mut parser = Parser {
         tokens,
@@ -626,29 +626,10 @@ impl Parser {
     }
 }
 
-fn locate_lex_error(source: &str, error: String) -> String {
-    let offset = if error.starts_with("Unexpected character '") {
-        error
-            .chars()
-            .nth("Unexpected character '".chars().count())
-            .and_then(|bad| source.find(bad))
-            .unwrap_or(0)
-    } else if error.contains("decimal point") {
-        source.find('.').unwrap_or(0)
-    } else if error.contains("comment") {
-        source.rfind('#').unwrap_or(0)
-    } else {
-        source.len()
-    };
-    let (line, column) = source[..offset]
-        .chars()
-        .fold((1usize, 1usize), |(line, column), ch| {
-            if ch == '\n' {
-                (line + 1, 1)
-            } else {
-                (line, column + 1)
-            }
-        });
+fn locate_lex_error(source: &str, error: String, offset: usize) -> String {
+    let (line, column) = source.chars().take(offset).fold((1usize, 1usize), |(line, column), ch| {
+        if ch == '\n' { (line + 1, 1) } else { (line, column + 1) }
+    });
     format!("Line {line}, column {column}: {error}")
 }
 
@@ -721,6 +702,8 @@ fn token_positions(source: &str) -> Vec<(usize, usize)> {
                     && matches!(
                         (c, chars[i]),
                         ('=', '=')
+                            | ('=', '>')
+                            | ('=', '<')
                             | ('!', '=')
                             | ('>', '=')
                             | ('<', '=')
@@ -742,7 +725,7 @@ fn token_positions(source: &str) -> Vec<(usize, usize)> {
     positions
 }
 
-fn lex(source: &str) -> Result<Vec<Token>, String> {
+fn lex(source: &str) -> Result<Vec<Token>, (String, usize)> {
     let chars: Vec<char> = source.chars().collect();
     let mut tokens = Vec::new();
     let mut i = 0;
@@ -750,16 +733,14 @@ fn lex(source: &str) -> Result<Vec<Token>, String> {
         match chars[i] {
             c if c.is_whitespace() => i += 1,
             '#' => {
+                let comment_start = i;
                 i += 1;
-                while i < chars.len() && chars[i] != '#' {
-                    i += 1;
-                }
-                if i >= chars.len() {
-                    return Err("Unterminated comment".into());
-                }
+                while i < chars.len() && chars[i] != '#' { i += 1; }
+                if i >= chars.len() { return Err(("Unterminated comment".into(), comment_start)); }
                 i += 1;
             }
             '"' => {
+                let string_start = i;
                 i += 1;
                 let mut value = String::new();
                 let mut closed = false;
@@ -803,7 +784,7 @@ fn lex(source: &str) -> Result<Vec<Token>, String> {
                     }
                 }
                 if !closed {
-                    return Err("Unterminated string literal".into());
+                    return Err(("Unterminated string literal".into(), string_start));
                 }
                 tokens.push(Token::String(value));
             }
@@ -913,6 +894,12 @@ fn lex(source: &str) -> Result<Vec<Token>, String> {
                 if i + 1 < chars.len() && chars[i + 1] == '=' {
                     tokens.push(Token::Constant);
                     i += 2;
+                } else if i + 1 < chars.len() && chars[i + 1] == '>' {
+                    tokens.push(Token::GreaterEqual);
+                    i += 2;
+                } else if i + 1 < chars.len() && chars[i + 1] == '<' {
+                    tokens.push(Token::LessEqual);
+                    i += 2;
                 } else {
                     tokens.push(Token::Equal);
                     i += 1;
@@ -930,7 +917,7 @@ fn lex(source: &str) -> Result<Vec<Token>, String> {
                         i += 1;
                     }
                     if i == fraction_start {
-                        return Err("Expected digits after decimal point".into());
+                        return Err(("Expected digits after decimal point".into(), i - 1));
                     }
                 }
                 tokens.push(Token::Number(chars[start..i].iter().collect()));
@@ -940,14 +927,14 @@ fn lex(source: &str) -> Result<Vec<Token>, String> {
                 while i < chars.len() && (chars[i].is_ascii_alphanumeric() || chars[i] == '_') {
                     i += 1;
                 }
-                tokens.push(Token::Identifier(
-                    chars[start..i]
-                        .iter()
-                        .collect::<String>()
-                        .to_ascii_lowercase(),
-                ));
+                let identifier = chars[start..i].iter().collect::<String>().to_ascii_lowercase();
+                tokens.push(match identifier.as_str() {
+                    "and" => Token::And,
+                    "or" => Token::Or,
+                    _ => Token::Identifier(identifier),
+                });
             }
-            other => return Err(format!("Unexpected character '{other}'")),
+            other => return Err((format!("Unexpected character '{other}'"), i)),
         }
     }
     tokens.push(Token::End);
@@ -986,13 +973,26 @@ mod tests {
     #[test]
     fn parses_multiline_comment() {
         let program =
-            parse("# Ceescript test\nCompile with: csc.exe test.cs -o test.exe\n#\nprint \"ok\";")
+            parse("# Ceescript test\nCompile with: csc.exe test.ces -o test.exe\n#\nprint \"ok\";")
                 .unwrap();
         assert_eq!(program.statements.len(), 1);
         assert!(
             matches!(&program.statements[0], Statement::Print(Expression::String(value)) if value == "ok")
         );
     }
+    #[test]
+    fn parses_comparison_aliases_and_word_boolean_operators() {
+        let program = parse("a = 1; b = 2; greater = a => b; less = a =< b; both = true and false; either = true or false;").unwrap();
+        assert_eq!(program.statements.len(), 6);
+    }
+
+    #[test]
+    fn ignores_minimessage_hex_tags_and_reports_lex_error_after_comments() {
+        assert!(parse("text = \"<#73a7ff>foreground <##171d24>background\";").is_ok());
+        let error = parse("# comment with punctuation. #\nprint 1.;").unwrap_err();
+        assert!(error.starts_with("Line 2, column 8:"), "{error}");
+    }
+
     #[test]
     fn parses_assignments_and_precedence() {
         let program = parse("amount = 2 + 3 * 4; limit == 20;").unwrap();

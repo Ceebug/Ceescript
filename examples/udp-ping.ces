@@ -1,6 +1,6 @@
 #
 UDP ping sender for window A.
-Run udp-ping-peer.cs in a second terminal. Window A listens on port 9001
+Run udp-ping-peer.ces in a second terminal. Window A listens on port 9001
 and sends to port 9002 on localhost.
 #
 socket = net.udp.open(9001);

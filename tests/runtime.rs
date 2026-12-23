@@ -28,7 +28,7 @@ fn temporary_directory(label: &str) -> PathBuf {
 }
 
 fn compile(directory: &Path, source: &str) -> PathBuf {
-    let source_path = directory.join("program.cs");
+    let source_path = directory.join("program.ces");
     let output_path = directory.join(if cfg!(windows) {
         "program.exe"
     } else {
@@ -592,7 +592,7 @@ fn macos_bluetooth_discovery_uses_system_profiler() {
 #[test]
 fn macos_application_metadata_creates_a_valid_app_bundle() {
     let directory = temporary_directory("runtime-macos-app");
-    let source = directory.join("program.cs");
+    let source = directory.join("program.ces");
     let bundle = directory.join("Sample.app");
     fs::write(&source, "print \"hello from macOS\";").unwrap();
     let result = Command::new(env!("CARGO_BIN_EXE_csc"))

@@ -1,8 +1,8 @@
 # CeeScript
 
-CeeScript is a case-insensitive, terminal-oriented programming language using the \`.cs\` source-file extension.
+CeeScript is a case-insensitive, terminal-oriented programming language using the `.cs` source-file extension.
 
-This repository contains the CeeScript native compiler, \`csc\`.
+This repository contains the CeeScript native compiler, `csc`.
 
 ## Language guide
 
@@ -21,24 +21,24 @@ The compiler currently targets the host platform. Cross-compilation is not imple
 Requirements:
 
 - Rust stable toolchain
-- A native linker toolchain (such as \`cc\` on Linux)
+- A native linker toolchain (such as `cc` on Linux)
 
-\`\`\`sh
+```sh
 cargo build --release
-\`\`\`
+```
 
-The compiler executable is \`target/release/csc\` (or \`csc.exe\` on Windows).
+The compiler executable is `target/release/csc` (or `csc.exe` on Windows).
 
 ## Usage
 
-\`\`\`sh
+```sh
 csc hello.cs -o hello
 csc hello.cs --opt-level 3 -o hello
-\`\`\`
+```
 
 Options:
 
-- \`-o\`, \`--output\`: output executable path
-- \`--opt-level 0|1|2|3\`: optimization level
-- \`--target\`: reserved for target selection; currently host-only
-- \`-h\`, \`--help\`: show usage
+- `-o`, `--output`: output executable path
+- `--opt-level 0|1|2|3`: optimization level
+- `--target`: reserved for target selection; currently host-only
+- `-h`, `--help`: show usage

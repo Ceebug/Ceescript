@@ -573,35 +573,38 @@ Filesystem operations are accessed through the `file` namespace:
 - `file.delete`
 - `file.rename`
 
-The general form is:
+Filesystem operations are function calls, so their arguments use parentheses (`()`), not square brackets (`[]`). Arguments are separated by spaces, matching the language's function-call syntax.
 
-```cs
-file.operationName[path];
-file.operationName[path, secondPath];
-```
-
-The second path is used by operations that need two paths, such as renaming a file.
-
-Paths are relative to the directory from which the program was executed. Absolute paths are also supported, including paths such as `C:/folder/file.txt` and `/folder/file.txt`.
+Paths are relative to the directory from which the program was executed. Absolute paths are also supported. Because `/` is the string escape character, write each literal slash as `//` inside a string; for example, use `"C://folder//file.txt"` or `"//folder//file.txt"` for absolute paths.
 
 ### 15.1 Read
 
 `file.read` reads a file. Text files are returned as strings. Non-text file contents are returned as bytes represented in base 10.
 
 ```cs
-contents = file.read["notes.txt"];
+contents = file.read("notes.txt");
 ```
 
 ### 15.2 Write
 
-`file.write` writes content to a file. Its write mode controls whether existing content is appended to or overwritten.
+`file.write(path contents mode)` writes text to a file. The first argument is the path, the second is the text to write, and the third selects what happens to existing content:
+
+- `overwrite` replaces the existing file contents.
+- `append` adds the supplied text to the end of the existing file.
+
+```cs
+file.write("notes.txt" "These are the new notes." overwrite);
+file.write("notes.txt" "\nAnother line." append);
+```
+
+The file is opened when the compiled program runs, not when the compiler is run. The path is resolved relative to the program's current working directory unless it is absolute. If the file cannot be opened, the compiled program exits with code `1`.
 
 ### 15.3 Create
 
 `file.create` creates a file at the supplied path:
 
 ```cs
-file.create["notes.txt"];
+file.create("notes.txt");
 ```
 
 ### 15.4 Delete
@@ -609,7 +612,7 @@ file.create["notes.txt"];
 `file.delete` deletes the file at the supplied path:
 
 ```cs
-file.delete["old-notes.txt"];
+file.delete("old-notes.txt");
 ```
 
 ### 15.5 Rename
@@ -617,7 +620,7 @@ file.delete["old-notes.txt"];
 `file.rename` renames or moves a file using its source and destination paths:
 
 ```cs
-file.rename["notes.txt", "archive/notes.txt"];
+file.rename("notes.txt" "archive/notes.txt");
 ```
 
 ## 16. Errors, warnings, and information

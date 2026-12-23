@@ -4,10 +4,14 @@ pub struct Program { pub statements: Vec<Statement> }
 #[derive(Debug)]
 pub enum Statement {
     Print(Expression),
+    FileWrite { path: Expression, contents: Expression, mode: WriteMode },
     Assign { name: String, value: Expression, constant: bool },
     Exit(Expression),
     If { condition: Expression, then_branch: Vec<Statement>, else_branch: Vec<Statement> },
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WriteMode { Overwrite, Append }
 
 #[derive(Debug, Clone)]
 pub enum Expression {
@@ -26,7 +30,7 @@ pub enum BinaryOp {
 enum Token {
     Identifier(String), Number(String), String(String),
     Semicolon, Equal, Constant, Plus, Minus, Star, Slash, Percent,
-    LeftParen, RightParen, LeftBrace, RightBrace,
+    LeftParen, RightParen, LeftBrace, RightBrace, Dot,
     NotEqual, Greater, Less, GreaterEqual, LessEqual, And, Or, End,
 }
 
@@ -57,6 +61,7 @@ impl Parser {
         };
         match keyword.as_str() {
             "if" | "elif" => self.if_statement(),
+            "file" => self.file_statement(),
             "print" => {
                 let value = self.expression(0)?;
                 self.expect(Token::Semicolon, "Expected ';' after print statement")?;
@@ -78,6 +83,25 @@ impl Parser {
                 Ok(Statement::Assign { name: name.to_owned(), value, constant })
             }
         }
+    }
+    fn file_statement(&mut self) -> Result<Statement, String> {
+        self.expect(Token::Dot, "Expected '.' after file")?;
+        match self.take() {
+            Token::Identifier(operation) if operation == "write" => {}
+            Token::Identifier(operation) => return Err(format!("file.{operation} is not implemented by the compiler yet")),
+            other => return Err(format!("Expected a file operation, found {other:?}")),
+        }
+        self.expect(Token::LeftParen, "Expected '(' after file.write")?;
+        let path = self.expression(0)?;
+        let contents = self.expression(0)?;
+        let mode = match self.take() {
+            Token::Identifier(mode) if mode == "overwrite" => WriteMode::Overwrite,
+            Token::Identifier(mode) if mode == "append" => WriteMode::Append,
+            other => return Err(format!("Expected overwrite or append as file.write mode, found {other:?}")),
+        };
+        self.expect(Token::RightParen, "Expected ')' after file.write arguments")?;
+        self.expect(Token::Semicolon, "Expected ';' after file.write")?;
+        Ok(Statement::FileWrite { path, contents, mode })
     }
     fn if_statement(&mut self) -> Result<Statement, String> {
         let condition = self.expression(0)?;
@@ -159,6 +183,7 @@ fn lex(source: &str) -> Result<Vec<Token>, String> {
             }
             ';' => { tokens.push(Token::Semicolon); i += 1; }
             '(' => { tokens.push(Token::LeftParen); i += 1; }
+            '.' => { tokens.push(Token::Dot); i += 1; }
             ')' => { tokens.push(Token::RightParen); i += 1; }
             '{' => { tokens.push(Token::LeftBrace); i += 1; }
             '}' => { tokens.push(Token::RightBrace); i += 1; }
@@ -210,8 +235,14 @@ mod tests {
         assert!(matches!(&program.statements[0], Statement::Assign { name, constant: false, value: Expression::Binary { op: BinaryOp::Add, .. } } if name == "amount"));
         assert!(matches!(&program.statements[1], Statement::Assign { constant: true, .. }));
     }
+    #[test] fn parses_file_write_overwrite_and_append() {
+        let program = parse("file.write(\"notes.txt\" \"hello\" overwrite); file.write(\"notes.txt\" \"!\" append);").unwrap();
+        assert!(matches!(&program.statements[0], Statement::FileWrite { mode: WriteMode::Overwrite, .. }));
+        assert!(matches!(&program.statements[1], Statement::FileWrite { mode: WriteMode::Append, .. }));
+    }
     #[test] fn parses_decimal_literals() {
         let program = parse("radius = 2.5;").unwrap();
         assert!(matches!(&program.statements[0], Statement::Assign { value: Expression::Number(value), .. } if *value == 2.5));
     }
 }
+{­²Ö­ºÍ

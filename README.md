@@ -18,7 +18,7 @@ The guide describes the intended language behaviour. The compiler is being devel
 
 The compiler is written in Rust and uses [Cranelift](https://cranelift.dev/) to generate native machine code. It compiles its C runtime with LLVM Clang and uses the Clang driver to link the final executable.
 
-By default, builds target the operating system and architecture of the machine running `csc`. Use `--target` with a target triple to generate code for another supported architecture or platform. Cross-target builds also require a Clang toolchain and system headers/libraries for that target; Cranelift supplies the machine-code backend, while Clang compiles the native runtime and links the final executable.
+By default, builds target the operating system and architecture of the machine running `csc`. Use `--target` with a target triple to generate code for another supported architecture or platform. Cross-target builds also require a Clang toolchain and system headers/libraries for that target; Cranelift supplies the machine-code backend, while Clang compiles the native runtime and links the final executable. Select a Clang executable with `--clang` (or the `CC` environment variable) and provide a target SDK/sysroot with `--sysroot` when it is not configured in Clang.
 
 Application metadata is emitted in each platform's native format:
 
@@ -170,7 +170,9 @@ Options:
 
 - `-o`, `--output`: output executable path
 - `--opt-level 0|1|2|3`: optimization level
-- `--target <triple>`: reserved for target selection; currently host-only
+- `--target <triple>`: compile for a target triple
+- `--clang <path>`: select the Clang executable (defaults to `CC`, then `clang`)
+- `--sysroot <path>`: pass a target sysroot to Clang
 - `--app-name <name>`: set the application name
 - `--app-version <version>`: set application version metadata
 - `--app-description <text>`: set application description metadata
@@ -184,4 +186,4 @@ Platform output details:
 - **Windows:** metadata is embedded into the executable. `--icon` accepts `.ico` files. The compiler uses LLVM's `llvm-rc` to compile the resource script.
 - **macOS:** when any application metadata option is supplied, the output is a `.app` bundle. If `-o` does not end in `.app`, the compiler adds that extension. `--icon` accepts `.icns` files and copies them into `Contents/Resources/AppIcon.icns`.
 
-The compiler itself is built for the host OS with Cargo. `--target` controls the generated Ceescript program, not the platform on which the `csc` compiler runs. Cross-target linking depends on the installed Clang target support and sysroot. Application metadata is currently limited to host-target builds.
+The compiler itself is built for the host OS with Cargo. `--target` controls the generated Ceescript program, not the platform on which the `csc` compiler runs. Cross-target linking depends on the installed Clang target support and sysroot. Use `--clang <path>` to select a Clang driver and `--sysroot <path>` to pass the target SDK/sysroot to both runtime compilation and linking. Application metadata is currently limited to host-target builds.

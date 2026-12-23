@@ -732,7 +732,7 @@ fn process_start_accepts_a_runtime_command_line_path() {
     let directory = temporary_directory("process-runtime-path");
     let executable = compile(&directory, "program = args.get(0); child = process.start(program); process.wait(child); print \"finished\";");
     let result = Command::new(&executable)
-        .arg(if cfg!(windows) { "C:\\Windows\\System32\\whoami.exe" } else { "/bin/true" })
+        .arg(if cfg!(windows) { "C:\\Windows\\System32\\whoami.exe" } else { "/usr/bin/true" })
         .output()
         .unwrap();
     assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));

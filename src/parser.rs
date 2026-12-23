@@ -5,6 +5,9 @@ pub struct Program { pub statements: Vec<Statement> }
 pub enum Statement {
     Print(Expression),
     FileWrite { path: Expression, contents: Expression, mode: WriteMode },
+    FileCreate(Expression),
+    FileDelete(Expression),
+    FileRename { source: Expression, destination: Expression },
     Assign { name: String, value: Expression, constant: bool },
     Exit(Expression),
     If { condition: Expression, then_branch: Vec<Statement>, else_branch: Vec<Statement> },
@@ -16,6 +19,7 @@ pub enum WriteMode { Overwrite, Append }
 #[derive(Debug, Clone)]
 pub enum Expression {
     Number(f64), Boolean(bool), String(String), Variable(String),
+    FileRead(Box<Expression>),
     UnaryMinus(Box<Expression>),
     Binary { left: Box<Expression>, op: BinaryOp, right: Box<Expression> },
 }
@@ -86,22 +90,34 @@ impl Parser {
     }
     fn file_statement(&mut self) -> Result<Statement, String> {
         self.expect(Token::Dot, "Expected '.' after file")?;
-        match self.take() {
-            Token::Identifier(operation) if operation == "write" => {}
-            Token::Identifier(operation) => return Err(format!("file.{operation} is not implemented by the compiler yet")),
+        let operation = match self.take() {
+            Token::Identifier(operation) => operation,
             other => return Err(format!("Expected a file operation, found {other:?}")),
-        }
-        self.expect(Token::LeftParen, "Expected '(' after file.write")?;
-        let path = self.expression(0)?;
-        let contents = self.expression(0)?;
-        let mode = match self.take() {
-            Token::Identifier(mode) if mode == "overwrite" => WriteMode::Overwrite,
-            Token::Identifier(mode) if mode == "append" => WriteMode::Append,
-            other => return Err(format!("Expected overwrite or append as file.write mode, found {other:?}")),
         };
-        self.expect(Token::RightParen, "Expected ')' after file.write arguments")?;
-        self.expect(Token::Semicolon, "Expected ';' after file.write")?;
-        Ok(Statement::FileWrite { path, contents, mode })
+        self.expect(Token::LeftParen, &format!("Expected '(' after file.{operation}"))?;
+        let first = self.expression(0)?;
+        let statement = match operation.as_str() {
+            "write" => {
+                let contents = self.expression(0)?;
+                let mode = match self.take() {
+                    Token::Identifier(mode) if mode == "overwrite" => WriteMode::Overwrite,
+                    Token::Identifier(mode) if mode == "append" => WriteMode::Append,
+                    other => return Err(format!("Expected overwrite or append as file.write mode, found {other:?}")),
+                };
+                Statement::FileWrite { path: first, contents, mode }
+            }
+            "create" => Statement::FileCreate(first),
+            "delete" => Statement::FileDelete(first),
+            "rename" => {
+                let destination = self.expression(0)?;
+                Statement::FileRename { source: first, destination }
+            }
+            "read" => return Err("file.read must be used as an expression, not as a statement".into()),
+            _ => return Err(format!("Unknown file operation 'file.{operation}'")),
+        };
+        self.expect(Token::RightParen, &format!("Expected ')' after file.{operation} arguments"))?;
+        self.expect(Token::Semicolon, &format!("Expected ';' after file.{operation}"))?;
+        Ok(statement)
     }
     fn if_statement(&mut self) -> Result<Statement, String> {
         let condition = self.expression(0)?;
@@ -135,6 +151,18 @@ impl Parser {
                 "true" => Expression::Boolean(true),
                 "false" => Expression::Boolean(false),
                 "null" => return Err("null is not supported by the current compiler backend".into()),
+                "file" => {
+                    self.expect(Token::Dot, "Expected '.' after file")?;
+                    match self.take() {
+                        Token::Identifier(operation) if operation == "read" => {}
+                        Token::Identifier(operation) => return Err(format!("file.{operation} cannot be used as an expression")),
+                        other => return Err(format!("Expected a file operation, found {other:?}")),
+                    }
+                    self.expect(Token::LeftParen, "Expected '(' after file.read")?;
+                    let path = self.expression(0)?;
+                    self.expect(Token::RightParen, "Expected ')' after file.read path")?;
+                    Expression::FileRead(Box::new(path))
+                }
                 _ => Expression::Variable(name),
             },
             Token::Minus => Expression::UnaryMinus(Box::new(self.expression(6)?)),
@@ -234,6 +262,13 @@ mod tests {
         let program = parse("amount = 2 + 3 * 4; limit == 20;").unwrap();
         assert!(matches!(&program.statements[0], Statement::Assign { name, constant: false, value: Expression::Binary { op: BinaryOp::Add, .. } } if name == "amount"));
         assert!(matches!(&program.statements[1], Statement::Assign { constant: true, .. }));
+    }
+    #[test] fn parses_all_file_operations_with_parentheses() {
+        let program = parse("contents = file.read(\"notes.txt\"); file.create(\"new.txt\"); file.delete(\"old.txt\"); file.rename(\"a.txt\" \"b.txt\");").unwrap();
+        assert!(matches!(&program.statements[0], Statement::Assign { value: Expression::FileRead(_), .. }));
+        assert!(matches!(&program.statements[1], Statement::FileCreate(_)));
+        assert!(matches!(&program.statements[2], Statement::FileDelete(_)));
+        assert!(matches!(&program.statements[3], Statement::FileRename { .. }));
     }
     #[test] fn parses_file_write_overwrite_and_append() {
         let program = parse("file.write(\"notes.txt\" \"hello\" overwrite); file.write(\"notes.txt\" \"!\" append);").unwrap();

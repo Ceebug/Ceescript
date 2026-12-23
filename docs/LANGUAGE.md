@@ -579,11 +579,13 @@ Paths are relative to the directory from which the program was executed. Absolut
 
 ### 15.1 Read
 
-`file.read` reads a file. Text files are returned as strings. Non-text file contents are returned as bytes represented in base 10.
+`file.read` reads a file. Text files are returned as strings. If the file is not valid UTF-8, its bytes are returned as a string of base-10 byte values separated by commas.
 
 ```cs
 contents = file.read("notes.txt");
 ```
+
+**Current compiler limitation:** `file.read` is evaluated when the compiler builds the executable, using the compiler process's current working directory. The resulting contents are embedded in the executable. It is not yet a runtime file read. A missing or unreadable file causes compilation to fail.
 
 ### 15.2 Write
 
@@ -601,7 +603,7 @@ The file is opened when the compiled program runs, not when the compiler is run.
 
 ### 15.3 Create
 
-`file.create` creates a file at the supplied path:
+`file.create` creates an empty file at the supplied path when the compiled program runs. It exits with code `1` if the file cannot be created:
 
 ```cs
 file.create("notes.txt");
@@ -609,7 +611,7 @@ file.create("notes.txt");
 
 ### 15.4 Delete
 
-`file.delete` deletes the file at the supplied path:
+`file.delete` deletes the file at the supplied path when the compiled program runs. It exits with code `1` if the file cannot be deleted:
 
 ```cs
 file.delete("old-notes.txt");
@@ -617,7 +619,7 @@ file.delete("old-notes.txt");
 
 ### 15.5 Rename
 
-`file.rename` renames or moves a file using its source and destination paths:
+`file.rename` renames or moves a file using its source and destination paths when the compiled program runs. It exits with code `1` if the rename fails:
 
 ```cs
 file.rename("notes.txt" "archive/notes.txt");

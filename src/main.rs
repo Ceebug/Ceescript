@@ -507,7 +507,12 @@ enum Value {
     String(String),
 }
 
-struct CompiledFileWrite { path: String, contents: String, mode: parser::WriteMode }
+enum CompiledFileAction {
+    Write { path: String, contents: String, mode: parser::WriteMode },
+    Create { path: String },
+    Delete { path: String },
+    Rename { source: String, destination: String },
+}
 
 fn evaluate(
     expression: &parser::Expression,
@@ -522,6 +527,17 @@ fn evaluate(
             .get(name)
             .cloned()
             .ok_or_else(|| format!("Undefined variable '{name}'")),
+        Expression::FileRead(path) => {
+            let path = match evaluate(path, variables)? {
+                Value::String(path) => path,
+                _ => return Err("file.read path must be a string".into()),
+            };
+            let bytes = fs::read(&path).map_err(|error| format!("file.read could not read '{path}': {error}"))?;
+            match String::from_utf8(bytes.clone()) {
+                Ok(contents) => Ok(Value::String(contents)),
+                Err(_) => Ok(Value::String(bytes.iter().map(u8::to_string).collect::<Vec<_>>().join(", "))),
+            }
+        }
         Expression::UnaryMinus(value) => match evaluate(value, variables)? {
             Value::Number(value) => Ok(Value::Number(-value)),
             _ => Err("Unary minus requires a number".into()),
@@ -603,7 +619,7 @@ fn execute_statements(
     variables: &mut HashMap<String, Value>,
     constants: &mut HashSet<String>,
     output: &mut Vec<String>,
-    file_writes: &mut Vec<CompiledFileWrite>,
+    file_actions: &mut Vec<CompiledFileAction>,
 ) -> Result<Option<i32>, String> {
     for statement in statements {
         match statement {
@@ -632,7 +648,20 @@ fn execute_statements(
             parser::Statement::FileWrite { path, contents, mode } => {
                 let path = match evaluate(path, variables)? { Value::String(v) => v, _ => return Err("file.write path must be a string".into()) };
                 let contents = match evaluate(contents, variables)? { Value::String(v) => v, _ => return Err("file.write contents must be a string".into()) };
-                file_writes.push(CompiledFileWrite { path, contents, mode: *mode });
+                file_actions.push(CompiledFileAction::Write { path, contents, mode: *mode });
+            }
+            parser::Statement::FileCreate(path) => {
+                let path = match evaluate(path, variables)? { Value::String(v) => v, _ => return Err("file.create path must be a string".into()) };
+                file_actions.push(CompiledFileAction::Create { path });
+            }
+            parser::Statement::FileDelete(path) => {
+                let path = match evaluate(path, variables)? { Value::String(v) => v, _ => return Err("file.delete path must be a string".into()) };
+                file_actions.push(CompiledFileAction::Delete { path });
+            }
+            parser::Statement::FileRename { source, destination } => {
+                let source = match evaluate(source, variables)? { Value::String(v) => v, _ => return Err("file.rename source path must be a string".into()) };
+                let destination = match evaluate(destination, variables)? { Value::String(v) => v, _ => return Err("file.rename destination path must be a string".into()) };
+                file_actions.push(CompiledFileAction::Rename { source, destination });
             }
             parser::Statement::Exit(expression) => match evaluate(expression, variables)? {
                 Value::Number(code)
@@ -654,14 +683,14 @@ fn execute_statements(
             } => match evaluate(condition, variables)? {
                 Value::Boolean(true) => {
                     if let Some(code) =
-                        execute_statements(then_branch, variables, constants, output, file_writes)?
+                        execute_statements(then_branch, variables, constants, output, file_actions)?
                     {
                         return Ok(Some(code));
                     }
                 }
                 Value::Boolean(false) => {
                     if let Some(code) =
-                        execute_statements(else_branch, variables, constants, output, file_writes)?
+                        execute_statements(else_branch, variables, constants, output, file_actions)?
                     {
                         return Ok(Some(code));
                     }
@@ -750,6 +779,17 @@ fn emit_object(program: &parser::Program, path: &Path, opt_level: &str) -> Resul
     fputs_signature.returns.push(AbiParam::new(types::I32));
     let fputs_id = module.declare_function("fputs", Linkage::Import, &fputs_signature).map_err(|e| e.to_string())?;
 
+    let mut remove_signature = module.make_signature();
+    remove_signature.params.push(AbiParam::new(pointer_type));
+    remove_signature.returns.push(AbiParam::new(types::I32));
+    let remove_id = module.declare_function("remove", Linkage::Import, &remove_signature).map_err(|e| e.to_string())?;
+
+    let mut rename_signature = module.make_signature();
+    rename_signature.params.push(AbiParam::new(pointer_type));
+    rename_signature.params.push(AbiParam::new(pointer_type));
+    rename_signature.returns.push(AbiParam::new(types::I32));
+    let rename_id = module.declare_function("rename", Linkage::Import, &rename_signature).map_err(|e| e.to_string())?;
+
     let mut fclose_signature = module.make_signature();
     fclose_signature.params.push(AbiParam::new(pointer_type));
     fclose_signature.returns.push(AbiParam::new(types::I32));
@@ -775,13 +815,13 @@ fn emit_object(program: &parser::Program, path: &Path, opt_level: &str) -> Resul
         let mut variables = HashMap::<String, Value>::new();
         let mut constants = HashSet::<String>::new();
         let mut output = Vec::new();
-        let mut file_writes = Vec::new();
+        let mut file_actions = Vec::new();
         let exit_code = execute_statements(
             &program.statements,
             &mut variables,
             &mut constants,
             &mut output,
-            &mut file_writes,
+            &mut file_actions,
         )?
         .unwrap_or(0);
         for (print_index, text) in output.iter().enumerate() {
@@ -806,52 +846,89 @@ fn emit_object(program: &parser::Program, path: &Path, opt_level: &str) -> Resul
             builder.ins().call(function_ref, &[address]);
         }
 
-        for (index, write) in file_writes.iter().enumerate() {
-            let mut path_bytes = write.path.as_bytes().to_vec();
-            path_bytes.push(0);
-            let path_id = module.declare_data(&format!("ceescript_file_path_{index}"), Linkage::Local, false, false).map_err(|e| e.to_string())?;
-            let mut path_data = cranelift_module::DataDescription::new();
-            path_data.define(path_bytes.into_boxed_slice());
-            module.define_data(path_id, &path_data).map_err(|e| e.to_string())?;
-            let path_global = module.declare_data_in_func(path_id, builder.func);
-            let path_address = builder.ins().symbol_value(pointer_type, path_global);
-
-            let mut mode_bytes = match write.mode { parser::WriteMode::Overwrite => b"w\0".to_vec(), parser::WriteMode::Append => b"a\0".to_vec() };
-            let mode_id = module.declare_data(&format!("ceescript_file_mode_{index}"), Linkage::Local, false, false).map_err(|e| e.to_string())?;
-            let mut mode_data = cranelift_module::DataDescription::new();
-            mode_data.define(std::mem::take(&mut mode_bytes).into_boxed_slice());
-            module.define_data(mode_id, &mode_data).map_err(|e| e.to_string())?;
-            let mode_global = module.declare_data_in_func(mode_id, builder.func);
-            let mode_address = builder.ins().symbol_value(pointer_type, mode_global);
-            let fopen_ref = module.declare_func_in_func(fopen_id, builder.func);
-            let file_handle_call = builder.ins().call(fopen_ref, &[path_address, mode_address]);
-            let file_handle = builder.inst_results(file_handle_call)[0];
-            let null_pointer = builder.ins().iconst(pointer_type, 0);
-            let open_failed = builder.ins().icmp(IntCC::Equal, file_handle, null_pointer);
-            let failed_block = builder.create_block();
-            let write_block = builder.create_block();
-            builder.ins().brif(open_failed, failed_block, &[], write_block, &[]);
-
-            builder.switch_to_block(failed_block);
-            let failure_code = builder.ins().iconst(types::I32, 1);
-            builder.ins().return_(&[failure_code]);
-            builder.seal_block(failed_block);
-
-            builder.switch_to_block(write_block);
-            builder.seal_block(write_block);
-
-            let mut content_bytes = write.contents.as_bytes().to_vec();
-            content_bytes.push(0);
-            let content_id = module.declare_data(&format!("ceescript_file_contents_{index}"), Linkage::Local, false, false).map_err(|e| e.to_string())?;
-            let mut content_data = cranelift_module::DataDescription::new();
-            content_data.define(content_bytes.into_boxed_slice());
-            module.define_data(content_id, &content_data).map_err(|e| e.to_string())?;
-            let content_global = module.declare_data_in_func(content_id, builder.func);
-            let content_address = builder.ins().symbol_value(pointer_type, content_global);
-            let fputs_ref = module.declare_func_in_func(fputs_id, builder.func);
-            builder.ins().call(fputs_ref, &[content_address, file_handle]);
-            let fclose_ref = module.declare_func_in_func(fclose_id, builder.func);
-            builder.ins().call(fclose_ref, &[file_handle]);
+        for (index, action) in file_actions.iter().enumerate() {
+            let declare_string = |label: &str, value: &str, module: &mut ObjectModule, builder: &mut FunctionBuilder| -> Result<cranelift_codegen::ir::Value, String> {
+                let data_id = module.declare_data(&format!("ceescript_file_{label}_{index}"), Linkage::Local, false, false).map_err(|e| e.to_string())?;
+                let mut data = cranelift_module::DataDescription::new();
+                let mut bytes = value.as_bytes().to_vec();
+                bytes.push(0);
+                data.define(bytes.into_boxed_slice());
+                module.define_data(data_id, &data).map_err(|e| e.to_string())?;
+                let global = module.declare_data_in_func(data_id, builder.func);
+                Ok(builder.ins().symbol_value(pointer_type, global))
+            };
+            let call_result = match action {
+                CompiledFileAction::Write { path, contents, mode } => {
+                    let path_address = declare_string("path", path, &mut module, &mut builder)?;
+                    let mode_text = match mode { parser::WriteMode::Overwrite => "w", parser::WriteMode::Append => "a" };
+                    let mode_address = declare_string("mode", mode_text, &mut module, &mut builder)?;
+                    let fopen_ref = module.declare_func_in_func(fopen_id, builder.func);
+                    let handle_call = builder.ins().call(fopen_ref, &[path_address, mode_address]);
+                    let handle = builder.inst_results(handle_call)[0];
+                    let null_pointer = builder.ins().iconst(pointer_type, 0);
+                    let failed = builder.ins().icmp(IntCC::Equal, handle, null_pointer);
+                    let failed_block = builder.create_block();
+                    let write_block = builder.create_block();
+                    builder.ins().brif(failed, failed_block, &[], write_block, &[]);
+                    builder.switch_to_block(failed_block);
+                    let code = builder.ins().iconst(types::I32, 1);
+                    builder.ins().return_(&[code]);
+                    builder.seal_block(failed_block);
+                    builder.switch_to_block(write_block);
+                    builder.seal_block(write_block);
+                    let content_address = declare_string("contents", contents, &mut module, &mut builder)?;
+                    let fputs_ref = module.declare_func_in_func(fputs_id, builder.func);
+                    builder.ins().call(fputs_ref, &[content_address, handle]);
+                    let fclose_ref = module.declare_func_in_func(fclose_id, builder.func);
+                    builder.ins().call(fclose_ref, &[handle]);
+                    None
+                }
+                CompiledFileAction::Create { path } => {
+                    let path_address = declare_string("path", path, &mut module, &mut builder)?;
+                    let mode_address = declare_string("mode", "wx", &mut module, &mut builder)?;
+                    let fopen_ref = module.declare_func_in_func(fopen_id, builder.func);
+                    let handle_call = builder.ins().call(fopen_ref, &[path_address, mode_address]);
+                    let handle = builder.inst_results(handle_call)[0];
+                    let null_pointer = builder.ins().iconst(pointer_type, 0);
+                    let failed = builder.ins().icmp(IntCC::Equal, handle, null_pointer);
+                    let failed_block = builder.create_block();
+                    let success_block = builder.create_block();
+                    builder.ins().brif(failed, failed_block, &[], success_block, &[]);
+                    builder.switch_to_block(failed_block);
+                    let code = builder.ins().iconst(types::I32, 1);
+                    builder.ins().return_(&[code]);
+                    builder.seal_block(failed_block);
+                    builder.switch_to_block(success_block);
+                    builder.seal_block(success_block);
+                    let fclose_ref = module.declare_func_in_func(fclose_id, builder.func);
+                    builder.ins().call(fclose_ref, &[handle]);
+                    None
+                }
+                CompiledFileAction::Delete { path } => {
+                    let path_address = declare_string("path", path, &mut module, &mut builder)?;
+                    let remove_ref = module.declare_func_in_func(remove_id, builder.func);
+                    Some(builder.ins().call(remove_ref, &[path_address]))
+                }
+                CompiledFileAction::Rename { source, destination } => {
+                    let source_address = declare_string("source", source, &mut module, &mut builder)?;
+                    let destination_address = declare_string("destination", destination, &mut module, &mut builder)?;
+                    let rename_ref = module.declare_func_in_func(rename_id, builder.func);
+                    Some(builder.ins().call(rename_ref, &[source_address, destination_address]))
+                }
+            };
+            if let Some(call) = call_result {
+                let result = builder.inst_results(call)[0];
+                let failed = builder.ins().icmp_imm_s(IntCC::NotEqual, result, 0);
+                let failed_block = builder.create_block();
+                let success_block = builder.create_block();
+                builder.ins().brif(failed, failed_block, &[], success_block, &[]);
+                builder.switch_to_block(failed_block);
+                let code = builder.ins().iconst(types::I32, 1);
+                builder.ins().return_(&[code]);
+                builder.seal_block(failed_block);
+                builder.switch_to_block(success_block);
+                builder.seal_block(success_block);
+            }
         }
 
         let result = builder.ins().iconst(types::I32, exit_code as i64);

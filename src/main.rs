@@ -807,7 +807,8 @@ fn evaluate(
             return_value,
         )?)),
         Expression::Variable(name) => variables
-            .get(name)
+            .get(&format!("\0private:{name}"))
+            .or_else(|| variables.get(name))
             .cloned()
             .ok_or_else(|| format!("Undefined variable '{name}'")),
         Expression::Array(elements) => {
@@ -1242,6 +1243,16 @@ fn evaluate(
                     return_value,
                 )?);
             }
+            let previous_private_variables = variables.iter()
+                .filter(|(key, _)| key.starts_with("\\0private:"))
+                .map(|(key, value)| (key.clone(), value.clone()))
+                .collect::<Vec<_>>();
+            let previous_private_constants = constants.iter()
+                .filter(|key| key.starts_with("\\0private:"))
+                .cloned()
+                .collect::<Vec<_>>();
+            variables.retain(|key, _| !key.starts_with("\\0private:"));
+            constants.retain(|key| !key.starts_with("\\0private:"));
             let mut previous_parameters = Vec::new();
             for (index, parameter) in function.parameters.iter().enumerate() {
                 previous_parameters.push((
@@ -1255,7 +1266,7 @@ fn evaluate(
                 );
             }
             let mut function_return = None;
-            let flow = execute_statements(
+            let flow_result = execute_statements(
                 &function.body,
                 variables,
                 constants,
@@ -1263,7 +1274,12 @@ fn evaluate(
                 file_actions,
                 true,
                 &mut function_return,
-            )?;
+            );
+            variables.retain(|key, _| !key.starts_with("\\0private:"));
+            for (key, value) in previous_private_variables { variables.insert(key, value); }
+            constants.retain(|key| !key.starts_with("\\0private:"));
+            for key in previous_private_constants { constants.insert(key); }
+            let flow = flow_result?;
             for (parameter, previous, was_constant) in previous_parameters {
                 variables.remove(&parameter);
                 constants.remove(&parameter);
@@ -1465,6 +1481,14 @@ fn execute_statements(
     for statement in statements {
         match statement {
             parser::Statement::Function { .. } | parser::Statement::FunctionAlias { .. } => {}
+            parser::Statement::PrivateAssign { name, value } => {
+                let key = format!("\\0private:{name}");
+                if constants.contains(&key) {
+                    return Err(format!("Cannot reassign private constant '{name}'"));
+                }
+                let value = evaluate(value, variables, constants, functions, file_actions, in_function, return_value)?;
+                variables.insert(key, value);
+            }
             parser::Statement::Return(expression) => {
                 if !in_function {
                     return Err("return can only be used inside a function".into());

@@ -23,6 +23,10 @@ pub enum Statement {
         value: Expression,
         constant: bool,
     },
+    PrivateAssign {
+        name: String,
+        value: Expression,
+    },
     Exit(Expression),
     Return(Expression),
     Function {
@@ -226,6 +230,16 @@ impl Parser {
                 Ok(Statement::While { condition, body })
             }
             "fn" | "func" | "function" => self.function_statement(),
+            "pvar" | "privatevar" => {
+                let name = match self.take() {
+                    Token::Identifier(name) => name,
+                    other => return Err(format!("Expected a private variable name, found {other:?}")),
+                };
+                self.expect(Token::Equal, "Expected '=' after private variable name")?;
+                let value = self.expression(0)?;
+                self.expect(Token::Semicolon, "Expected ';' after private variable declaration")?;
+                Ok(Statement::PrivateAssign { name, value })
+            }
             "return" => {
                 let value = self.expression(0)?;
                 self.expect(Token::Semicolon, "Expected ';' after return")?;
@@ -942,6 +956,13 @@ fn lex(source: &str) -> Result<Vec<Token>, String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn parses_private_variable_declarations() {
+        let program = parse("pvar first = 1; privatevar second = 2;").unwrap();
+        assert!(matches!(&program.statements[0], Statement::PrivateAssign { name, value: Expression::Number(1.0) } if name == "first"));
+        assert!(matches!(&program.statements[1], Statement::PrivateAssign { name, value: Expression::Number(2.0) } if name == "second"));
+    }
+
     use super::*;
     #[test]
     fn parses_case_insensitive_print_and_exit() {

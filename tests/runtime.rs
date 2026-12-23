@@ -116,6 +116,131 @@ fn environment_and_command_line_strings_are_runtime_values() {
 }
 
 #[test]
+fn user_functions_support_parameters_returns_aliases_and_string_interpolation() {
+    let directory = temporary_directory("runtime-functions");
+    let executable = compile(
+        &directory,
+        r#"
+fn add a b {
+    result = a + b;
+    return result;
+    exit;
+}
+
+fn getName {
+    return "Ceebug";
+    exit;
+}
+
+fn greet name {
+    print "Hello, (name)!";
+    exit;
+    print "this must not print";
+}
+
+fn returnDoesNotExit {
+    return 42;
+    print "return keeps running";
+    exit;
+}
+
+function alias sum = add;
+answer = sum(5 10 999);
+print answer;
+greet "there";
+print "Hello, (getName())!";
+value = returnDoesNotExit();
+print value;
+"#,
+    );
+    let result = Command::new(&executable).output().unwrap();
+    assert!(result.status.success());
+    assert_eq!(
+        stdout_text(&result),
+        "15\nHello, there!\nHello, Ceebug!\nreturn keeps running\n42\n"
+    );
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn user_functions_can_call_themselves_recursively() {
+    let directory = temporary_directory("runtime-function-recursion");
+    let executable = compile(
+        &directory,
+        "fn factorial n { if n <= 1 { return 1; } else { previous = factorial(n - 1); return n * previous; } exit; } answer = factorial(5); print answer;",
+    );
+    let result = Command::new(&executable).output().unwrap();
+    assert!(result.status.success());
+    assert_eq!(stdout_text(&result), "120\n");
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn functions_receive_null_for_missing_parameters_and_can_check_them() {
+    let directory = temporary_directory("runtime-function-missing-parameter");
+    let executable = compile(
+        &directory,
+        "fn greet name { if name = null { print \"missing name\"; } else { print name; } exit; } greet; greet \"world\";",
+    );
+    let result = Command::new(&executable).output().unwrap();
+    assert!(result.status.success());
+    assert_eq!(stdout_text(&result), "missing name\nworld\n");
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn functions_can_be_called_before_declaration_and_aliases_can_chain() {
+    let directory = temporary_directory("runtime-function-forward-declaration");
+    let executable = compile(
+        &directory,
+        "answer = first(2 3); print answer; function alias first = second; function alias second = add; fn add a b { return a + b; exit; }",
+    );
+    let result = Command::new(&executable).output().unwrap();
+    assert!(result.status.success());
+    assert_eq!(stdout_text(&result), "5\n");
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn one_argument_function_calls_can_omit_parentheses_for_variables() {
+    let directory = temporary_directory("runtime-function-one-arg-variable");
+    let executable = compile(
+        &directory,
+        "fn show value { print value; exit; } message = \"variable argument\"; show message;",
+    );
+    let result = Command::new(&executable).output().unwrap();
+    assert!(result.status.success());
+    assert_eq!(stdout_text(&result), "variable argument\n");
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn zero_argument_functions_and_bare_function_calls_work() {
+    let directory = temporary_directory("runtime-function-bare-call");
+    let executable = compile(
+        &directory,
+        "fn announce { print \"announced\"; exit; } announce; print \"finished\";",
+    );
+    let result = Command::new(&executable).output().unwrap();
+    assert!(result.status.success());
+    assert_eq!(stdout_text(&result), "announced\nfinished\n");
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn while_loops_increment_continue_and_break_work() {
+    let directory = temporary_directory("runtime-while");
+    let executable = compile(
+        &directory,
+        "count = 0; total = 0; while count < 5 { count++; if count = 3 { continue; } total += count; if count = 4 { break; } print count; } print total;",
+    );
+    let result = Command::new(&executable).output().unwrap();
+    assert!(result.status.success());
+    assert_eq!(stdout_text(&result), "1\n2\n7\n");
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
 fn sleep_runs_in_the_executable_and_preserves_statement_order() {
     let directory = temporary_directory("runtime-sleep");
     let executable = compile(
@@ -260,9 +385,11 @@ fn secure_random_returns_the_requested_number_of_hex_encoded_bytes() {
     let output = String::from_utf8(result.stdout).unwrap();
     let secret = output.trim_end();
     assert_eq!(secret.len(), 64);
-    assert!(secret
-        .chars()
-        .all(|character| character.is_ascii_hexdigit()));
+    assert!(
+        secret
+            .chars()
+            .all(|character| character.is_ascii_hexdigit())
+    );
     fs::remove_dir_all(directory).unwrap();
 }
 
@@ -291,9 +418,18 @@ fn system_and_terminal_information_are_available_at_runtime() {
     assert!(result.status.success());
     let output = String::from_utf8(result.stdout).unwrap();
     assert!(output.contains("OS: "), "missing OS information: {output}");
-    assert!(output.contains("Architecture: "), "missing architecture information: {output}");
-    assert!(output.contains("interactive: "), "missing terminal information: {output}");
-    assert!(output.contains("columns: "), "missing terminal dimensions: {output}");
+    assert!(
+        output.contains("Architecture: "),
+        "missing architecture information: {output}"
+    );
+    assert!(
+        output.contains("interactive: "),
+        "missing terminal information: {output}"
+    );
+    assert!(
+        output.contains("columns: "),
+        "missing terminal dimensions: {output}"
+    );
     fs::remove_dir_all(directory).unwrap();
 }
 
@@ -304,8 +440,14 @@ fn file_watch_waits_for_a_directory_change() {
     let watched = directory.join("watched");
     fs::create_dir(&watched).unwrap();
     let watched_source_path = watched.display().to_string().replace('/', "//");
-    let executable = compile(&directory, &format!("event = file.watch(\"{watched_source_path}\"); print event;"));
-    let child = Command::new(&executable).stdout(Stdio::piped()).spawn().unwrap();
+    let executable = compile(
+        &directory,
+        &format!("event = file.watch(\"{watched_source_path}\"); print event;"),
+    );
+    let child = Command::new(&executable)
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
     thread::sleep(Duration::from_millis(120));
     fs::write(watched.join("created.txt"), "change").unwrap();
     let result = child.wait_with_output().unwrap();
@@ -322,8 +464,14 @@ fn file_watch_waits_for_a_directory_change() {
 #[test]
 fn signal_wait_catches_a_termination_signal() {
     let directory = temporary_directory("runtime-signal");
-    let executable = compile(&directory, "received = signal.wait(\"terminate\"); print received;");
-    let child = Command::new(&executable).stdout(Stdio::piped()).spawn().unwrap();
+    let executable = compile(
+        &directory,
+        "received = signal.wait(\"terminate\"); print received;",
+    );
+    let child = Command::new(&executable)
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
     thread::sleep(Duration::from_millis(150));
     let status = Command::new("kill")
         .arg("-TERM")
@@ -340,7 +488,10 @@ fn signal_wait_catches_a_termination_signal() {
 #[test]
 fn serial_read_reports_an_unavailable_device_at_runtime() {
     let directory = temporary_directory("runtime-serial");
-    let executable = compile(&directory, "data = serial.read(\"//dev//ceescript-no-such-serial-device\" 9600 32); print data;");
+    let executable = compile(
+        &directory,
+        "data = serial.read(\"//dev//ceescript-no-such-serial-device\" 9600 32); print data;",
+    );
     let result = Command::new(&executable).output().unwrap();
     assert_eq!(result.status.code(), Some(1));
     fs::remove_dir_all(directory).unwrap();
@@ -370,17 +521,27 @@ fn bluetooth_scan_and_pair_use_the_platform_command() {
     );
     let pair_log = directory.join("pair-arguments.txt");
     let result = Command::new(&executable)
-        .env("PATH", format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default()))
+        .env(
+            "PATH",
+            format!(
+                "{}:{}",
+                bin.display(),
+                std::env::var("PATH").unwrap_or_default()
+            ),
+        )
         .env("PAIR_LOG", &pair_log)
         .output()
         .unwrap();
     assert!(result.status.success());
     let output = String::from_utf8(result.stdout).unwrap();
-    assert!(output.contains("Test Device") && output.ends_with("paired\n"), "unexpected Bluetooth output: {output:?}; stderr: {}", String::from_utf8_lossy(&result.stderr));
+    assert!(
+        output.contains("Test Device") && output.ends_with("paired\n"),
+        "unexpected Bluetooth output: {output:?}; stderr: {}",
+        String::from_utf8_lossy(&result.stderr)
+    );
     assert_eq!(fs::read_to_string(pair_log).unwrap(), "00:11:22:33:44:55");
     fs::remove_dir_all(directory).unwrap();
 }
-
 
 #[cfg(target_os = "macos")]
 #[test]
@@ -393,10 +554,12 @@ fn macos_bluetooth_discovery_uses_system_profiler() {
         "macOS Bluetooth discovery failed: {}",
         String::from_utf8_lossy(&result.stderr)
     );
-    assert!(!result.stdout.is_empty(), "system_profiler returned no Bluetooth information");
+    assert!(
+        !result.stdout.is_empty(),
+        "system_profiler returned no Bluetooth information"
+    );
     fs::remove_dir_all(directory).unwrap();
 }
-
 
 #[cfg(target_os = "macos")]
 #[test]

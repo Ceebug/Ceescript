@@ -2,7 +2,7 @@
 name = "ceescript-compiler"
 version = "0.1.0"
 edition = "2024"
-description = "Native compiler for the CeeScript programming language"
+description = "Native compiler for the Ceescript programming language"
 license = "MIT"
 
 [[bin]]

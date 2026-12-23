@@ -16,29 +16,140 @@ The guide describes the intended language behaviour. The compiler is being devel
 
 ## Compiler
 
-The compiler is written in Rust and uses [Cranelift](https://cranelift.dev/) to generate native machine code. It emits a native object file and invokes the host platform's linker to produce an executable.
+The compiler is written in Rust and uses [Cranelift](https://cranelift.dev/) to generate native machine code. It compiles its C runtime with LLVM Clang and uses the Clang driver to link the final executable.
 
 Builds target the operating system and architecture of the machine running Cargo. Cross-compilation of Ceescript programs is not implemented yet.
 
 Application metadata is emitted in each platform's native format:
 
 - **Linux:** a `.desktop` entry beside the executable, optionally referencing the supplied icon.
-- **Windows:** application icon and version information embedded directly into the `.exe` as native resources. A resource compiler (`windres`, `llvm-rc`, or `rc.exe`) must be available on `PATH` when metadata is requested.
+- **Windows:** application icon and version information embedded directly into the `.exe` as native resources. LLVM's `llvm-rc` is used to compile embedded Windows application resources.
 - **macOS:** a `.app` bundle containing the executable, `Contents/Info.plist`, `Contents/PkgInfo`, and an optional `.icns` icon.
 
-## Build
+## Install the compiler
+
+Download the compiler executable for your operating system from the [latest successful compiler build](https://github.com/Ceebug/Ceescript/actions/workflows/build-compiler.yml). Place it in a directory that is on your `PATH`, or add its directory to `PATH` as shown below.
+
+### Install Clang
+
+To compile Ceescript programs, Clang must be installed and available on `PATH`.
+
+To install Clang on Linux and macOS, use your system's native package manager—**`apt` / `dnf` on Linux** and **Xcode Command Line Tools or Homebrew on macOS**.
+
+#### Linux
+
+Linux package managers automatically configure their `PATH` and include standard C/C++ headers.
+
+- **Ubuntu / Debian:**
+  ```bash
+  sudo apt update && sudo apt install -y clang
+  ```
+- **Fedora / RHEL:**
+  ```bash
+  sudo dnf install -y clang
+  ```
+- **Arch Linux:**
+  ```bash
+  sudo pacman -S clang
+  ```
+- **Verify:**
+  ```bash
+  clang --version
+  ```
+
+#### macOS
+
+macOS provides Apple Clang through its developer tools, or you can install upstream LLVM through Homebrew.
+
+- **Option 1: Apple Clang**
+
+  Run this in Terminal to trigger the official macOS installer:
+  ```bash
+  xcode-select --install
+  ```
+  This installs Apple's Clang along with macOS SDK headers and Git.
+
+- **Option 2: Upstream LLVM via Homebrew**
+
+  ```bash
+  brew install llvm
+  ```
+  Homebrew keeps LLVM keg-only, so add it to your shell's `PATH` to use it by default:
+  ```bash
+  echo 'export PATH="$(brew --prefix llvm)/bin:$PATH"' >> ~/.zshrc
+  source ~/.zshrc
+  ```
+
+- **Verify:**
+  ```bash
+  clang --version
+  ```
+
+#### Windows
+
+Install the LLVM MinGW/UCRT toolchain:
+```powershell
+winget install -e --id MartinStorsjo.LLVM-MinGW.UCRT
+```
+Add the toolchain's `bin` directory to your user `PATH`. For the standard WinGet installation location, locate the installed `clang.exe` and `llvm-rc.exe` under `%LOCALAPPDATA%\Microsoft\WinGet\Packages\MartinStorsjo.LLVM-MinGW.UCRT_*\` and add the directory containing them. Then open a new terminal and verify:
+```powershell
+clang --version
+llvm-rc --version
+```
+
+### Add `csc` to PATH
+
+Put the downloaded compiler executable in a permanent directory, then add that directory to your user `PATH`.
+
+- **Linux / macOS:**
+  ```bash
+  mkdir -p "$HOME/.local/bin"
+  # Rename/move the downloaded csc-linux or csc-macos file:
+  mv ~/Downloads/csc-linux "$HOME/.local/bin/csc"
+  chmod +x "$HOME/.local/bin/csc"
+  echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.profile
+  source ~/.profile
+  ```
+  If you use zsh, add the same `export PATH=...` line to `~/.zshrc` instead.
+
+- **Windows:**
+  Create `%LOCALAPPDATA%\Ceescript\bin` and move the downloaded `csc-windows.exe` there as `csc.exe`. Then run this in PowerShell:
+  ```powershell
+  $compilerDir = "$env:LOCALAPPDATA\Ceescript\bin"
+  $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+  if (($userPath -split ';') -notcontains $compilerDir) {
+      [Environment]::SetEnvironmentVariable('Path', "$userPath;$compilerDir", 'User')
+  }
+  ```
+  Open a new terminal after changing `PATH`.
+
+Verify the compiler is available:
+```sh
+csc --help
+```
+
+Compile and run a program:
+```sh
+csc hello.cs -o hello
+./hello
+```
+On Windows, use `csc hello.cs -o hello.exe` and then run `.\hello.exe` in PowerShell.
+
+## Build from source
+
+The compiler is written in Rust and uses [Cranelift](https://cranelift.dev/) to generate native machine code. It compiles its C runtime with Clang and uses the Clang driver to link the final executable.
 
 Requirements:
 
 - Rust stable toolchain
-- A native linker toolchain (`cc`/`clang` on Linux, Clang on Windows, or Xcode Command Line Tools on macOS)
-- On Windows, a resource compiler (`windres`, `llvm-rc`, or `rc.exe`) when building applications with metadata
+- Clang available as `clang` on `PATH`
 
 ```sh
 cargo build --release
+cargo test --all-targets
 ```
 
-The compiler executable is `target/release/csc` (or `target\release\csc.exe` on Windows). Cargo builds the compiler for the current host OS by default, so the resulting `csc` can be run directly on that machine.
+The compiler executable is `target/release/csc` (or `target\release\csc.exe` on Windows). Cargo builds the compiler for the current host OS by default. Cross-compilation of Ceescript programs is not implemented yet.
 
 ## Usage
 
@@ -70,7 +181,7 @@ Options:
 Platform output details:
 
 - **Linux:** any application metadata option creates a `.desktop` file beside the executable. `--icon` sets its icon reference.
-- **Windows:** metadata is embedded into the executable. `--icon` accepts `.ico` files. The compiler needs `windres`, `llvm-rc`, or Microsoft's `rc.exe` on `PATH` to compile the resource script.
+- **Windows:** metadata is embedded into the executable. `--icon` accepts `.ico` files. The compiler uses LLVM's `llvm-rc` to compile the resource script.
 - **macOS:** when any application metadata option is supplied, the output is a `.app` bundle. If `-o` does not end in `.app`, the compiler adds that extension. `--icon` accepts `.icns` files and copies them into `Contents/Resources/AppIcon.icns`.
 
 The compiler itself is built for the host OS with Cargo. These options do not enable cross-compilation; the Ceescript program still targets the host platform.

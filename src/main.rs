@@ -129,9 +129,6 @@ fn run() -> Result<(), String> {
 
     let source_path = input.ok_or_else(usage)?;
     let target = CompilationTarget::new(target_triple)?;
-    if metadata.has_values() && target.is_cross_target {
-        return Err("Application metadata is currently supported only when targeting the compiler host. Remove the metadata options or compile for the host platform.".into());
-    }
     let source = fs::read_to_string(&source_path)
         .map_err(|e| format!("Could not read '{}': {e}", source_path.display()))?;
     let program = parser::parse(&source)?;
@@ -142,7 +139,6 @@ fn run() -> Result<(), String> {
         path
     });
 
-    #[cfg(target_os = "macos")]
     let (output_path, executable_path) = if target.is_macos && metadata.has_values() {
         let bundle_path = if requested_output.extension().is_some_and(|ext| ext == "app") {
             requested_output.clone()
@@ -163,22 +159,20 @@ fn run() -> Result<(), String> {
     } else {
         (requested_output.clone(), requested_output.clone())
     };
-    #[cfg(not(target_os = "macos"))]
-    let (output_path, executable_path) = (requested_output.clone(), requested_output);
+    else {
+        (requested_output.clone(), requested_output.clone())
+    }
 
     let object_path = executable_path.with_extension(if target.is_windows { "obj" } else { "o" });
     let spinner = CompilationSpinner::start();
     emit_object(&program, &object_path, &opt_level, &target)?;
     let (runtime_source_path, runtime_object_path) = compile_runtime_support(&object_path, &target, &clang, sysroot.as_deref())?;
 
-    #[cfg(target_os = "windows")]
-    let resource_path = if metadata.has_values() {
+    let resource_path = if target.is_windows && metadata.has_values() {
         Some(compile_windows_resources(&executable_path, &metadata)?)
     } else {
         None
     };
-    #[cfg(not(target_os = "windows"))]
-    let resource_path: Option<PathBuf> = None;
 
     link_object(
         &object_path,
@@ -197,7 +191,7 @@ fn run() -> Result<(), String> {
     }
 
     if metadata.has_values() {
-        write_application_metadata(&output_path, &metadata)?;
+        write_application_metadata(&output_path, &metadata, &target)?;
     }
 
     spinner.finish();
@@ -280,8 +274,17 @@ impl AppMetadata {
     }
 }
 
-#[cfg(target_os = "linux")]
-fn write_application_metadata(output: &Path, metadata: &AppMetadata) -> Result<(), String> {
+fn write_application_metadata(output: &Path, metadata: &AppMetadata, target: &CompilationTarget) -> Result<(), String> {
+    if target.is_windows {
+        Ok(())
+    } else if target.is_macos {
+        write_macos_application_metadata(output, metadata)
+    } else {
+        write_linux_application_metadata(output, metadata)
+    }
+}
+
+fn write_linux_application_metadata(output: &Path, metadata: &AppMetadata) -> Result<(), String> {
     let output = output
         .canonicalize()
         .map_err(|e| format!("Could not resolve output path: {e}"))?;
@@ -331,7 +334,6 @@ fn write_application_metadata(output: &Path, metadata: &AppMetadata) -> Result<(
     Ok(())
 }
 
-#[cfg(target_os = "windows")]
 fn compile_windows_resources(output: &Path, metadata: &AppMetadata) -> Result<PathBuf, String> {
     let rc_path = output.with_extension("ceescript.rc");
     let resource_path = output.with_extension("ceescript.res");
@@ -370,23 +372,13 @@ fn compile_windows_resources(output: &Path, metadata: &AppMetadata) -> Result<Pa
     }
     fs::write(&rc_path, rc).map_err(|e| format!("Could not write Windows resource script: {e}"))?;
 
-    let (tool, args, output_file) = if command_exists("llvm-rc") {
-        (
-            "llvm-rc",
-            vec![
-                "/fo".into(),
-                resource_path.as_os_str().to_owned(),
-                rc_path.as_os_str().to_owned(),
-            ],
-            resource_path.clone(),
-        )
-    } else {
-        return Err("Windows metadata needs LLVM MinGW's llvm-rc on PATH. Install the LLVM MinGW/UCRT package and add its bin directory to PATH.".into());
-    };
+    let tool = "llvm-rc";
     let result = Command::new(tool)
-        .args(&args)
+        .args(["/fo"])
+        .arg(&resource_path)
+        .arg(&rc_path)
         .output()
-        .map_err(|e| format!("Could not start Windows resource compiler '{tool}': {e}"))?;
+        .map_err(|e| format!("Could not start Windows resource compiler '{tool}': {e}. Install LLVM's resource compiler and add it to PATH."))?;
     if !result.status.success() {
         return Err(format!(
             "Windows resource compiler failed:\n{}",
@@ -397,22 +389,12 @@ fn compile_windows_resources(output: &Path, metadata: &AppMetadata) -> Result<Pa
     Ok(output_file)
 }
 
-#[cfg(target_os = "windows")]
-fn command_exists(command: &str) -> bool {
-    Command::new("where.exe")
-        .arg(command)
-        .output()
-        .is_ok_and(|result| result.status.success())
-}
-
-#[cfg(target_os = "windows")]
 fn rc_path_escape(path: &Path) -> String {
     path.to_string_lossy()
         .replace('\\', "\\\\")
         .replace('"', "\\\"")
 }
 
-#[cfg(target_os = "windows")]
 fn rc_string_escape(value: &str) -> String {
     value
         .replace('\\', "\\\\")
@@ -421,7 +403,6 @@ fn rc_string_escape(value: &str) -> String {
         .replace('\r', "")
 }
 
-#[cfg(target_os = "windows")]
 fn windows_numeric_version(version: &str) -> String {
     let parts: Vec<u32> = version
         .split('.')
@@ -442,13 +423,7 @@ fn windows_numeric_version(version: &str) -> String {
         .join(",")
 }
 
-#[cfg(target_os = "windows")]
-fn write_application_metadata(_output: &Path, _metadata: &AppMetadata) -> Result<(), String> {
-    Ok(())
-}
-
-#[cfg(target_os = "macos")]
-fn write_application_metadata(bundle: &Path, metadata: &AppMetadata) -> Result<(), String> {
+fn write_macos_application_metadata(bundle: &Path, metadata: &AppMetadata) -> Result<(), String> {
     let contents = bundle.join("Contents");
     let resources = contents.join("Resources");
     fs::create_dir_all(&resources)
@@ -503,7 +478,6 @@ if let Some(version) = &metadata.version {
     Ok(())
 }
 
-#[cfg(target_os = "macos")]
 fn macos_numeric_version(version: &str) -> String {
     let mut parts: Vec<String> = version
         .split('.')
@@ -524,7 +498,6 @@ fn macos_numeric_version(version: &str) -> String {
     }
 }
 
-#[cfg(target_os = "macos")]
 fn plist_escape(value: &str) -> String {
     value
         .replace('&', "&amp;")
@@ -534,7 +507,6 @@ fn plist_escape(value: &str) -> String {
         .replace('\'', "&apos;")
 }
 
-#[cfg(target_os = "macos")]
 fn bundle_identifier(name: &str) -> String {
     let slug = name
         .to_ascii_lowercase()
@@ -551,12 +523,6 @@ fn bundle_identifier(name: &str) -> String {
     }
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
-fn write_application_metadata(_output: &Path, _metadata: &AppMetadata) -> Result<(), String> {
-    Err("Native application metadata is not supported on this operating system yet".into())
-}
-
-#[cfg(target_os = "linux")]
 fn desktop_escape(value: &str) -> String {
     value
         .replace('\\', "\\\\")
@@ -565,7 +531,6 @@ fn desktop_escape(value: &str) -> String {
         .replace('\t', "\\t")
 }
 
-#[cfg(target_os = "linux")]
 fn desktop_exec_escape(path: &Path) -> String {
     path.to_string_lossy()
         .replace('\\', "\\\\")

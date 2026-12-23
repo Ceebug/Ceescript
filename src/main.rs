@@ -2759,7 +2759,7 @@ fn emit_object(
         .declare_function("getenv", Linkage::Import, &getenv_signature)
         .map_err(|e| e.to_string())?;
 
-    let long_type = if cfg!(target_os = "windows") {
+    let long_type = if target.is_windows {
         types::I32
     } else {
         types::I64
@@ -2851,52 +2851,36 @@ let ftell_id = module
 
     let mut sleep_signature = module.make_signature();
     sleep_signature.params.push(AbiParam::new(types::I32));
-    #[cfg(target_os = "windows")]
-    let sleep_id = module
-        .declare_function("Sleep", Linkage::Import, &sleep_signature)
-        .map_err(|e| e.to_string())?;
-    #[cfg(not(target_os = "windows"))]
-    let (sleep_seconds_id, sleep_microseconds_id) = (
-        module
-            .declare_function("sleep", Linkage::Import, &sleep_signature)
-            .map_err(|e| e.to_string())?,
-        module
-            .declare_function("usleep", Linkage::Import, &sleep_signature)
-            .map_err(|e| e.to_string())?,
-    );
+    let sleep_id = if target.is_windows {
+        Some(module.declare_function("Sleep", Linkage::Import, &sleep_signature).map_err(|e| e.to_string())?)
+    } else { None };
+    let sleep_seconds_id = if target.is_windows { None } else {
+        Some(module.declare_function("sleep", Linkage::Import, &sleep_signature).map_err(|e| e.to_string())?)
+    };
+    let sleep_microseconds_id = if target.is_windows { None } else {
+        Some(module.declare_function("usleep", Linkage::Import, &sleep_signature).map_err(|e| e.to_string())?)
+    };
 
     let mut env_set_signature = module.make_signature();
     env_set_signature.params.push(AbiParam::new(pointer_type));
     env_set_signature.params.push(AbiParam::new(pointer_type));
-    #[cfg(not(target_os = "windows"))]
-    env_set_signature.params.push(AbiParam::new(types::I32));
+    if !target.is_windows { env_set_signature.params.push(AbiParam::new(types::I32)); }
     env_set_signature.returns.push(AbiParam::new(types::I32));
-    #[cfg(target_os = "windows")]
-    let env_set_id = module
-        .declare_function("_putenv_s", Linkage::Import, &env_set_signature)
-        .map_err(|e| e.to_string())?;
-    #[cfg(not(target_os = "windows"))]
-    let env_set_id = module
-        .declare_function("setenv", Linkage::Import, &env_set_signature)
-        .map_err(|e| e.to_string())?;
+    let env_set_id = module.declare_function(
+        if target.is_windows { "_putenv_s" } else { "setenv" },
+        Linkage::Import, &env_set_signature
+    ).map_err(|e| e.to_string())?;
 
     let mut env_remove_signature = module.make_signature();
     env_remove_signature
         .params
         .push(AbiParam::new(pointer_type));
-    #[cfg(target_os = "windows")]
-    env_remove_signature
-        .params
-        .push(AbiParam::new(pointer_type));
+    if target.is_windows { env_remove_signature.params.push(AbiParam::new(pointer_type)); }
     env_remove_signature.returns.push(AbiParam::new(types::I32));
-    #[cfg(target_os = "windows")]
-    let env_remove_id = module
-        .declare_function("_putenv_s", Linkage::Import, &env_remove_signature)
-        .map_err(|e| e.to_string())?;
-    #[cfg(not(target_os = "windows"))]
-    let env_remove_id = module
-        .declare_function("unsetenv", Linkage::Import, &env_remove_signature)
-        .map_err(|e| e.to_string())?;
+    let env_remove_id = module.declare_function(
+        if target.is_windows { "_putenv_s" } else { "unsetenv" },
+        Linkage::Import, &env_remove_signature
+    ).map_err(|e| e.to_string())?;
 
     let mut process_start_signature = module.make_signature();
     process_start_signature
@@ -3399,26 +3383,21 @@ StreamKind::Stderr => stderr_write_id,
                     )
                 }
                 CompiledAction::Sleep { milliseconds } => {
-                    #[cfg(target_os = "windows")]
-                    {
+                    if target.is_windows {
                         let duration = builder.ins().iconst(types::I32, *milliseconds as i64);
-                        let sleep_ref = module.declare_func_in_func(sleep_id, builder.func);
+                        let sleep_ref = module.declare_func_in_func(sleep_id.unwrap(), builder.func);
                         builder.ins().call(sleep_ref, &[duration]);
-                    }
-                    #[cfg(not(target_os = "windows"))]
-                    {
+                    } else {
                         let seconds = *milliseconds / 1000;
                         let microseconds = (*milliseconds % 1000) * 1000;
                         if seconds > 0 {
                             let duration = builder.ins().iconst(types::I32, seconds as i64);
-                            let sleep_ref =
-                                module.declare_func_in_func(sleep_seconds_id, builder.func);
+                            let sleep_ref = module.declare_func_in_func(sleep_seconds_id.unwrap(), builder.func);
                             builder.ins().call(sleep_ref, &[duration]);
                         }
                         if microseconds > 0 {
                             let duration = builder.ins().iconst(types::I32, microseconds as i64);
-                            let sleep_ref =
-                                module.declare_func_in_func(sleep_microseconds_id, builder.func);
+                            let sleep_ref = module.declare_func_in_func(sleep_microseconds_id.unwrap(), builder.func);
                             builder.ins().call(sleep_ref, &[duration]);
                         }
                     }
@@ -3430,32 +3409,23 @@ StreamKind::Stderr => stderr_write_id,
                     let value_address =
                         declare_string("environment_value", value, &mut module, &mut builder)?;
                     let env_ref = module.declare_func_in_func(env_set_id, builder.func);
-                    #[cfg(target_os = "windows")]
-                    {
+                    if target.is_windows {
                         Some(builder.ins().call(env_ref, &[name_address, value_address]))
-                    }
-                    #[cfg(not(target_os = "windows"))]
-                    {
+                    } else {
                         let overwrite = builder.ins().iconst(types::I32, 1);
-                        Some(
-                            builder
-                                .ins()
-                                .call(env_ref, &[name_address, value_address, overwrite]),
-                        )
+                        Some(builder.ins().call(env_ref, &[name_address, value_address, overwrite]))
                     }
                 }
                 CompiledAction::EnvironmentRemove { name } => {
                     let name_address =
                         declare_string("environment_name", name, &mut module, &mut builder)?;
                     let env_ref = module.declare_func_in_func(env_remove_id, builder.func);
-                    #[cfg(target_os = "windows")]
-                    {
-                        let empty =
-                            declare_string("environment_empty", "", &mut module, &mut builder)?;
+                    if target.is_windows {
+                        let empty = declare_string("environment_empty", "", &mut module, &mut builder)?;
                         Some(builder.ins().call(env_ref, &[name_address, empty]))
+                    } else {
+                        Some(builder.ins().call(env_ref, &[name_address]))
                     }
-                    #[cfg(not(target_os = "windows"))]
-                    Some(builder.ins().call(env_ref, &[name_address]))
                 }
                 CompiledAction::UdpOpen { variable, port } => {
                     let port = builder.ins().iconst(types::I32, *port as i64);

@@ -177,7 +177,6 @@ The hexadecimal value specifies the colour. A later tag changes that colour agai
 ### 6.1 Print
 
 `print` writes text to the terminal:
-
 ```cs
 print "Hello, world!";
 name = "CeeScript";
@@ -267,7 +266,6 @@ remainder = 10 % 3;
 ```
 
 ### 7.2 Compound assignment and increment
-
 ```cs
 score = 10;
 score += 5;
@@ -358,7 +356,6 @@ if score >= 90 {
 Only the first matching branch is executed.
 
 ## 9. Loops
-
 ### 9.1 While
 
 A `while` loop repeats while its condition is `true`:
@@ -718,7 +715,7 @@ while count < items.length() {
 }
 
 if count >= 3 {
-    print "<#73a7ff>All items were displayed.";
+print "<#73a7ff>All items were displayed.";
 } else {
     warn("The list was shorter than expected");
 }
@@ -772,4 +769,3 @@ Compiler options:
 Cargo builds the compiler itself for the current host operating system by default. Run `cargo build --release`, then use `target/release/csc` (or `target\release\csc.exe` on Windows).
 
 The CeeScript compiler produces a native executable for its host platform. On Linux, supplying application metadata creates a `.desktop` file beside the executable, and `--icon` makes that entry use the supplied icon file. Native Windows executable resources, macOS app bundles, and cross-compilation of CeeScript programs are not implemented yet.
-[exit status 0]

@@ -52,6 +52,8 @@ fn run() -> Result<(), String> {
     let mut output = None::<PathBuf>;
     let mut opt_level = "2".to_owned();
     let mut target_triple = None::<String>;
+    let mut clang = env::var("CC").unwrap_or_else(|_| "clang".to_owned());
+    let mut sysroot = None::<PathBuf>;
     let mut metadata = AppMetadata::default();
 
     while let Some(arg) = args.next() {
@@ -68,6 +70,12 @@ fn run() -> Result<(), String> {
                 if !matches!(opt_level.as_str(), "0" | "1" | "2" | "3") {
                     return Err("Optimization level must be 0, 1, 2, or 3".into());
                 }
+            }
+            "--clang" => {
+                clang = args.next().ok_or("Expected a compiler path after --clang")?;
+            }
+            "--sysroot" => {
+                sysroot = Some(PathBuf::from(args.next().ok_or("Expected a path after --sysroot")?));
             }
             "--target" => {
                 if target_triple.is_some() {
@@ -161,7 +169,7 @@ fn run() -> Result<(), String> {
     let object_path = executable_path.with_extension(if target.is_windows { "obj" } else { "o" });
     let spinner = CompilationSpinner::start();
     emit_object(&program, &object_path, &opt_level, &target)?;
-    let (runtime_source_path, runtime_object_path) = compile_runtime_support(&object_path, &target)?;
+    let (runtime_source_path, runtime_object_path) = compile_runtime_support(&object_path, &target, &clang, sysroot.as_deref())?;
 
     #[cfg(target_os = "windows")]
     let resource_path = if metadata.has_values() {
@@ -178,6 +186,8 @@ fn run() -> Result<(), String> {
         resource_path.as_deref(),
         Some(&runtime_object_path),
         &target,
+        &clang,
+        sysroot.as_deref(),
     )?;
     let _ = fs::remove_file(&object_path);
     let _ = fs::remove_file(&runtime_source_path);
@@ -3726,15 +3736,19 @@ StreamKind::Stderr => stderr_write_id,
 fn compile_runtime_support(
     object: &Path,
     target: &CompilationTarget,
+    compiler: &str,
+    sysroot: Option<&Path>,
 ) -> Result<(PathBuf, PathBuf), String> {
     let source_path = object.with_extension("ceescript-runtime.c");
     let runtime_object = object.with_extension("ceescript-runtime.o");
     fs::write(&source_path, include_str!("runtime.c"))
         .map_err(|e| format!("Could not write native runtime support source: {e}"))?;
-    let compiler = "clang";
     let mut command = Command::new(compiler);
     if let Some(triple) = &target.triple {
         command.arg(format!("--target={triple}"));
+    }
+    if let Some(sysroot) = sysroot {
+        command.arg(format!("--sysroot={}", sysroot.display()));
     }
     let result = command
         .arg("-c")
@@ -3758,11 +3772,15 @@ fn link_object(
     resource: Option<&Path>,
     runtime: Option<&Path>,
     target: &CompilationTarget,
+    linker: &str,
+    sysroot: Option<&Path>,
 ) -> Result<(), String> {
-    let linker = "clang";
     let mut command = Command::new(linker);
     if let Some(triple) = &target.triple {
         command.arg(format!("--target={triple}"));
+    }
+    if let Some(sysroot) = sysroot {
+        command.arg(format!("--sysroot={}", sysroot.display()));
     }
     command.arg(object);
     if let Some(resource) = resource {

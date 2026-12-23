@@ -753,8 +753,23 @@ csc hello.cs -o hello \
     --app-name "My Application" \
     --app-version 1.0.0 \
     --app-description "An example CeeScript application" \
-    --app-author "Your Name" \
-    --icon app.svg
+    --app-author "Your Name"
+```
+
+The icon format depends on the operating system:
+
+- Linux: an image file referenced by the generated `.desktop` entry.
+- Windows: `.ico`, embedded into the executable along with native version information.
+- macOS: `.icns`, copied into a generated `.app` bundle.
+
+On Windows, a resource compiler (`windres`, `llvm-rc`, or `rc.exe`) must be available on `PATH`. On macOS, when metadata is supplied, the output is packaged as an `.app` bundle; use `-o MyApp.app` to choose its bundle name. If the output path does not end in `.app`, the compiler adds that extension.
+
+```sh
+# Windows
+csc hello.cs -o hello.exe --app-name "My App" --icon app.ico
+
+# macOS
+csc hello.cs -o MyApp.app --app-name "My App" --icon app.icns
 ```
 
 Compiler options:
@@ -771,4 +786,4 @@ Compiler options:
 
 Cargo builds the compiler itself for the current host operating system by default. Run `cargo build --release`, then use `target/release/csc` (or `target\release\csc.exe` on Windows).
 
-The CeeScript compiler produces a native executable for its host platform. On Linux, supplying application metadata creates a `.desktop` file beside the executable, and `--icon` makes that entry use the supplied icon file. Native Windows executable resources, macOS app bundles, and cross-compilation of CeeScript programs are not implemented yet.
+The CeeScript compiler produces a native program for its host platform. Linux metadata creates a `.desktop` entry beside the executable. Windows metadata and `.ico` icons are embedded in the `.exe` using a resource compiler. macOS metadata creates a `.app` bundle with an `Info.plist`, `PkgInfo`, and optional `.icns` icon. Cross-compilation of CeeScript programs is not implemented yet.

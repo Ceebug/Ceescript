@@ -8,11 +8,11 @@ use std::{
 };
 
 use cranelift_codegen::{
-    ir::{AbiParam, InstBuilder, UserFuncName, types},
+    ir::{types, AbiParam, InstBuilder, UserFuncName},
     settings::{self, Configurable},
 };
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
-use cranelift_module::{Linkage, Module, default_libcall_names};
+use cranelift_module::{default_libcall_names, Linkage, Module};
 use cranelift_object::{ObjectBuilder, ObjectModule};
 
 fn main() {
@@ -103,16 +103,53 @@ fn run() -> Result<(), String> {
         .map_err(|e| format!("Could not read '{}': {e}", source_path.display()))?;
     let program = parser::parse(&source)?;
 
-    let output_path = output.unwrap_or_else(|| {
+    let requested_output = output.unwrap_or_else(|| {
         let mut path = source_path.with_extension("");
         path.set_extension(if cfg!(windows) { "exe" } else { "out" });
         path
     });
 
-    let object_path = output_path.with_extension(if cfg!(windows) { "obj" } else { "o" });
+    #[cfg(target_os = "macos")]
+    let (output_path, executable_path) = if metadata.has_values() {
+        let bundle_path = if requested_output.extension().is_some_and(|ext| ext == "app") {
+            requested_output.clone()
+        } else {
+            requested_output.with_extension("app")
+        };
+        let executable_name = requested_output
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("CeeScriptApp");
+        let executable_path = bundle_path
+            .join("Contents")
+            .join("MacOS")
+            .join(executable_name);
+        fs::create_dir_all(executable_path.parent().unwrap())
+            .map_err(|e| format!("Could not create macOS app bundle: {e}"))?;
+        (bundle_path, executable_path)
+    } else {
+        (requested_output.clone(), requested_output.clone())
+    };
+    #[cfg(not(target_os = "macos"))]
+    let (output_path, executable_path) = (requested_output.clone(), requested_output);
+
+    let object_path = executable_path.with_extension(if cfg!(windows) { "obj" } else { "o" });
     emit_object(&program, &object_path, &opt_level)?;
-    link_object(&object_path, &output_path)?;
+
+    #[cfg(target_os = "windows")]
+    let resource_path = if metadata.has_values() {
+        Some(compile_windows_resources(&executable_path, &metadata)?)
+    } else {
+        None
+    };
+    #[cfg(not(target_os = "windows"))]
+    let resource_path: Option<PathBuf> = None;
+
+    link_object(&object_path, &executable_path, resource_path.as_deref())?;
     let _ = fs::remove_file(&object_path);
+    if let Some(resource) = resource_path {
+        let _ = fs::remove_file(resource);
+    }
 
     if metadata.has_values() {
         write_application_metadata(&output_path, &metadata)?;
@@ -196,9 +233,254 @@ fn write_application_metadata(output: &Path, metadata: &AppMetadata) -> Result<(
     Ok(())
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(target_os = "windows")]
+fn compile_windows_resources(output: &Path, metadata: &AppMetadata) -> Result<PathBuf, String> {
+    let rc_path = output.with_extension("ceescript.rc");
+    let resource_path = output.with_extension("ceescript.res");
+    let resource_object = output.with_extension("ceescript-resource.o");
+    let mut rc = String::from("#pragma code_page(65001)\n#include <windows.h>\n");
+    if let Some(icon) = &metadata.icon {
+        let icon = icon
+            .canonicalize()
+            .map_err(|e| format!("Could not read icon '{}': {e}", icon.display()))?;
+        if icon
+            .extension()
+            .is_none_or(|ext| !ext.eq_ignore_ascii_case("ico"))
+        {
+            return Err("Windows application icons must be .ico files".into());
+        }
+        rc.push_str(&format!("1 ICON \"{}\"\n", rc_path_escape(&icon)));
+    }
+
+    if metadata.name.is_some()
+        || metadata.version.is_some()
+        || metadata.description.is_some()
+        || metadata.author.is_some()
+    {
+        let version = metadata.version.as_deref().unwrap_or("1.0.0.0");
+        let numeric_version = windows_numeric_version(version);
+        let app_name = metadata.name.as_deref().unwrap_or("CeeScript application");
+        let description = metadata.description.as_deref().unwrap_or(app_name);
+        let author = metadata.author.as_deref().unwrap_or("");
+        rc.push_str(&format!(
+            "VS_VERSION_INFO VERSIONINFO\n FILEVERSION {numeric_version}\n PRODUCTVERSION {numeric_version}\n FILEFLAGSMASK 0x3fL\n FILEFLAGS 0x0L\n FILEOS 0x40004L\n FILETYPE 0x1L\n FILESUBTYPE 0x0L\nBEGIN\n BLOCK \"StringFileInfo\"\n BEGIN\n  BLOCK \"040904B0\"\n  BEGIN\n   VALUE \"FileDescription\", \"{}\\0\"\n   VALUE \"ProductName\", \"{}\\0\"\n   VALUE \"CompanyName\", \"{}\\0\"\n   VALUE \"FileVersion\", \"{}\\0\"\n   VALUE \"ProductVersion\", \"{}\\0\"\n  END\n END\n BLOCK \"VarFileInfo\"\n BEGIN\n  VALUE \"Translation\", 0x409, 1200\n END\nEND\n",
+            rc_string_escape(description), rc_string_escape(app_name), rc_string_escape(author),
+            rc_string_escape(version), rc_string_escape(version)
+        ));
+    }
+    if rc.is_empty() {
+        return Err("No Windows application resources were specified".into());
+    }
+    fs::write(&rc_path, rc).map_err(|e| format!("Could not write Windows resource script: {e}"))?;
+
+    let (tool, args, output_file) = if command_exists("windres") {
+        (
+            "windres",
+            vec![
+                rc_path.as_os_str().to_owned(),
+                "-O".into(),
+                "coff".into(),
+                "-o".into(),
+                resource_object.as_os_str().to_owned(),
+            ],
+            resource_object.clone(),
+        )
+    } else if command_exists("llvm-rc") {
+        (
+            "llvm-rc",
+            vec![
+                "/fo".into(),
+                resource_path.as_os_str().to_owned(),
+                rc_path.as_os_str().to_owned(),
+            ],
+            resource_path.clone(),
+        )
+    } else if command_exists("rc.exe") {
+        (
+            "rc.exe",
+            vec![
+                format!("/fo{}", resource_path.display()).into(),
+                rc_path.as_os_str().to_owned(),
+            ],
+            resource_path.clone(),
+        )
+    } else {
+        return Err(
+            "Windows metadata needs a resource compiler (windres, llvm-rc, or rc.exe) on PATH"
+                .into(),
+        );
+    };
+    let result = Command::new(tool)
+        .args(&args)
+        .output()
+        .map_err(|e| format!("Could not start Windows resource compiler '{tool}': {e}"))?;
+    if !result.status.success() {
+        return Err(format!(
+            "Windows resource compiler failed:\n{}",
+            String::from_utf8_lossy(&result.stderr)
+        ));
+    }
+    let _ = fs::remove_file(&rc_path);
+    Ok(output_file)
+}
+
+#[cfg(target_os = "windows")]
+fn command_exists(command: &str) -> bool {
+    Command::new("where.exe")
+        .arg(command)
+        .output()
+        .is_ok_and(|result| result.status.success())
+}
+
+#[cfg(target_os = "windows")]
+fn rc_path_escape(path: &Path) -> String {
+    path.to_string_lossy()
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"")
+}
+
+#[cfg(target_os = "windows")]
+fn rc_string_escape(value: &str) -> String {
+    value
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace('\n', "\\n")
+        .replace('\r', "")
+}
+
+#[cfg(target_os = "windows")]
+fn windows_numeric_version(version: &str) -> String {
+    let parts: Vec<u32> = version
+        .split('.')
+        .take(4)
+        .map(|part| {
+            let digits: String = part.chars().take_while(|ch| ch.is_ascii_digit()).collect();
+            digits.parse::<u32>().unwrap_or(0).min(65535)
+        })
+        .collect();
+    let mut parts = parts;
+    while parts.len() < 4 {
+        parts.push(0);
+    }
+    parts
+        .iter()
+        .map(u32::to_string)
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+#[cfg(target_os = "windows")]
 fn write_application_metadata(_output: &Path, _metadata: &AppMetadata) -> Result<(), String> {
-    Err("Application metadata and icon output are currently supported on Linux only; native Windows and macOS resource support is coming later.".into())
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn write_application_metadata(bundle: &Path, metadata: &AppMetadata) -> Result<(), String> {
+    let contents = bundle.join("Contents");
+    let resources = contents.join("Resources");
+    fs::create_dir_all(&resources)
+        .map_err(|e| format!("Could not create app bundle resources: {e}"))?;
+    let executable_name = bundle
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("CeeScriptApp");
+    let app_name = metadata.name.as_deref().unwrap_or(executable_name);
+    let mut plist = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>\n <key>CFBundleName</key><string>{}</string>\n <key>CFBundleDisplayName</key><string>{}</string>\n <key>CFBundleExecutable</key><string>{}</string>\n <key>CFBundleIdentifier</key><string>{}</string>\n <key>CFBundlePackageType</key><string>APPL</string>\n <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>\n",
+        plist_escape(app_name),
+        plist_escape(app_name),
+        plist_escape(executable_name),
+        bundle_identifier(app_name)
+    );
+    if let Some(version) = &metadata.version {
+        let numeric_version = macos_numeric_version(version);
+        plist.push_str(&format!(" <key>CFBundleShortVersionString</key><string>{numeric_version}</string>\n <key>CFBundleVersion</key><string>{numeric_version}</string>\n <key>CeeScriptApplicationVersion</key><string>{}</string>\n", plist_escape(version)));
+    }
+    if let Some(description) = &metadata.description {
+        plist.push_str(&format!(
+            " <key>CFBundleGetInfoString</key><string>{}</string>\n",
+            plist_escape(description)
+        ));
+    }
+    if let Some(author) = &metadata.author {
+        plist.push_str(&format!(
+            " <key>CeeScriptApplicationAuthor</key><string>{}</string>\n",
+            plist_escape(author)
+        ));
+    }
+    if let Some(icon) = &metadata.icon {
+        let icon = icon
+            .canonicalize()
+            .map_err(|e| format!("Could not read icon '{}': {e}", icon.display()))?;
+        if icon
+            .extension()
+            .is_none_or(|ext| !ext.eq_ignore_ascii_case("icns"))
+        {
+            return Err("macOS application icons must be .icns files".into());
+        }
+        fs::copy(icon, resources.join("AppIcon.icns"))
+            .map_err(|e| format!("Could not copy macOS app icon: {e}"))?;
+        plist.push_str(" <key>CFBundleIconFile</key><string>AppIcon</string>\n");
+    }
+    plist.push_str("</dict>\n</plist>\n");
+    fs::write(contents.join("Info.plist"), plist)
+        .map_err(|e| format!("Could not write Info.plist: {e}"))?;
+    fs::write(contents.join("PkgInfo"), b"APPL????")
+        .map_err(|e| format!("Could not write PkgInfo: {e}"))?;
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn macos_numeric_version(version: &str) -> String {
+    let mut parts: Vec<String> = version
+        .split('.')
+        .take(3)
+        .map(|part| {
+            part.chars()
+                .take_while(|ch| ch.is_ascii_digit())
+                .collect::<String>()
+        })
+        .collect();
+    while parts.len() < 3 {
+        parts.push("0".to_owned());
+    }
+    if parts.iter().any(String::is_empty) {
+        "1.0.0".to_owned()
+    } else {
+        parts.join(".")
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn plist_escape(value: &str) -> String {
+    value
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('\"', "&quot;")
+        .replace('\'', "&apos;")
+}
+
+#[cfg(target_os = "macos")]
+fn bundle_identifier(name: &str) -> String {
+    let slug = name
+        .to_ascii_lowercase()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect::<String>();
+    let slug = slug.trim_matches('-');
+    if slug.is_empty() {
+        "com.ceescript.application".to_owned()
+    } else if slug.as_bytes()[0].is_ascii_alphabetic() {
+        format!("com.ceescript.{slug}")
+    } else {
+        format!("com.ceescript.app-{slug}")
+    }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
+fn write_application_metadata(_output: &Path, _metadata: &AppMetadata) -> Result<(), String> {
+    Err("Native application metadata is not supported on this operating system yet".into())
 }
 
 #[cfg(target_os = "linux")]
@@ -514,10 +796,14 @@ fn emit_object(program: &parser::Program, path: &Path, opt_level: &str) -> Resul
     Ok(())
 }
 
-fn link_object(object: &Path, output: &Path) -> Result<(), String> {
+fn link_object(object: &Path, output: &Path, resource: Option<&Path>) -> Result<(), String> {
     let linker = if cfg!(windows) { "clang" } else { "cc" };
-    let result = Command::new(linker)
-        .arg(object)
+    let mut command = Command::new(linker);
+    command.arg(object);
+    if let Some(resource) = resource {
+        command.arg(resource);
+    }
+    let result = command
         .arg("-o")
         .arg(output)
         .output()
@@ -545,7 +831,7 @@ fn usage() -> String {
         "  --app-author <name>          Set application author metadata\n",
         "  --icon <path>                Set application icon\n",
         "  -h, --help                   Show this help\n",
-        "Linux metadata creates a .desktop file beside the executable.\n",
+        "Linux creates a .desktop entry; Windows embeds .ico and version resources; macOS creates a .app bundle with an .icns icon.\n",
         "Build the compiler for this host OS with: cargo build --release\n"
     )
     .to_owned()

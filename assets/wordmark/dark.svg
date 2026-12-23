@@ -1,0 +1,7 @@
+<svg xmlns="http://w3.org" viewBox="0 0 640 120" width="640" height="120">
+  <text x="50%" y="54%" dominant-baseline="middle" text-anchor="middle"
+        font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif"
+        font-size="86" font-weight="800" letter-spacing="-2">
+    <tspan fill="#f0f6fc">Ceescr</tspan><tspan fill="#39d353" font-weight="900">/</tspan><tspan fill="#f0f6fc">pt</tspan>
+  </text>
+</svg>

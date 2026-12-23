@@ -810,7 +810,7 @@ print message;
 net.close(socket);
 ```
 
-The destination port must be from `1` to `65535`; the receive maximum must be from `1` to `65507`. UDP receive returns one datagram and truncates it if it exceeds the requested maximum. These initial functions are for text data; embedded NUL bytes and binary-safe buffers are not supported yet.
+The destination port must be from `1` to `65535`; the receive maximum must be from `1` to `65507`. UDP sockets currently use IPv4. UDP receive returns one datagram and truncates it if it exceeds the requested maximum. These initial functions are for text data; embedded NUL bytes and binary-safe buffers are not supported yet.
 
 ### 18.8 Secure random data
 

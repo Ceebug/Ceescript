@@ -216,7 +216,7 @@ intptr_t cs_udp_open(uint32_t port) {
     struct addrinfo hints;
     struct addrinfo *addresses = NULL;
     ZeroMemory(&hints, sizeof(hints));
-    hints.ai_family = AF_UNSPEC;
+    hints.ai_family = AF_INET;
     hints.ai_socktype = SOCK_DGRAM;
     hints.ai_protocol = IPPROTO_UDP;
     hints.ai_flags = AI_PASSIVE;
@@ -241,7 +241,7 @@ int32_t cs_udp_send(intptr_t handle, const char *text, const char *host, uint32_
     struct addrinfo hints;
     struct addrinfo *addresses = NULL;
     ZeroMemory(&hints, sizeof(hints));
-    hints.ai_family = AF_UNSPEC;
+    hints.ai_family = AF_INET;
     hints.ai_socktype = SOCK_DGRAM;
     hints.ai_protocol = IPPROTO_UDP;
     if (getaddrinfo(host, service, &hints, &addresses) != 0) return -1;
@@ -369,7 +369,7 @@ intptr_t cs_udp_open(uint32_t port) {
     struct addrinfo hints;
     struct addrinfo *addresses = NULL;
     memset(&hints, 0, sizeof(hints));
-    hints.ai_family = AF_UNSPEC;
+    hints.ai_family = AF_INET;
     hints.ai_socktype = SOCK_DGRAM;
     hints.ai_protocol = IPPROTO_UDP;
     hints.ai_flags = AI_PASSIVE;
@@ -394,7 +394,7 @@ int32_t cs_udp_send(intptr_t handle, const char *text, const char *host, uint32_
     struct addrinfo hints;
     struct addrinfo *addresses = NULL;
     memset(&hints, 0, sizeof(hints));
-    hints.ai_family = AF_UNSPEC;
+    hints.ai_family = AF_INET;
     hints.ai_socktype = SOCK_DGRAM;
     hints.ai_protocol = IPPROTO_UDP;
     if (getaddrinfo(host, service, &hints, &addresses) != 0) return -1;

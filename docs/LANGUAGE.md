@@ -1,0 +1,749 @@
+# CeeScript language guide
+
+CeeScript is a case-insensitive programming language. Source files use the \`.cs\` extension. This guide describes the language syntax and behaviour as the language is designed to work.
+
+## 1. Basic program structure
+
+A CeeScript program is a sequence of statements. Every statement ends with a semicolon (\`;\`). Blocks use braces (\`{\` and \`}\`).
+
+\`\`\`cs
+print "Hello!";
+print "This is another statement.";
+\`\`\`
+
+Keywords and identifiers are case-insensitive. These statements use the same keyword:
+
+\`\`\`cs
+print "Hello";
+PRINT "Hello";
+PrInT "Hello";
+\`\`\`
+
+Names are also case-insensitive, so \`score\`, \`Score\`, and \`SCORE\` refer to the same name in the same scope.
+
+## 2. Comments
+
+A comment begins with \`#\` and ends at the next \`#\`. Comments can span multiple lines.
+
+\`\`\`cs
+# This is a comment. #
+print "Visible output";
+
+#
+This comment spans
+multiple lines.
+#
+\`\`\`
+
+A comment is ignored by the compiler. A closing \`#\` is required.
+
+## 3. Values and data types
+
+CeeScript has these built-in value types:
+
+- **Boolean:** \`true\` and \`false\`.
+- **Number:** numeric values, including whole numbers and floating-point values.
+- **String:** text enclosed in double quotes.
+- **Array:** JSON-style arrays.
+- **Null:** \`null\`, representing the absence of a value.
+
+Examples:
+
+\`\`\`cs
+enabled = true;
+count = 12;
+ratio = 2.5;
+message = "Hello";
+items = ["apple", "pear", 3, true, null];
+nothing = null;
+\`\`\`
+
+Arrays use JSON array syntax and JSON value/structure rules. CeeScript does not provide a built-in JSON parsing function; JSON text that needs to be interpreted must be handled by the program.
+
+## 4. Variables
+
+### 4.1 Public variables
+
+Assigning a name creates or updates a public variable:
+
+\`\`\`cs
+score = 10;
+score = 15;
+print "Score: (score)";
+\`\`\`
+
+Public variables are global. A public variable declared inside a function is still global rather than belonging only to that function.
+
+A variable can be read by code that has access to its scope and has not been shadowed by a same-named private variable.
+
+### 4.2 Constants
+
+Use two equals signs when declaring a constant:
+
+\`\`\`cs
+maxPlayers == 8;
+appName == "CeeScript demo";
+\`\`\`
+
+A constant cannot be reassigned. Attempting to assign a new value to it is an error.
+
+\`\`\`cs
+maxPlayers == 8;
+# maxPlayers = 10;  This would be an error. #
+\`\`\`
+
+### 4.3 Private variables
+
+Use \`pvar\` or \`privatevar\` to declare a private variable:
+
+\`\`\`cs
+pvar temporary = 5;
+privatevar message = "Only this file can access this root variable";
+\`\`\`
+
+At the root of a file, a private variable is file-private: it can be used by that file but is not exposed to files importing it.
+
+Inside a function, a private variable belongs to that function invocation. It is destroyed when that invocation exits. A function's private variables are not visible to other functions, including functions called by that function.
+
+A public and private variable may have the same name. The private variable takes precedence in its own scope; the public variable remains a separate value.
+
+\`\`\`cs
+value = "public";
+
+fn example {
+    pvar value = "private";
+    print value;
+    exit;
+}
+
+print value;
+\`\`\`
+
+Different functions and separate function calls can each have private variables with the same name without sharing their storage.
+
+## 5. Strings
+
+Strings begin and end with double quotes. They can contain line breaks directly.
+
+\`\`\`cs
+message = "A string";
+paragraph = "First line
+Second line";
+\`\`\`
+
+### 5.1 String escapes
+
+A slash (\`/\`) escapes the character immediately after it. The newline escape is \`/n\`.
+
+\`\`\`cs
+print "First line/nSecond line";
+print "A literal slash sequence: //n";
+\`\`\`
+
+Each additional slash escapes the next slash. This lets a string contain a literal slash followed by text that would otherwise be interpreted as an escape.
+
+### 5.2 Insert a function result
+
+Place a function call inside parentheses within a string to insert its returned value:
+
+\`\`\`cs
+fn getName {
+    return "Ceebug";
+    exit;
+}
+
+print "Hello, (getName())!";
+\`\`\`
+
+The expression inside the parentheses is evaluated and its result is converted into text for the string.
+
+### 5.3 Foreground and background colour tags
+
+Use colour tags to change text colours:
+
+- \`<#hex>\` sets the foreground colour.
+- \`<##hex>\` sets the background colour.
+
+\`\`\`cs
+print "<#ff8800>Orange text";
+print "<##202020>Text on a dark background";
+print "<#73a7ff>Blue text<##101820> on a dark background";
+\`\`\`
+
+The hexadecimal value specifies the colour. A later tag changes that colour again.
+
+## 6. Output and terminal display
+
+### 6.1 Print
+
+\`print\` writes text to the terminal:
+
+\`\`\`cs
+print "Hello, world!";
+name = "CeeScript";
+print "Welcome to (name)";
+\`\`\`
+
+### 6.2 Clear the screen
+
+The following commands are aliases and clear the terminal:
+
+\`\`\`cs
+cls;
+clearscreen;
+clear;
+\`\`\`
+
+### 6.3 Replace the screen
+
+The following commands replace the current screen contents with the supplied string or variable:
+
+\`\`\`cs
+rpls "Dashboard";
+replacescreen dashboard;
+rplacescreen "Status: ready";
+\`\`\`
+
+### 6.4 Read terminal dimensions
+
+\`getConsoleSize\` returns the terminal dimensions in monospace character cells.
+
+\`\`\`cs
+dimensions = getConsoleSize();
+width = getConsoleSize(x);
+height = getConsoleSize(y);
+\`\`\`
+
+With no argument, the function returns both dimensions (x and y). Pass \`x\` to obtain the width or \`y\` to obtain the height.
+
+### 6.5 List selection input
+
+\`listInput\` displays a selectable list. It has no title. The user navigates with the arrow keys. The selected entry is highlighted by swapping its foreground and background colours.
+
+\`\`\`cs
+choice = listInput("Start", "Settings", "Quit");
+\`\`\`
+
+A list entry can have a human-readable display name associated with its value:
+
+\`\`\`cs
+listvaluehumanname = name,
+\`\`\`
+
+The selected value is returned. The display name is what the user sees in the list.
+
+### 6.6 Prompted input
+
+\`input(prompt)\` displays the prompt followed by a space, then reads the user's input:
+
+\`\`\`cs
+name = input("What is your name?");
+age = input("How old are you?");
+print "Hello, (name)";
+\`\`\`
+
+For example, \`input("Name:")\` displays \`Name: \` before the user types.
+
+## 7. Arithmetic and operators
+
+### 7.1 Arithmetic operators
+
+CeeScript supports the standard arithmetic operators:
+
+| Operator | Meaning |
+|---|---|
+| \`+\` | Addition |
+| \`-\` | Subtraction |
+| \`*\` | Multiplication |
+| \`/\` | Division |
+| \`%\` | Remainder |
+
+Expressions follow BODMAS/operator precedence. Parentheses can be used to make evaluation order explicit.
+
+\`\`\`cs
+total = 5 + 3 * 2;
+adjusted = (5 + 3) * 2;
+remainder = 10 % 3;
+\`\`\`
+
+### 7.2 Compound assignment and increment
+
+\`\`\`cs
+score = 10;
+score += 5;
+score -= 2;
+score++;
+score--;
+\`\`\`
+
+These update the existing variable.
+
+### 7.3 Comparisons
+
+| Operator | Meaning |
+|---|---|
+| \`=\` | Equal |
+| \`!=\` | Not equal |
+| \`>\` | Greater than |
+| \`<\` | Less than |
+| \`>=\` or \`=>\` | Greater than or equal |
+| \`<=\` or \`=<\` | Less than or equal |
+
+A single \`=\` is used for equality comparisons. Variable assignment also uses \`=\` when it appears as a statement.
+
+\`\`\`cs
+if score = 10 {
+    print "Score is ten";
+}
+
+if score => 5 {
+    print "Score is at least five";
+}
+\`\`\`
+
+### 7.4 Boolean operators
+
+Use \`|\` or \`or\` for logical OR. Use \`&\` or \`and\` for logical AND.
+
+\`\`\`cs
+if loggedIn = true and hasPermission = true {
+    print "Access granted";
+}
+
+if mode = "easy" | mode = "normal" {
+    print "Supported mode";
+}
+\`\`\`
+
+Conditions must evaluate to the Boolean values \`true\` or \`false\`. Other values are not implicitly treated as true or false.
+
+## 8. Conditional statements
+
+### 8.1 If
+
+\`\`\`cs
+if score >= 10 {
+    print "You reached ten points";
+}
+\`\`\`
+
+The block runs only when its condition evaluates to \`true\`.
+
+### 8.2 Else
+
+\`\`\`cs
+if connected = true {
+    print "Connected";
+} else {
+    print "Not connected";
+}
+\`\`\`
+
+### 8.3 Else-if and elif
+
+\`elif\` and \`else if\` are interchangeable:
+
+\`\`\`cs
+if score >= 90 {
+    print "Excellent";
+} elif score >= 70 {
+    print "Good";
+} else if score >= 50 {
+    print "Pass";
+} else {
+    print "Try again";
+}
+\`\`\`
+
+Only the first matching branch is executed.
+
+## 9. Loops
+
+### 9.1 While
+
+A \`while\` loop repeats while its condition is \`true\`:
+
+\`\`\`cs
+count = 0;
+while count < 5 {
+    print "Count: (count)";
+    count++;
+}
+\`\`\`
+
+### 9.2 Break
+
+\`break\` exits the innermost loop:
+
+\`\`\`cs
+while true {
+    print "This runs once";
+    break;
+}
+\`\`\`
+
+### 9.3 Continue
+
+\`continue\` skips the rest of the current iteration and moves to the next iteration of the innermost loop:
+
+\`\`\`cs
+count = 0;
+while count < 5 {
+    count++;
+    if count = 3 {
+        continue;
+    }
+    print count;
+}
+\`\`\`
+
+## 10. Functions
+
+### 10.1 Declaring a function
+
+Functions can be declared with \`fn\`, \`func\`, or \`function\`. These keywords are aliases.
+
+\`\`\`cs
+fn greet {
+    print "Hello!";
+    exit;
+}
+
+func greetAgain {
+    print "Hello again!";
+    exit;
+}
+
+function showMessage {
+    print "A function";
+    exit;
+}
+\`\`\`
+
+Function names are global. Two global functions cannot have the same name, and a function cannot share a name with a variable.
+
+### 10.2 Parameters
+
+Write parameter names after the function name:
+
+\`\`\`cs
+fn add a b {
+    result = a + b;
+    return result;
+    exit;
+}
+\`\`\`
+
+### 10.3 Calling functions
+
+When a function takes multiple arguments, use parentheses and separate arguments with spaces:
+
+\`\`\`cs
+answer = add(5 10);
+\`\`\`
+
+When a function takes exactly one argument, parentheses may be omitted:
+
+\`\`\`cs
+fn greet name {
+    print "Hello, (name)!";
+    exit;
+}
+
+greet "Ceebug";
+\`\`\`
+
+Extra arguments beyond the function's declared parameters are ignored. If too few arguments are supplied, the function can check for missing values and handle them in its own code.
+
+### 10.4 Return and exit
+
+\`return\` sets the value returned by a function. It does **not** stop execution of the function. Use \`exit\` to leave the function.
+
+\`\`\`cs
+fn getAnswer {
+    return 42;
+    exit;
+}
+
+answer = getAnswer();
+\`\`\`
+
+A function cannot return multiple times in a row. Put the desired return before the \`exit\` that ends the function.
+
+### 10.5 Function aliases
+
+Create another name for a function with \`function alias\`:
+
+\`\`\`cs
+function alias sayHello = greet;
+sayHello;
+\`\`\`
+
+The alias refers to the original function. Imported functions are not renamed by an import declaration; define an alias separately if another name is needed.
+
+## 11. Imports and multiple files
+
+Use \`from\` to import a function or variable from a file. Paths are resolved from the project root.
+
+\`\`\`cs
+from "lib/math.cs" import add;
+from "lib/constants.cs" import maxPlayers;
+\`\`\`
+
+Use \`*\` to import all importable functions and variables from a file:
+
+\`\`\`cs
+from "lib/tools.cs" import *;
+\`\`\`
+
+An imported function or variable keeps its original name. Import statements do not rename imported names.
+
+If an imported name conflicts with a name in the importing file, the conflict is raised through the importing file's \`onError\` handler.
+
+Root-level \`pvar\` variables are private to their source file and are not imported. Public/private and constant/mutable access rules remain those of the original declaration.
+
+## 12. Arrays
+
+Arrays use JSON array syntax:
+
+\`\`\`cs
+numbers = [1, 2, 3, 4];
+mixed = ["text", 12, true, null, [1, 2]];
+\`\`\`
+
+Array values and nested structure follow JSON rules. CeeScript provides array operations with JavaScript-equivalent behaviour.
+
+| Operation | Purpose |
+|---|---|
+| \`push(value)\` | Add a value to the end |
+| \`pop()\` | Remove and return the final value |
+| \`shift()\` | Remove and return the first value |
+| \`unshift(value)\` | Add a value to the beginning |
+| \`slice(start, end)\` | Return a selected portion |
+| \`splice(start, count, ...values)\` | Remove and/or insert values |
+| \`includes(value)\` | Check whether a value exists |
+| \`indexOf(value)\` | Find the first matching index |
+| \`length()\` | Get the number of elements |
+
+Examples:
+
+\`\`\`cs
+items = ["red", "green"];
+items.push("blue");
+first = items.shift();
+items.unshift("orange");
+hasGreen = items.includes("green");
+greenIndex = items.indexOf("green");
+itemCount = items.length();
+part = items.slice(0, 2);
+items.splice(1, 1, "purple");
+last = items.pop();
+\`\`\`
+
+## 13. Built-in mathematical functions
+
+CeeScript provides mathematical functions using familiar function-call syntax. The trigonometric family includes \`sin\` and \`asin\`, along with corresponding standard trigonometric functions.
+
+\`\`\`cs
+magnitude = abs(-12);
+sine = sin(angle);
+angle = asin(sine);
+\`\`\`
+
+Use the arithmetic operators for ordinary calculations and the built-in functions for mathematical operations that need them.
+
+## 14. Type conversions
+
+Convert between supported types with conversion functions named in the form \`[source type]to[target type]\`. The names follow JavaScript-style conversion naming.
+
+\`\`\`cs
+textValue = numberToString(42);
+numberValue = stringToNumber("42");
+\`\`\`
+
+Only supported source/target type pairs can be converted. A conversion that is not supported is an error.
+
+## 15. Filesystem
+
+Filesystem operations are accessed through the \`file\` namespace:
+
+- \`file.read\`
+- \`file.write\`
+- \`file.create\`
+- \`file.delete\`
+- \`file.rename\`
+
+The general form is:
+
+\`\`\`cs
+file.operationName[path];
+file.operationName[path, secondPath];
+\`\`\`
+
+The second path is used by operations that need two paths, such as renaming a file.
+
+Paths are relative to the directory from which the program was executed. Absolute paths are also supported, including paths such as \`C:/folder/file.txt\` and \`/folder/file.txt\`.
+
+### 15.1 Read
+
+\`file.read\` reads a file. Text files are returned as strings. Non-text file contents are returned as bytes represented in base 10.
+
+\`\`\`cs
+contents = file.read["notes.txt"];
+\`\`\`
+
+### 15.2 Write
+
+\`file.write\` writes content to a file. Its write mode controls whether existing content is appended to or overwritten.
+
+### 15.3 Create
+
+\`file.create\` creates a file at the supplied path:
+
+\`\`\`cs
+file.create["notes.txt"];
+\`\`\`
+
+### 15.4 Delete
+
+\`file.delete\` deletes the file at the supplied path:
+
+\`\`\`cs
+file.delete["old-notes.txt"];
+\`\`\`
+
+### 15.5 Rename
+
+\`file.rename\` renames or moves a file using its source and destination paths:
+
+\`\`\`cs
+file.rename["notes.txt", "archive/notes.txt"];
+\`\`\`
+
+## 16. Errors, warnings, and information
+
+### 16.1 Raise an error
+
+Use \`error\` with a message to raise an error:
+
+\`\`\`cs
+error "The configuration is invalid";
+\`\`\`
+
+### 16.2 Handle errors
+
+An \`onError\` block defines the error handler for the file:
+
+\`\`\`cs
+onError {
+    print "An error occurred";
+}
+\`\`\`
+
+Errors do not have to be caught. By default, an unhandled error is ignored and rethrown. An error raised inside an \`onError\` handler is sent to the handler again; the program controls how that situation is handled.
+
+An import-name conflict is reported to the importing file's handler.
+
+### 16.3 Warnings
+
+Use \`warn()\` to raise a warning. An optional \`onWarn\` block handles warnings:
+
+\`\`\`cs
+onWarn {
+    print "A warning was raised";
+}
+
+warn("This operation may need attention");
+\`\`\`
+
+### 16.4 Information messages
+
+Use \`info()\` to report an informational message:
+
+\`\`\`cs
+info("Startup complete");
+\`\`\`
+
+## 17. Program and function termination
+
+### 17.1 Exit
+
+\`exit\` leaves the current function. At the root level, it ends the program.
+
+\`\`\`cs
+fn stopWork {
+    exit;
+}
+
+exit;
+\`\`\`
+
+An optional numeric argument sets the process exit code when the program exits:
+
+\`\`\`cs
+exit 0;
+\`\`\`
+
+### 17.2 Exit the entire application
+
+\`exitapp\` ends the entire application, including when it is called from inside a function:
+
+\`\`\`cs
+fn abortApplication {
+    exitapp 1;
+}
+
+abortApplication();
+\`\`\`
+
+## 18. Complete example
+
+\`\`\`cs
+# A small example using variables, functions, conditions, loops and arrays. #
+
+appName == "CeeScript example";
+items = ["first", "second", "third"];
+
+fn greet name {
+    print "Hello, (name)!";
+    exit;
+}
+
+greet "developer";
+
+count = 0;
+while count < items.length() {
+    print "Item: (items[count])";
+    count++;
+}
+
+if count >= 3 {
+    print "<#73a7ff>All items were displayed.";
+} else {
+    warn("The list was shorter than expected");
+}
+
+exit 0;
+\`\`\`
+
+## 19. Compiler
+
+Build the compiler from the repository with Rust stable:
+
+\`\`\`sh
+cargo build --release
+\`\`\`
+
+Compile a source file:
+
+\`\`\`sh
+csc hello.cs -o hello
+\`\`\`
+
+Set the optimization level:
+
+\`\`\`sh
+csc hello.cs --opt-level 3 -o hello
+\`\`\`
+
+The compiler produces a native executable for its host platform. Cross-compilation requires a supported target toolchain.

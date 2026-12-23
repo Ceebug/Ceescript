@@ -12,7 +12,6 @@ use std::{
     },
     thread::{self, JoinHandle},
     time::Duration,
-    str::FromStr,
 };
 
 use cranelift_codegen::{
@@ -51,9 +50,6 @@ fn run() -> Result<(), String> {
     let mut input = None::<PathBuf>;
     let mut output = None::<PathBuf>;
     let mut opt_level = "2".to_owned();
-    let mut target_triple = None::<String>;
-    let mut clang = env::var("CC").unwrap_or_else(|_| "clang".to_owned());
-    let mut sysroot = None::<PathBuf>;
     let mut metadata = AppMetadata::default();
 
     while let Some(arg) = args.next() {
@@ -71,19 +67,13 @@ fn run() -> Result<(), String> {
                     return Err("Optimization level must be 0, 1, 2, or 3".into());
                 }
             }
-            "--clang" => {
-                clang = args.next().ok_or("Expected a compiler path after --clang")?;
-            }
-            "--sysroot" => {
-                sysroot = Some(PathBuf::from(args.next().ok_or("Expected a path after --sysroot")?));
-            }
             "--target" => {
-                if target_triple.is_some() {
-                    return Err("--target may only be specified once".into());
-                }
-                target_triple = Some(
-                    args.next().ok_or("Expected a target triple after --target")?,
-                );
+                let target = args
+                    .next()
+                    .ok_or("Expected a target triple after --target")?;
+                return Err(format!(
+                    "Cross-target compilation for '{target}' is not implemented yet; this build targets the host platform."
+                ));
             }
             "--app-name" => {
                 metadata.name = Some(args.next().ok_or("Expected a value after --app-name")?)
@@ -128,21 +118,18 @@ fn run() -> Result<(), String> {
     }
 
     let source_path = input.ok_or_else(usage)?;
-    let target = CompilationTarget::new(target_triple)?;
-    if metadata.has_values() && !(target.is_windows || target.is_macos || target.is_linux) {
-        return Err("Application metadata is supported only for Linux, Windows, and macOS targets".into());
-    }
     let source = fs::read_to_string(&source_path)
         .map_err(|e| format!("Could not read '{}': {e}", source_path.display()))?;
     let program = parser::parse(&source)?;
 
     let requested_output = output.unwrap_or_else(|| {
         let mut path = source_path.with_extension("");
-        path.set_extension(if target.is_windows { "exe" } else { "out" });
+        path.set_extension(if cfg!(windows) { "exe" } else { "out" });
         path
     });
 
-    let (output_path, executable_path) = if target.is_macos && metadata.has_values() {
+    #[cfg(target_os = "macos")]
+    let (output_path, executable_path) = if metadata.has_values() {
         let bundle_path = if requested_output.extension().is_some_and(|ext| ext == "app") {
             requested_output.clone()
         } else {
@@ -162,26 +149,28 @@ fn run() -> Result<(), String> {
     } else {
         (requested_output.clone(), requested_output.clone())
     };
+    #[cfg(not(target_os = "macos"))]
+    let (output_path, executable_path) = (requested_output.clone(), requested_output);
 
-    let object_path = executable_path.with_extension(if target.is_windows { "obj" } else { "o" });
+    let object_path = executable_path.with_extension(if cfg!(windows) { "obj" } else { "o" });
     let spinner = CompilationSpinner::start();
-    emit_object(&program, &object_path, &opt_level, &target)?;
-    let (runtime_source_path, runtime_object_path) = compile_runtime_support(&object_path, &target, &clang, sysroot.as_deref())?;
+    emit_object(&program, &object_path, &opt_level)?;
+    let (runtime_source_path, runtime_object_path) = compile_runtime_support(&object_path)?;
 
-    let resource_path = if target.is_windows && metadata.has_values() {
+    #[cfg(target_os = "windows")]
+    let resource_path = if metadata.has_values() {
         Some(compile_windows_resources(&executable_path, &metadata)?)
     } else {
         None
     };
+    #[cfg(not(target_os = "windows"))]
+    let resource_path: Option<PathBuf> = None;
 
     link_object(
         &object_path,
         &executable_path,
         resource_path.as_deref(),
         Some(&runtime_object_path),
-        &target,
-        &clang,
-        sysroot.as_deref(),
     )?;
     let _ = fs::remove_file(&object_path);
     let _ = fs::remove_file(&runtime_source_path);
@@ -191,7 +180,7 @@ fn run() -> Result<(), String> {
     }
 
     if metadata.has_values() {
-        write_application_metadata(&output_path, &metadata, &target)?;
+        write_application_metadata(&output_path, &metadata)?;
     }
 
     spinner.finish();
@@ -274,25 +263,11 @@ impl AppMetadata {
     }
 }
 
-fn write_application_metadata(output: &Path, metadata: &AppMetadata, target: &CompilationTarget) -> Result<(), String> {
-    if target.is_windows {
-        Ok(())
-    } else if target.is_macos {
-        write_macos_application_metadata(output, metadata)
-    } else if target.is_linux {
-        write_linux_application_metadata(output, metadata, target.is_cross_target)
-    } else {
-        Err("Application metadata is supported only for Linux, Windows, and macOS targets".into())
-    }
-}
-
-fn write_linux_application_metadata(output: &Path, metadata: &AppMetadata, is_cross_target: bool) -> Result<(), String> {
-    let output = if is_cross_target {
-        output.to_path_buf()
-    } else {
-        output.canonicalize()
-            .map_err(|e| format!("Could not resolve output path: {e}"))?
-    };
+#[cfg(target_os = "linux")]
+fn write_application_metadata(output: &Path, metadata: &AppMetadata) -> Result<(), String> {
+    let output = output
+        .canonicalize()
+        .map_err(|e| format!("Could not resolve output path: {e}"))?;
     let name = metadata.name.as_deref().unwrap_or_else(|| {
         output
             .file_stem()
@@ -314,16 +289,8 @@ fn write_linux_application_metadata(output: &Path, metadata: &AppMetadata, is_cr
     let mut desktop = format!(
         "[Desktop Entry]\nType=Application\nName={}\nExec={}\nTryExec={}\nTerminal=true\n",
         desktop_escape(name),
-        if is_cross_target {
-            output.file_name().unwrap_or(output.as_os_str()).to_string_lossy().into_owned()
-        } else {
-            desktop_exec_escape(&output)
-        },
-        if is_cross_target {
-            output.file_name().unwrap_or(output.as_os_str()).to_string_lossy().into_owned()
-        } else {
-            desktop_exec_escape(&output)
-        }
+        desktop_exec_escape(&output),
+        desktop_exec_escape(&output)
     );
     if let Some(icon) = icon_value {
         desktop.push_str(&format!("Icon={}\n", desktop_escape(&icon)));
@@ -347,10 +314,11 @@ fn write_linux_application_metadata(output: &Path, metadata: &AppMetadata, is_cr
     Ok(())
 }
 
+#[cfg(target_os = "windows")]
 fn compile_windows_resources(output: &Path, metadata: &AppMetadata) -> Result<PathBuf, String> {
     let rc_path = output.with_extension("ceescript.rc");
     let resource_path = output.with_extension("ceescript.res");
-    let mut rc = String::from("#pragma code_page(65001)\n");
+    let mut rc = String::from("#pragma code_page(65001)\n#include <windows.h>\n");
     if let Some(icon) = &metadata.icon {
         let icon = icon
             .canonicalize()
@@ -375,7 +343,7 @@ fn compile_windows_resources(output: &Path, metadata: &AppMetadata) -> Result<Pa
         let description = metadata.description.as_deref().unwrap_or(app_name);
         let author = metadata.author.as_deref().unwrap_or("");
         rc.push_str(&format!(
-            "1 VERSIONINFO\n FILEVERSION {numeric_version}\n PRODUCTVERSION {numeric_version}\n FILEFLAGSMASK 0x3fL\n FILEFLAGS 0x0L\n FILEOS 0x40004L\n FILETYPE 0x1L\n FILESUBTYPE 0x0L\nBEGIN\n BLOCK \"StringFileInfo\"\n BEGIN\n  BLOCK \"040904B0\"\n  BEGIN\n   VALUE \"FileDescription\", \"{}\\0\"\n   VALUE \"ProductName\", \"{}\\0\"\n   VALUE \"CompanyName\", \"{}\\0\"\n   VALUE \"FileVersion\", \"{}\\0\"\n   VALUE \"ProductVersion\", \"{}\\0\"\n  END\n END\n BLOCK \"VarFileInfo\"\n BEGIN\n  VALUE \"Translation\", 0x409, 1200\n END\nEND\n",
+            "VS_VERSION_INFO VERSIONINFO\n FILEVERSION {numeric_version}\n PRODUCTVERSION {numeric_version}\n FILEFLAGSMASK 0x3fL\n FILEFLAGS 0x0L\n FILEOS 0x40004L\n FILETYPE 0x1L\n FILESUBTYPE 0x0L\nBEGIN\n BLOCK \"StringFileInfo\"\n BEGIN\n  BLOCK \"040904B0\"\n  BEGIN\n   VALUE \"FileDescription\", \"{}\\0\"\n   VALUE \"ProductName\", \"{}\\0\"\n   VALUE \"CompanyName\", \"{}\\0\"\n   VALUE \"FileVersion\", \"{}\\0\"\n   VALUE \"ProductVersion\", \"{}\\0\"\n  END\n END\n BLOCK \"VarFileInfo\"\n BEGIN\n  VALUE \"Translation\", 0x409, 1200\n END\nEND\n",
             rc_string_escape(description), rc_string_escape(app_name), rc_string_escape(author),
             rc_string_escape(version), rc_string_escape(version)
         ));
@@ -385,13 +353,23 @@ fn compile_windows_resources(output: &Path, metadata: &AppMetadata) -> Result<Pa
     }
     fs::write(&rc_path, rc).map_err(|e| format!("Could not write Windows resource script: {e}"))?;
 
-    let tool = "llvm-rc";
+    let (tool, args, output_file) = if command_exists("llvm-rc") {
+        (
+            "llvm-rc",
+            vec![
+                "/fo".into(),
+                resource_path.as_os_str().to_owned(),
+                rc_path.as_os_str().to_owned(),
+            ],
+            resource_path.clone(),
+        )
+    } else {
+        return Err("Windows metadata needs LLVM MinGW's llvm-rc on PATH. Install the LLVM MinGW/UCRT package and add its bin directory to PATH.".into());
+    };
     let result = Command::new(tool)
-        .args(["/fo"])
-        .arg(&resource_path)
-        .arg(&rc_path)
+        .args(&args)
         .output()
-        .map_err(|e| format!("Could not start Windows resource compiler '{tool}': {e}. Install LLVM's resource compiler and add it to PATH."))?;
+        .map_err(|e| format!("Could not start Windows resource compiler '{tool}': {e}"))?;
     if !result.status.success() {
         return Err(format!(
             "Windows resource compiler failed:\n{}",
@@ -399,15 +377,25 @@ fn compile_windows_resources(output: &Path, metadata: &AppMetadata) -> Result<Pa
         ));
     }
     let _ = fs::remove_file(&rc_path);
-    Ok(resource_path)
+    Ok(output_file)
 }
 
+#[cfg(target_os = "windows")]
+fn command_exists(command: &str) -> bool {
+    Command::new("where.exe")
+        .arg(command)
+        .output()
+        .is_ok_and(|result| result.status.success())
+}
+
+#[cfg(target_os = "windows")]
 fn rc_path_escape(path: &Path) -> String {
     path.to_string_lossy()
         .replace('\\', "\\\\")
         .replace('"', "\\\"")
 }
 
+#[cfg(target_os = "windows")]
 fn rc_string_escape(value: &str) -> String {
     value
         .replace('\\', "\\\\")
@@ -416,6 +404,7 @@ fn rc_string_escape(value: &str) -> String {
         .replace('\r', "")
 }
 
+#[cfg(target_os = "windows")]
 fn windows_numeric_version(version: &str) -> String {
     let parts: Vec<u32> = version
         .split('.')
@@ -436,7 +425,13 @@ fn windows_numeric_version(version: &str) -> String {
         .join(",")
 }
 
-fn write_macos_application_metadata(bundle: &Path, metadata: &AppMetadata) -> Result<(), String> {
+#[cfg(target_os = "windows")]
+fn write_application_metadata(_output: &Path, _metadata: &AppMetadata) -> Result<(), String> {
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn write_application_metadata(bundle: &Path, metadata: &AppMetadata) -> Result<(), String> {
     let contents = bundle.join("Contents");
     let resources = contents.join("Resources");
     fs::create_dir_all(&resources)
@@ -491,6 +486,7 @@ if let Some(version) = &metadata.version {
     Ok(())
 }
 
+#[cfg(target_os = "macos")]
 fn macos_numeric_version(version: &str) -> String {
     let mut parts: Vec<String> = version
         .split('.')
@@ -511,6 +507,7 @@ fn macos_numeric_version(version: &str) -> String {
     }
 }
 
+#[cfg(target_os = "macos")]
 fn plist_escape(value: &str) -> String {
     value
         .replace('&', "&amp;")
@@ -520,6 +517,7 @@ fn plist_escape(value: &str) -> String {
         .replace('\'', "&apos;")
 }
 
+#[cfg(target_os = "macos")]
 fn bundle_identifier(name: &str) -> String {
     let slug = name
         .to_ascii_lowercase()
@@ -536,6 +534,12 @@ fn bundle_identifier(name: &str) -> String {
     }
 }
 
+#[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
+fn write_application_metadata(_output: &Path, _metadata: &AppMetadata) -> Result<(), String> {
+    Err("Native application metadata is not supported on this operating system yet".into())
+}
+
+#[cfg(target_os = "linux")]
 fn desktop_escape(value: &str) -> String {
     value
         .replace('\\', "\\\\")
@@ -544,6 +548,7 @@ fn desktop_escape(value: &str) -> String {
         .replace('\t', "\\t")
 }
 
+#[cfg(target_os = "linux")]
 fn desktop_exec_escape(path: &Path) -> String {
     path.to_string_lossy()
         .replace('\\', "\\\\")
@@ -2685,14 +2690,9 @@ fn emit_runtime_string_source(
     }
 }
 
-fn emit_object(
-    program: &parser::Program,
-    path: &Path,
-    opt_level: &str,
-    target: &CompilationTarget,
-) -> Result<(), String> {
+fn emit_object(program: &parser::Program, path: &Path, opt_level: &str) -> Result<(), String> {
     let mut flag_builder = settings::builder();
-    let position_independent = if target.is_macos { "true" } else { "false" };
+    let position_independent = if cfg!(target_os = "macos") { "true" } else { "false" };
     flag_builder
         .set("is_pic", position_independent)
         .map_err(|e| e.to_string())?;
@@ -2709,15 +2709,7 @@ fn emit_object(
         )
         .map_err(|e| e.to_string())?;
 
-    let isa_builder = if let Some(triple) = &target.triple {
-        let parsed = target_lexicon::Triple::from_str(triple)
-            .map_err(|e| format!("Invalid target triple '{triple}': {e}"))?;
-        cranelift_codegen::isa::lookup(parsed).map_err(|e| {
-            format!("Cranelift cannot generate code for target '{triple}': {e}")
-        })?
-    } else {
-        cranelift_native::builder().map_err(|e| e.to_string())?
-    };
+    let isa_builder = cranelift_native::builder().map_err(|e| e.to_string())?;
     let isa = isa_builder
         .finish(settings::Flags::new(flag_builder))
         .map_err(|e| e.to_string())?;
@@ -2772,7 +2764,7 @@ fn emit_object(
         .declare_function("getenv", Linkage::Import, &getenv_signature)
         .map_err(|e| e.to_string())?;
 
-    let long_type = if target.is_windows {
+    let long_type = if cfg!(target_os = "windows") {
         types::I32
     } else {
         types::I64
@@ -2864,36 +2856,52 @@ let ftell_id = module
 
     let mut sleep_signature = module.make_signature();
     sleep_signature.params.push(AbiParam::new(types::I32));
-    let sleep_id = if target.is_windows {
-        Some(module.declare_function("Sleep", Linkage::Import, &sleep_signature).map_err(|e| e.to_string())?)
-    } else { None };
-    let sleep_seconds_id = if target.is_windows { None } else {
-        Some(module.declare_function("sleep", Linkage::Import, &sleep_signature).map_err(|e| e.to_string())?)
-    };
-    let sleep_microseconds_id = if target.is_windows { None } else {
-        Some(module.declare_function("usleep", Linkage::Import, &sleep_signature).map_err(|e| e.to_string())?)
-    };
+    #[cfg(target_os = "windows")]
+    let sleep_id = module
+        .declare_function("Sleep", Linkage::Import, &sleep_signature)
+        .map_err(|e| e.to_string())?;
+    #[cfg(not(target_os = "windows"))]
+    let (sleep_seconds_id, sleep_microseconds_id) = (
+        module
+            .declare_function("sleep", Linkage::Import, &sleep_signature)
+            .map_err(|e| e.to_string())?,
+        module
+            .declare_function("usleep", Linkage::Import, &sleep_signature)
+            .map_err(|e| e.to_string())?,
+    );
 
     let mut env_set_signature = module.make_signature();
     env_set_signature.params.push(AbiParam::new(pointer_type));
     env_set_signature.params.push(AbiParam::new(pointer_type));
-    if !target.is_windows { env_set_signature.params.push(AbiParam::new(types::I32)); }
+    #[cfg(not(target_os = "windows"))]
+    env_set_signature.params.push(AbiParam::new(types::I32));
     env_set_signature.returns.push(AbiParam::new(types::I32));
-    let env_set_id = module.declare_function(
-        if target.is_windows { "_putenv_s" } else { "setenv" },
-        Linkage::Import, &env_set_signature
-    ).map_err(|e| e.to_string())?;
+    #[cfg(target_os = "windows")]
+    let env_set_id = module
+        .declare_function("_putenv_s", Linkage::Import, &env_set_signature)
+        .map_err(|e| e.to_string())?;
+    #[cfg(not(target_os = "windows"))]
+    let env_set_id = module
+        .declare_function("setenv", Linkage::Import, &env_set_signature)
+        .map_err(|e| e.to_string())?;
 
     let mut env_remove_signature = module.make_signature();
     env_remove_signature
         .params
         .push(AbiParam::new(pointer_type));
-    if target.is_windows { env_remove_signature.params.push(AbiParam::new(pointer_type)); }
+    #[cfg(target_os = "windows")]
+    env_remove_signature
+        .params
+        .push(AbiParam::new(pointer_type));
     env_remove_signature.returns.push(AbiParam::new(types::I32));
-    let env_remove_id = module.declare_function(
-        if target.is_windows { "_putenv_s" } else { "unsetenv" },
-        Linkage::Import, &env_remove_signature
-    ).map_err(|e| e.to_string())?;
+    #[cfg(target_os = "windows")]
+    let env_remove_id = module
+        .declare_function("_putenv_s", Linkage::Import, &env_remove_signature)
+        .map_err(|e| e.to_string())?;
+    #[cfg(not(target_os = "windows"))]
+    let env_remove_id = module
+        .declare_function("unsetenv", Linkage::Import, &env_remove_signature)
+        .map_err(|e| e.to_string())?;
 
     let mut process_start_signature = module.make_signature();
     process_start_signature
@@ -3396,21 +3404,26 @@ StreamKind::Stderr => stderr_write_id,
                     )
                 }
                 CompiledAction::Sleep { milliseconds } => {
-                    if target.is_windows {
+                    #[cfg(target_os = "windows")]
+                    {
                         let duration = builder.ins().iconst(types::I32, *milliseconds as i64);
-                        let sleep_ref = module.declare_func_in_func(sleep_id.unwrap(), builder.func);
+                        let sleep_ref = module.declare_func_in_func(sleep_id, builder.func);
                         builder.ins().call(sleep_ref, &[duration]);
-                    } else {
+                    }
+                    #[cfg(not(target_os = "windows"))]
+                    {
                         let seconds = *milliseconds / 1000;
                         let microseconds = (*milliseconds % 1000) * 1000;
                         if seconds > 0 {
                             let duration = builder.ins().iconst(types::I32, seconds as i64);
-                            let sleep_ref = module.declare_func_in_func(sleep_seconds_id.unwrap(), builder.func);
+                            let sleep_ref =
+                                module.declare_func_in_func(sleep_seconds_id, builder.func);
                             builder.ins().call(sleep_ref, &[duration]);
                         }
                         if microseconds > 0 {
                             let duration = builder.ins().iconst(types::I32, microseconds as i64);
-                            let sleep_ref = module.declare_func_in_func(sleep_microseconds_id.unwrap(), builder.func);
+                            let sleep_ref =
+                                module.declare_func_in_func(sleep_microseconds_id, builder.func);
                             builder.ins().call(sleep_ref, &[duration]);
                         }
                     }
@@ -3422,23 +3435,32 @@ StreamKind::Stderr => stderr_write_id,
                     let value_address =
                         declare_string("environment_value", value, &mut module, &mut builder)?;
                     let env_ref = module.declare_func_in_func(env_set_id, builder.func);
-                    if target.is_windows {
+                    #[cfg(target_os = "windows")]
+                    {
                         Some(builder.ins().call(env_ref, &[name_address, value_address]))
-                    } else {
+                    }
+                    #[cfg(not(target_os = "windows"))]
+                    {
                         let overwrite = builder.ins().iconst(types::I32, 1);
-                        Some(builder.ins().call(env_ref, &[name_address, value_address, overwrite]))
+                        Some(
+                            builder
+                                .ins()
+                                .call(env_ref, &[name_address, value_address, overwrite]),
+                        )
                     }
                 }
                 CompiledAction::EnvironmentRemove { name } => {
                     let name_address =
                         declare_string("environment_name", name, &mut module, &mut builder)?;
                     let env_ref = module.declare_func_in_func(env_remove_id, builder.func);
-                    if target.is_windows {
-                        let empty = declare_string("environment_empty", "", &mut module, &mut builder)?;
+                    #[cfg(target_os = "windows")]
+                    {
+                        let empty =
+                            declare_string("environment_empty", "", &mut module, &mut builder)?;
                         Some(builder.ins().call(env_ref, &[name_address, empty]))
-                    } else {
-                        Some(builder.ins().call(env_ref, &[name_address]))
                     }
+                    #[cfg(not(target_os = "windows"))]
+                    Some(builder.ins().call(env_ref, &[name_address]))
                 }
                 CompiledAction::UdpOpen { variable, port } => {
                     let port = builder.ins().iconst(types::I32, *port as i64);
@@ -3681,24 +3703,13 @@ StreamKind::Stderr => stderr_write_id,
     Ok(())
 }
 
-fn compile_runtime_support(
-    object: &Path,
-    target: &CompilationTarget,
-    compiler: &str,
-    sysroot: Option<&Path>,
-) -> Result<(PathBuf, PathBuf), String> {
+fn compile_runtime_support(object: &Path) -> Result<(PathBuf, PathBuf), String> {
     let source_path = object.with_extension("ceescript-runtime.c");
     let runtime_object = object.with_extension("ceescript-runtime.o");
     fs::write(&source_path, include_str!("runtime.c"))
         .map_err(|e| format!("Could not write native runtime support source: {e}"))?;
-    let mut command = Command::new(compiler);
-    if let Some(triple) = &target.triple {
-        command.arg(format!("--target={triple}"));
-    }
-    if let Some(sysroot) = sysroot {
-        command.arg(format!("--sysroot={}", sysroot.display()));
-    }
-    let result = command
+    let compiler = "clang";
+    let result = Command::new(compiler)
         .arg("-c")
         .arg(&source_path)
         .arg("-o")
@@ -3719,17 +3730,9 @@ fn link_object(
     output: &Path,
     resource: Option<&Path>,
     runtime: Option<&Path>,
-    target: &CompilationTarget,
-    linker: &str,
-    sysroot: Option<&Path>,
 ) -> Result<(), String> {
+    let linker = "clang";
     let mut command = Command::new(linker);
-    if let Some(triple) = &target.triple {
-        command.arg(format!("--target={triple}"));
-    }
-    if let Some(sysroot) = sysroot {
-        command.arg(format!("--sysroot={}", sysroot.display()));
-    }
     command.arg(object);
     if let Some(resource) = resource {
         command.arg(resource);
@@ -3737,9 +3740,8 @@ fn link_object(
     if let Some(runtime) = runtime {
         command.arg(runtime);
     }
-    if target.is_windows {
-        command.args(["-lws2_32", "-lbcrypt", "-lbthprops"]);
-    }
+    #[cfg(target_os = "windows")]
+    command.args(["-lws2_32", "-lbcrypt", "-lbthprops"]);
     let result = command
         .arg("-o")
         .arg(output)
@@ -3754,43 +3756,6 @@ fn link_object(
     Ok(())
 }
 
-struct CompilationTarget {
-    triple: Option<String>,
-    is_windows: bool,
-    is_macos: bool,
-    is_linux: bool,
-    is_cross_target: bool,
-}
-
-impl CompilationTarget {
-    fn new(requested: Option<String>) -> Result<Self, String> {
-        let host_os = std::env::consts::OS;
-        let Some(triple) = requested else {
-            return Ok(Self {
-                triple: None,
-                is_windows: host_os == "windows",
-                is_macos: host_os == "macos",
-                is_linux: host_os == "linux",
-                is_cross_target: false,
-            });
-        };
-
-        let parsed = target_lexicon::Triple::from_str(&triple)
-            .map_err(|e| format!("Invalid target triple '{triple}': {e}"))?;
-        let target_os = parsed.operating_system.to_string();
-        let normalized_target_os = if target_os == "darwin" { "macos" } else { &target_os };
-        let is_cross_target = normalized_target_os != host_os
-            || parsed.architecture.to_string() != std::env::consts::ARCH;
-        Ok(Self {
-            triple: Some(triple),
-            is_windows: target_os == "windows",
-            is_macos: target_os == "darwin" || target_os == "macos",
-            is_linux: target_os == "linux",
-            is_cross_target,
-        })
-    }
-}
-
 fn usage() -> String {
     concat!(
         "Ceescript compiler (csc)\n",
@@ -3798,9 +3763,7 @@ fn usage() -> String {
         "Options:\n",
         "  -o, --output <path>          Set executable output path\n",
         "  --opt-level <0|1|2|3>        Set optimization level (default: 2)\n",
-        "  --target <triple>            Compile for a target triple\n",
-        "  --clang <path>               Select Clang executable (default: CC or clang)\n",
-        "  --sysroot <path>             Set target system root\n",
+        "  --target <triple>            Select a target (host-only in this version)\n",
         "  --app-name <name>            Set application name\n",
         "  --app-version <version>      Set application version metadata\n",
         "  --app-description <text>     Set application description metadata\n",
@@ -3811,87 +3774,4 @@ fn usage() -> String {
         "Build the compiler for this host OS with: cargo build --release\n"
     )
     .to_owned()
-}
-
-#[cfg(test)]
-mod target_tests {
-    use super::*;
-
-    #[test]
-    fn cranelift_has_common_native_target_backends_enabled() {
-        for triple in [
-            "x86_64-unknown-linux-gnu",
-            "aarch64-unknown-linux-gnu",
-            "riscv64gc-unknown-linux-gnu",
-            "s390x-unknown-linux-gnu",
-        ] {
-            let parsed = target_lexicon::Triple::from_str(triple)
-                .unwrap_or_else(|error| panic!("invalid test target '{triple}': {error}"));
-            assert!(
-                cranelift_codegen::isa::lookup(parsed).is_ok(),
-                "Cranelift target backend is unavailable for {triple}"
-            );
-        }
-    }
-
-    #[test]
-    fn writes_linux_and_macos_metadata_for_non_host_targets() {
-        let directory = std::env::temp_dir().join(format!(
-            "ceescript-metadata-targets-{}",
-            std::process::id()
-        ));
-        fs::create_dir_all(&directory).expect("temporary metadata directory should be created");
-
-        let linux_output = directory.join("linux-app");
-        fs::write(&linux_output, b"").expect("temporary executable should be created");
-        write_linux_application_metadata(&linux_output, &AppMetadata::default(), true)
-            .expect("Linux metadata should be generated for a cross target");
-        let desktop = fs::read_to_string(linux_output.with_extension("desktop"))
-            .expect("Linux desktop entry should exist");
-        assert!(desktop.contains("Exec=linux-app\n"));
-
-        let macos_bundle = directory.join("macos-app.app");
-        fs::create_dir_all(&macos_bundle).expect("macOS bundle directory should be created");
-        write_macos_application_metadata(&macos_bundle, &AppMetadata::default())
-            .expect("macOS metadata should be generated for a cross target");
-        assert!(macos_bundle.join("Contents/Info.plist").is_file());
-        assert!(macos_bundle.join("Contents/PkgInfo").is_file());
-
-        fs::remove_dir_all(directory).expect("temporary metadata files should be removable");
-    }
-
-    #[test]
-    fn emits_objects_using_the_selected_target_abi() {
-        let program = parser::parse("").expect("empty program should parse");
-        for (index, triple) in [
-            "x86_64-unknown-linux-gnu",
-            "x86_64-pc-windows-gnu",
-            "aarch64-apple-darwin",
-        ].iter().enumerate() {
-            let target = CompilationTarget::new(Some((*triple).to_owned())).unwrap();
-            let path = std::env::temp_dir().join(format!(
-                "ceescript-cross-target-{}-{index}.o",
-                std::process::id()
-            ));
-            emit_object(&program, &path, "0", &target)
-                .unwrap_or_else(|error| panic!("could not emit {triple} object: {error}"));
-            assert!(path.is_file(), "object file for {triple} was not created");
-            fs::remove_file(path).expect("temporary object should be removable");
-        }
-    }
-
-    #[test]
-    fn target_selection_recognizes_operating_systems() {
-        let windows = CompilationTarget::new(Some("x86_64-pc-windows-gnu".into())).unwrap();
-        assert!(windows.is_windows);
-        assert!(!windows.is_macos);
-
-        let macos = CompilationTarget::new(Some("aarch64-apple-darwin".into())).unwrap();
-        assert!(macos.is_macos);
-        assert!(!macos.is_windows);
-
-        let linux = CompilationTarget::new(Some("x86_64-unknown-linux-gnu".into())).unwrap();
-        assert!(!linux.is_windows);
-        assert!(!linux.is_macos);
-    }
 }

@@ -3818,6 +3818,26 @@ mod target_tests {
     }
 
     #[test]
+    fn emits_objects_using_the_selected_target_abi() {
+        let program = parser::parse("").expect("empty program should parse");
+        for (index, triple) in [
+            "x86_64-unknown-linux-gnu",
+            "x86_64-pc-windows-gnu",
+            "aarch64-apple-darwin",
+        ].iter().enumerate() {
+            let target = CompilationTarget::new(Some((*triple).to_owned())).unwrap();
+            let path = std::env::temp_dir().join(format!(
+                "ceescript-cross-target-{}-{index}.o",
+                std::process::id()
+            ));
+            emit_object(&program, &path, "0", &target)
+                .unwrap_or_else(|error| panic!("could not emit {triple} object: {error}"));
+            assert!(path.is_file(), "object file for {triple} was not created");
+            fs::remove_file(path).expect("temporary object should be removable");
+        }
+    }
+
+    #[test]
     fn target_selection_recognizes_operating_systems() {
         let windows = CompilationTarget::new(Some("x86_64-pc-windows-gnu".into())).unwrap();
         assert!(windows.is_windows);

@@ -3835,6 +3835,32 @@ mod target_tests {
     }
 
     #[test]
+    fn writes_linux_and_macos_metadata_for_non_host_targets() {
+        let directory = std::env::temp_dir().join(format!(
+            "ceescript-metadata-targets-{}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&directory).expect("temporary metadata directory should be created");
+
+        let linux_output = directory.join("linux-app");
+        fs::write(&linux_output, b"").expect("temporary executable should be created");
+        write_linux_application_metadata(&linux_output, &AppMetadata::default(), true)
+            .expect("Linux metadata should be generated for a cross target");
+        let desktop = fs::read_to_string(linux_output.with_extension("desktop"))
+            .expect("Linux desktop entry should exist");
+        assert!(desktop.contains("Exec=linux-app\\n"));
+
+        let macos_bundle = directory.join("macos-app.app");
+        fs::create_dir_all(&macos_bundle).expect("macOS bundle directory should be created");
+        write_macos_application_metadata(&macos_bundle, &AppMetadata::default())
+            .expect("macOS metadata should be generated for a cross target");
+        assert!(macos_bundle.join("Contents/Info.plist").is_file());
+        assert!(macos_bundle.join("Contents/PkgInfo").is_file());
+
+        fs::remove_dir_all(directory).expect("temporary metadata files should be removable");
+    }
+
+    #[test]
     fn emits_objects_using_the_selected_target_abi() {
         let program = parser::parse("").expect("empty program should parse");
         for (index, triple) in [

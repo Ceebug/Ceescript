@@ -28,7 +28,7 @@ Application metadata is emitted in each platform's native format:
 
 ## Install the compiler
 
-Download the compiler executable for your operating system from the [latest Ceescript release](https://github.com/Ceebug/Ceescript/releases/latest). Under **Assets**, choose `csc-windows.exe` for Windows x86_64, `csc-windows-arm64.exe` for Windows ARM64, `csc-linux` for Linux x86_64, `csc-linux-arm64` for Linux ARM64, or `csc-macos` for the universal macOS build (Intel and Apple Silicon). Place it in a directory that is on your `PATH`, or add its directory to `PATH` as shown below.
+Download the compiler executable for your operating system from the [latest Ceescript release](https://github.com/Ceebug/Ceescript/releases/latest). Under **Assets**, choose `csc-windows.exe` for Windows x86_64, `csc-windows-arm64.exe` for Windows ARM64, `csc-linux` for Linux x86_64, `csc-linux-arm64` for Linux ARM64, `csc-macos-x86_64` for Intel macOS, or `csc-macos-arm64` for Apple Silicon. Place it in a directory that is on your `PATH`, or add its directory to `PATH` as shown below.
 
 ### Install Clang
 

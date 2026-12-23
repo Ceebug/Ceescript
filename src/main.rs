@@ -1,0 +1,205 @@
+mod parser;
+
+use std::{
+    env, fs,
+    path::{Path, PathBuf},
+    process::Command,
+};
+
+use cranelift_codegen::{
+    ir::{AbiParam, InstBuilder, UserFuncName, types},
+    settings::{self, Configurable},
+};
+use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
+use cranelift_module::{Linkage, Module, default_libcall_names};
+use cranelift_object::{ObjectBuilder, ObjectModule};
+
+fn main() {
+    if let Err(error) = run() {
+        eprintln!("CeeScript compiler error: {error}");
+        std::process::exit(1);
+    }
+}
+
+fn run() -> Result<(), String> {
+    let mut args = env::args().skip(1);
+    let input = args.next().ok_or_else(usage)?;
+    let mut output = None::<PathBuf>;
+    let mut opt_level = "2".to_owned();
+
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "-o" | "--output" => {
+                output = Some(PathBuf::from(
+                    args.next().ok_or("Expected a path after --output")?,
+                ));
+            }
+            "--opt-level" => {
+                opt_level = args
+                    .next()
+                    .ok_or("Expected 0, 1, 2, or 3 after --opt-level")?;
+                if !matches!(opt_level.as_str(), "0" | "1" | "2" | "3") {
+                    return Err("Optimization level must be 0, 1, 2, or 3".into());
+                }
+            }
+            "--target" => {
+                let target = args
+                    .next()
+                    .ok_or("Expected a target triple after --target")?;
+                return Err(format!(
+                    "Cross-target compilation for '{target}' is not implemented yet; this build targets the host platform."
+                ));
+            }
+            "--help" | "-h" => {
+                println!("{}", usage());
+                return Ok(());
+            }
+            other => return Err(format!("Unknown option: {other}\n{}", usage())),
+        }
+    }
+
+    let source_path = Path::new(&input);
+    let source = fs::read_to_string(source_path)
+        .map_err(|e| format!("Could not read '{}': {e}", source_path.display()))?;
+    let program = parser::parse(&source)?;
+
+    let output_path = output.unwrap_or_else(|| {
+        let mut path = source_path.with_extension("");
+        path.set_extension(if cfg!(windows) { "exe" } else { "out" });
+        path
+    });
+
+    let object_path = output_path.with_extension(if cfg!(windows) { "obj" } else { "o" });
+    emit_object(&program, &object_path, &opt_level)?;
+    link_object(&object_path, &output_path)?;
+    let _ = fs::remove_file(&object_path);
+
+    println!(
+        "Compiled {} -> {}",
+        source_path.display(),
+        output_path.display()
+    );
+    Ok(())
+}
+
+fn emit_object(program: &parser::Program, path: &Path, opt_level: &str) -> Result<(), String> {
+    let mut flag_builder = settings::builder();
+    flag_builder
+        .set("is_pic", "false")
+        .map_err(|e| e.to_string())?;
+    flag_builder
+        .set(
+            "opt_level",
+            match opt_level {
+                "0" => "none",
+                "1" => "speed",
+                "2" => "speed",
+                "3" => "speed_and_size",
+                _ => "speed",
+            },
+        )
+        .map_err(|e| e.to_string())?;
+
+    let isa_builder = cranelift_native::builder().map_err(|e| e.to_string())?;
+    let isa = isa_builder
+        .finish(settings::Flags::new(flag_builder))
+        .map_err(|e| e.to_string())?;
+    let frontend_config = isa.frontend_config();
+    let object_builder =
+        ObjectBuilder::new(isa, "ceescript", default_libcall_names()).map_err(|e| e.to_string())?;
+    let mut module = ObjectModule::new(object_builder);
+
+    let pointer_type = module.target_config().pointer_type();
+    let mut puts_signature = module.make_signature();
+    puts_signature.params.push(AbiParam::new(pointer_type));
+    puts_signature.returns.push(AbiParam::new(types::I32));
+    let puts_id = module
+        .declare_function("puts", Linkage::Import, &puts_signature)
+        .map_err(|e| e.to_string())?;
+
+    let mut main_signature = module.make_signature();
+    main_signature.returns.push(AbiParam::new(types::I32));
+    let main_id = module
+        .declare_function("main", Linkage::Export, &main_signature)
+        .map_err(|e| e.to_string())?;
+
+    let mut function = cranelift_codegen::ir::Function::with_name_signature(
+        UserFuncName::user(0, 0),
+        main_signature,
+    );
+    {
+        let mut context = FunctionBuilderContext::new();
+        let mut builder = FunctionBuilder::new(&mut function, &mut context);
+        let entry = builder.create_block();
+        builder.switch_to_block(entry);
+        builder.seal_block(entry);
+
+        let mut exit_code = 0i64;
+        for (index, statement) in program.statements.iter().enumerate() {
+            match statement {
+                parser::Statement::Print(text) => {
+                    let data_id = module
+                        .declare_data(
+                            &format!("ceescript_string_{index}"),
+                            Linkage::Local,
+                            false,
+                            false,
+                        )
+                        .map_err(|e| e.to_string())?;
+                    let mut data = cranelift_module::DataDescription::new();
+                    let mut bytes = text.as_bytes().to_vec();
+                    bytes.push(0);
+                    data.define(bytes.into_boxed_slice());
+                    module
+                        .define_data(data_id, &data)
+                        .map_err(|e| e.to_string())?;
+
+                    let global = module.declare_data_in_func(data_id, builder.func);
+                    let address = builder.ins().symbol_value(pointer_type, global);
+                    let function_ref = module.declare_func_in_func(puts_id, builder.func);
+                    builder.ins().call(function_ref, &[address]);
+                }
+                parser::Statement::Exit(code) => exit_code = *code as i64,
+            }
+        }
+
+        let result = builder.ins().iconst(types::I32, exit_code);
+        builder.ins().return_(&[result]);
+        builder.finalize(frontend_config);
+    }
+
+    let mut context = module.make_context();
+    context.func = function;
+    module
+        .define_function(main_id, &mut context)
+        .map_err(|e| e.to_string())?;
+    module.clear_context(&mut context);
+    let product = module.finish();
+    fs::write(path, product.emit().map_err(|e| e.to_string())?)
+        .map_err(|e| format!("Could not write object file: {e}"))?;
+    Ok(())
+}
+
+fn link_object(object: &Path, output: &Path) -> Result<(), String> {
+    let linker = if cfg!(windows) { "clang" } else { "cc" };
+    let result = Command::new(linker).arg(object).arg("-o").arg(output).output()
+        .map_err(|e| format!("Could not start linker '{linker}': {e}. Install a native C toolchain and ensure it is on PATH."))?;
+    if !result.status.success() {
+        return Err(format!(
+            "Native linker failed:\n{}",
+            String::from_utf8_lossy(&result.stderr)
+        ));
+    }
+    Ok(())
+}
+
+fn usage() -> String {
+    "CeeScript compiler (csc)\n\
+     Usage: csc <source.cs> [-o <output>] [--opt-level 0|1|2|3]\n\
+     Options:\n\
+       -o, --output <path>  Set executable output path\n\
+       --opt-level <level> Set optimization level (default: 2)\n\
+       --target <triple>   Select a target (host-only in this version)\n\
+       -h, --help          Show this help"
+        .into()
+}

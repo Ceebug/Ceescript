@@ -280,16 +280,19 @@ fn write_application_metadata(output: &Path, metadata: &AppMetadata, target: &Co
     } else if target.is_macos {
         write_macos_application_metadata(output, metadata)
     } else if target.is_linux {
-        write_linux_application_metadata(output, metadata)
+        write_linux_application_metadata(output, metadata, target.is_cross_target)
     } else {
         Err("Application metadata is supported only for Linux, Windows, and macOS targets".into())
     }
 }
 
-fn write_linux_application_metadata(output: &Path, metadata: &AppMetadata) -> Result<(), String> {
-    let output = output
-        .canonicalize()
-        .map_err(|e| format!("Could not resolve output path: {e}"))?;
+fn write_linux_application_metadata(output: &Path, metadata: &AppMetadata, is_cross_target: bool) -> Result<(), String> {
+    let output = if is_cross_target {
+        output.to_path_buf()
+    } else {
+        output.canonicalize()
+            .map_err(|e| format!("Could not resolve output path: {e}"))?
+    };
     let name = metadata.name.as_deref().unwrap_or_else(|| {
         output
             .file_stem()
@@ -311,8 +314,16 @@ fn write_linux_application_metadata(output: &Path, metadata: &AppMetadata) -> Re
     let mut desktop = format!(
         "[Desktop Entry]\nType=Application\nName={}\nExec={}\nTryExec={}\nTerminal=true\n",
         desktop_escape(name),
-        desktop_exec_escape(&output),
-        desktop_exec_escape(&output)
+        if is_cross_target {
+            output.file_name().unwrap_or(output.as_os_str()).to_string_lossy().into_owned()
+        } else {
+            desktop_exec_escape(&output)
+        },
+        if is_cross_target {
+            output.file_name().unwrap_or(output.as_os_str()).to_string_lossy().into_owned()
+        } else {
+            desktop_exec_escape(&output)
+        }
     );
     if let Some(icon) = icon_value {
         desktop.push_str(&format!("Icon={}\n", desktop_escape(&icon)));
@@ -3748,6 +3759,7 @@ struct CompilationTarget {
     is_windows: bool,
     is_macos: bool,
     is_linux: bool,
+    is_cross_target: bool,
 }
 
 impl CompilationTarget {
@@ -3759,17 +3771,22 @@ impl CompilationTarget {
                 is_windows: host_os == "windows",
                 is_macos: host_os == "macos",
                 is_linux: host_os == "linux",
+                is_cross_target: false,
             });
         };
 
         let parsed = target_lexicon::Triple::from_str(&triple)
             .map_err(|e| format!("Invalid target triple '{triple}': {e}"))?;
         let target_os = parsed.operating_system.to_string();
+        let normalized_target_os = if target_os == "darwin" { "macos" } else { &target_os };
+        let is_cross_target = normalized_target_os != host_os
+            || parsed.architecture.to_string() != std::env::consts::ARCH;
         Ok(Self {
             triple: Some(triple),
             is_windows: target_os == "windows",
             is_macos: target_os == "darwin" || target_os == "macos",
             is_linux: target_os == "linux",
+            is_cross_target,
         })
     }
 }

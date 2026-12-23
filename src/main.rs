@@ -3850,3 +3850,40 @@ fn usage() -> String {
     )
     .to_owned()
 }
+
+#[cfg(test)]
+mod target_tests {
+    use super::*;
+
+    #[test]
+    fn cranelift_has_common_native_target_backends_enabled() {
+        for triple in [
+            "x86_64-unknown-linux-gnu",
+            "aarch64-unknown-linux-gnu",
+            "riscv64gc-unknown-linux-gnu",
+            "s390x-unknown-linux-gnu",
+        ] {
+            let parsed = target_lexicon::Triple::from_str(triple)
+                .unwrap_or_else(|error| panic!("invalid test target '{triple}': {error}"));
+            assert!(
+                cranelift_codegen::isa::lookup(parsed).is_ok(),
+                "Cranelift target backend is unavailable for {triple}"
+            );
+        }
+    }
+
+    #[test]
+    fn target_selection_recognizes_operating_systems() {
+        let windows = CompilationTarget::new(Some("x86_64-pc-windows-gnu".into())).unwrap();
+        assert!(windows.is_windows);
+        assert!(!windows.is_macos);
+
+        let macos = CompilationTarget::new(Some("aarch64-apple-darwin".into())).unwrap();
+        assert!(macos.is_macos);
+        assert!(!macos.is_windows);
+
+        let linux = CompilationTarget::new(Some("x86_64-unknown-linux-gnu".into())).unwrap();
+        assert!(!linux.is_windows);
+        assert!(!linux.is_macos);
+    }
+}

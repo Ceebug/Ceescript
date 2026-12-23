@@ -1,10 +1,10 @@
-# CeeScript language guide
+# Ceescript language guide
 
-CeeScript is a case-insensitive programming language. Source files use the `.cs` extension. This guide describes the language syntax and behaviour as the language is designed to work.
+Ceescript is a case-insensitive programming language. Source files use the `.cs` extension. This guide describes the language syntax and behaviour as the language is designed to work.
 
 ## 1. Basic program structure
 
-A CeeScript program is a sequence of statements. Every statement ends with a semicolon (`;`). Blocks use braces (`{` and `}`).
+A Ceescript program is a sequence of statements. Every statement ends with a semicolon (`;`). Blocks use braces (`{` and `}`).
 
 ```cs
 print "Hello!";
@@ -39,7 +39,7 @@ A comment is ignored by the compiler. A closing `#` is required.
 
 ## 3. Values and data types
 
-CeeScript has these built-in value types:
+Ceescript has these built-in value types:
 
 - **Boolean:** `true` and `false`.
 - **Number:** numeric values, including whole numbers and floating-point values.
@@ -58,7 +58,7 @@ items = ["apple", "pear", 3, true, null];
 nothing = null;
 ```
 
-Arrays use JSON array syntax and JSON value/structure rules. CeeScript does not provide a built-in JSON parsing function; JSON text that needs to be interpreted must be handled by the program.
+Arrays use JSON array syntax and JSON value/structure rules. Ceescript does not provide a built-in JSON parsing function; JSON text that needs to be interpreted must be handled by the program.
 
 ## 4. Variables
 
@@ -82,7 +82,7 @@ Use two equals signs when declaring a constant:
 
 ```cs
 maxPlayers == 8;
-appName == "CeeScript demo";
+appName == "Ceescript demo";
 ```
 
 A constant cannot be reassigned. Attempting to assign a new value to it is an error.
@@ -180,7 +180,7 @@ The hexadecimal value specifies the colour. A later tag changes that colour agai
 
 ```cs
 print "Hello, world!";
-name = "CeeScript";
+name = "Ceescript";
 print "Welcome to (name)";
 ```
 
@@ -248,7 +248,7 @@ For example, `input("Name:")` displays `Name: ` before the user types.
 
 ### 7.1 Arithmetic operators
 
-CeeScript supports the standard arithmetic operators:
+Ceescript supports the standard arithmetic operators:
 
 | Operator | Meaning |
 |---|---|
@@ -511,7 +511,7 @@ numbers = [1, 2, 3, 4];
 mixed = ["text", 12, true, null, [1, 2]];
 ```
 
-Array values and nested structure follow JSON rules. CeeScript provides array operations with JavaScript-equivalent behaviour.
+Array values and nested structure follow JSON rules. Ceescript provides array operations with JavaScript-equivalent behaviour.
 
 | Operation | Purpose |
 |---|---|
@@ -542,7 +542,7 @@ last = items.pop();
 
 ## 13. Built-in mathematical functions
 
-CeeScript provides mathematical functions using familiar function-call syntax. The trigonometric family includes `sin` and `asin`, along with corresponding standard trigonometric functions.
+Ceescript provides mathematical functions using familiar function-call syntax. The trigonometric family includes `sin` and `asin`, along with corresponding standard trigonometric functions.
 
 ```cs
 magnitude = abs(-12);
@@ -706,7 +706,7 @@ abortApplication();
 ```cs
 # A small example using variables, functions, conditions, loops and arrays. #
 
-appName == "CeeScript example";
+appName == "Ceescript example";
 items = ["first", "second", "third"];
 
 fn greet name {
@@ -757,7 +757,7 @@ Set application metadata and an icon:
 csc hello.cs -o hello \
     --app-name "My Application" \
     --app-version 1.0.0 \
-    --app-description "An example CeeScript application" \
+    --app-description "An example Ceescript application" \
     --app-author "Your Name"
 ```
 
@@ -791,4 +791,4 @@ Compiler options:
 
 Cargo builds the compiler itself for the current host operating system by default. Run `cargo build --release`, then use `target/release/csc` (or `target\release\csc.exe` on Windows).
 
-The CeeScript compiler produces a native program for its host platform. Linux metadata creates a `.desktop` entry beside the executable. Windows metadata and `.ico` icons are embedded in the `.exe` using a resource compiler. macOS metadata creates a `.app` bundle with an `Info.plist`, `PkgInfo`, and optional `.icns` icon. Cross-compilation of CeeScript programs is not implemented yet.
+The Ceescript compiler produces a native program for its host platform. Linux metadata creates a `.desktop` entry beside the executable. Windows metadata and `.ico` icons are embedded in the `.exe` using a resource compiler. macOS metadata creates a `.app` bundle with an `Info.plist`, `PkgInfo`, and optional `.icns` icon. Cross-compilation of Ceescript programs is not implemented yet.

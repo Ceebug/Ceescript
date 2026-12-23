@@ -1,0 +1,17 @@
+[package]
+name = "ceescript-compiler"
+version = "0.1.0"
+edition = "2024"
+description = "Native compiler for the CeeScript programming language"
+license = "MIT"
+
+[[bin]]
+name = "csc"
+path = "src/main.rs"
+
+[dependencies]
+cranelift-codegen = "0.139.1"
+cranelift-frontend = "0.139.1"
+cranelift-module = "0.139.1"
+cranelift-native = "0.139.1"
+cranelift-object = "0.139.1"

@@ -956,6 +956,7 @@ fn lex(source: &str) -> Result<Vec<Token>, String> {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
     #[test]
     fn parses_private_variable_declarations() {
         let program = parse("pvar first = 1; privatevar second = 2;").unwrap();

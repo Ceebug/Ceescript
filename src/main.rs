@@ -1244,15 +1244,15 @@ fn evaluate(
                 )?);
             }
             let previous_private_variables = variables.iter()
-                .filter(|(key, _)| key.starts_with("\\0private:"))
+                .filter(|(key, _)| key.starts_with("\0private:"))
                 .map(|(key, value)| (key.clone(), value.clone()))
                 .collect::<Vec<_>>();
             let previous_private_constants = constants.iter()
-                .filter(|key| key.starts_with("\\0private:"))
+                .filter(|key| key.starts_with("\0private:"))
                 .cloned()
                 .collect::<Vec<_>>();
-            variables.retain(|key, _| !key.starts_with("\\0private:"));
-            constants.retain(|key| !key.starts_with("\\0private:"));
+            variables.retain(|key, _| !key.starts_with("\0private:"));
+            constants.retain(|key| !key.starts_with("\0private:"));
             let mut previous_parameters = Vec::new();
             for (index, parameter) in function.parameters.iter().enumerate() {
                 previous_parameters.push((
@@ -1275,9 +1275,9 @@ fn evaluate(
                 true,
                 &mut function_return,
             );
-            variables.retain(|key, _| !key.starts_with("\\0private:"));
+            variables.retain(|key, _| !key.starts_with("\0private:"));
             for (key, value) in previous_private_variables { variables.insert(key, value); }
-            constants.retain(|key| !key.starts_with("\\0private:"));
+            constants.retain(|key| !key.starts_with("\0private:"));
             for key in previous_private_constants { constants.insert(key); }
             let flow = flow_result?;
             for (parameter, previous, was_constant) in previous_parameters {
@@ -1482,7 +1482,7 @@ fn execute_statements(
         match statement {
             parser::Statement::Function { .. } | parser::Statement::FunctionAlias { .. } => {}
             parser::Statement::PrivateAssign { name, value } => {
-                let key = format!("\\0private:{name}");
+                let key = format!("\0private:{name}");
                 if constants.contains(&key) {
                     return Err(format!("Cannot reassign private constant '{name}'"));
                 }

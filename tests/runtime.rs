@@ -50,6 +50,32 @@ fn compile(directory: &Path, source: &str) -> PathBuf {
 }
 
 #[test]
+fn private_variables_shadow_public_values_and_are_scoped_to_function_calls() {
+    let directory = temporary_directory("private-variables");
+    let executable = compile(&directory, r#"
+value = "public";
+fn example {
+    pvar value = "private";
+    print value;
+    exit;
+}
+fn invocation {
+    pvar local = "fresh";
+    print local;
+    exit;
+}
+example();
+print value;
+invocation();
+invocation();
+"#);
+    let result = Command::new(&executable).output().unwrap();
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    assert_eq!(stdout_text(&result), "private\npublic\nfresh\nfresh\n");
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
 fn runtime_file_read_and_returned_strings_work_after_compilation() {
     let directory = temporary_directory("runtime-read");
     let executable = compile(

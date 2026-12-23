@@ -12,6 +12,7 @@ use std::{
     },
     thread::{self, JoinHandle},
     time::Duration,
+    str::FromStr,
 };
 
 use cranelift_codegen::{
@@ -50,6 +51,7 @@ fn run() -> Result<(), String> {
     let mut input = None::<PathBuf>;
     let mut output = None::<PathBuf>;
     let mut opt_level = "2".to_owned();
+    let mut target_triple = None::<String>;
     let mut metadata = AppMetadata::default();
 
     while let Some(arg) = args.next() {
@@ -68,12 +70,12 @@ fn run() -> Result<(), String> {
                 }
             }
             "--target" => {
-                let target = args
-                    .next()
-                    .ok_or("Expected a target triple after --target")?;
-                return Err(format!(
-                    "Cross-target compilation for '{target}' is not implemented yet; this build targets the host platform."
-                ));
+                if target_triple.is_some() {
+                    return Err("--target may only be specified once".into());
+                }
+                target_triple = Some(
+                    args.next().ok_or("Expected a target triple after --target")?,
+                );
             }
             "--app-name" => {
                 metadata.name = Some(args.next().ok_or("Expected a value after --app-name")?)
@@ -118,18 +120,22 @@ fn run() -> Result<(), String> {
     }
 
     let source_path = input.ok_or_else(usage)?;
+    let target = CompilationTarget::new(target_triple)?;
+    if metadata.has_values() && target.is_cross_target {
+        return Err("Application metadata is currently supported only when targeting the compiler host. Remove the metadata options or compile for the host platform.".into());
+    }
     let source = fs::read_to_string(&source_path)
         .map_err(|e| format!("Could not read '{}': {e}", source_path.display()))?;
     let program = parser::parse(&source)?;
 
     let requested_output = output.unwrap_or_else(|| {
         let mut path = source_path.with_extension("");
-        path.set_extension(if cfg!(windows) { "exe" } else { "out" });
+        path.set_extension(if target.is_windows { "exe" } else { "out" });
         path
     });
 
     #[cfg(target_os = "macos")]
-    let (output_path, executable_path) = if metadata.has_values() {
+    let (output_path, executable_path) = if target.is_macos && metadata.has_values() {
         let bundle_path = if requested_output.extension().is_some_and(|ext| ext == "app") {
             requested_output.clone()
         } else {
@@ -152,10 +158,10 @@ fn run() -> Result<(), String> {
     #[cfg(not(target_os = "macos"))]
     let (output_path, executable_path) = (requested_output.clone(), requested_output);
 
-    let object_path = executable_path.with_extension(if cfg!(windows) { "obj" } else { "o" });
+    let object_path = executable_path.with_extension(if target.is_windows { "obj" } else { "o" });
     let spinner = CompilationSpinner::start();
-    emit_object(&program, &object_path, &opt_level)?;
-    let (runtime_source_path, runtime_object_path) = compile_runtime_support(&object_path)?;
+    emit_object(&program, &object_path, &opt_level, &target)?;
+    let (runtime_source_path, runtime_object_path) = compile_runtime_support(&object_path, &target)?;
 
     #[cfg(target_os = "windows")]
     let resource_path = if metadata.has_values() {
@@ -171,6 +177,7 @@ fn run() -> Result<(), String> {
         &executable_path,
         resource_path.as_deref(),
         Some(&runtime_object_path),
+        &target,
     )?;
     let _ = fs::remove_file(&object_path);
     let _ = fs::remove_file(&runtime_source_path);
@@ -2690,9 +2697,14 @@ fn emit_runtime_string_source(
     }
 }
 
-fn emit_object(program: &parser::Program, path: &Path, opt_level: &str) -> Result<(), String> {
+fn emit_object(
+    program: &parser::Program,
+    path: &Path,
+    opt_level: &str,
+    target: &CompilationTarget,
+) -> Result<(), String> {
     let mut flag_builder = settings::builder();
-    let position_independent = if cfg!(target_os = "macos") { "true" } else { "false" };
+    let position_independent = if target.is_macos { "true" } else { "false" };
     flag_builder
         .set("is_pic", position_independent)
         .map_err(|e| e.to_string())?;
@@ -2709,7 +2721,15 @@ fn emit_object(program: &parser::Program, path: &Path, opt_level: &str) -> Resul
         )
         .map_err(|e| e.to_string())?;
 
-    let isa_builder = cranelift_native::builder().map_err(|e| e.to_string())?;
+    let isa_builder = if let Some(triple) = &target.triple {
+        let parsed = target_lexicon::Triple::from_str(triple)
+            .map_err(|e| format!("Invalid target triple '{triple}': {e}"))?;
+        cranelift_codegen::isa::lookup(parsed).map_err(|e| {
+            format!("Cranelift cannot generate code for target '{triple}': {e}")
+        })?
+    } else {
+        cranelift_native::builder().map_err(|e| e.to_string())?
+    };
     let isa = isa_builder
         .finish(settings::Flags::new(flag_builder))
         .map_err(|e| e.to_string())?;
@@ -3703,13 +3723,20 @@ StreamKind::Stderr => stderr_write_id,
     Ok(())
 }
 
-fn compile_runtime_support(object: &Path) -> Result<(PathBuf, PathBuf), String> {
+fn compile_runtime_support(
+    object: &Path,
+    target: &CompilationTarget,
+) -> Result<(PathBuf, PathBuf), String> {
     let source_path = object.with_extension("ceescript-runtime.c");
     let runtime_object = object.with_extension("ceescript-runtime.o");
     fs::write(&source_path, include_str!("runtime.c"))
         .map_err(|e| format!("Could not write native runtime support source: {e}"))?;
     let compiler = "clang";
-    let result = Command::new(compiler)
+    let mut command = Command::new(compiler);
+    if let Some(triple) = &target.triple {
+        command.arg(format!("--target={triple}"));
+    }
+    let result = command
         .arg("-c")
         .arg(&source_path)
         .arg("-o")
@@ -3730,9 +3757,13 @@ fn link_object(
     output: &Path,
     resource: Option<&Path>,
     runtime: Option<&Path>,
+    target: &CompilationTarget,
 ) -> Result<(), String> {
     let linker = "clang";
     let mut command = Command::new(linker);
+    if let Some(triple) = &target.triple {
+        command.arg(format!("--target={triple}"));
+    }
     command.arg(object);
     if let Some(resource) = resource {
         command.arg(resource);
@@ -3740,8 +3771,9 @@ fn link_object(
     if let Some(runtime) = runtime {
         command.arg(runtime);
     }
-    #[cfg(target_os = "windows")]
-    command.args(["-lws2_32", "-lbcrypt", "-lbthprops"]);
+    if target.is_windows {
+        command.args(["-lws2_32", "-lbcrypt", "-lbthprops"]);
+    }
     let result = command
         .arg("-o")
         .arg(output)
@@ -3756,6 +3788,49 @@ fn link_object(
     Ok(())
 }
 
+struct CompilationTarget {
+    triple: Option<String>,
+    is_windows: bool,
+    is_macos: bool,
+    is_cross_target: bool,
+}
+
+impl CompilationTarget {
+    fn new(requested: Option<String>) -> Result<Self, String> {
+        let host_os = std::env::consts::OS;
+        let Some(triple) = requested else {
+            return Ok(Self {
+                triple: None,
+                is_windows: host_os == "windows",
+                is_macos: host_os == "macos",
+                is_cross_target: false,
+            });
+        };
+
+        let parsed = target_lexicon::Triple::from_str(&triple)
+            .map_err(|e| format!("Invalid target triple '{triple}': {e}"))?;
+        let target_os = parsed.operating_system.to_string();
+        let normalized_target_os = if target_os == "darwin" { "macos" } else { &target_os };
+        let is_cross_target = normalized_target_os != host_os
+            || parsed.architecture.to_string() != host_architecture();
+
+        Ok(Self {
+            triple: Some(triple),
+            is_windows: target_os == "windows",
+            is_macos: target_os == "darwin" || target_os == "macos",
+            is_cross_target,
+        })
+    }
+}
+
+fn host_architecture() -> String {
+    match std::env::consts::ARCH {
+        "x86_64" => "x86_64".to_owned(),
+        "aarch64" => "aarch64".to_owned(),
+        other => other.to_owned(),
+    }
+}
+
 fn usage() -> String {
     concat!(
         "Ceescript compiler (csc)\n",
@@ -3763,7 +3838,7 @@ fn usage() -> String {
         "Options:\n",
         "  -o, --output <path>          Set executable output path\n",
         "  --opt-level <0|1|2|3>        Set optimization level (default: 2)\n",
-        "  --target <triple>            Select a target (host-only in this version)\n",
+        "  --target <triple>            Compile for a target triple (requires a matching C toolchain/sysroot)\n",
         "  --app-name <name>            Set application name\n",
         "  --app-version <version>      Set application version metadata\n",
         "  --app-description <text>     Set application description metadata\n",

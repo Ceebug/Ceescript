@@ -10,7 +10,7 @@ name = "csc"
 path = "src/main.rs"
 
 [dependencies]
-cranelift-codegen = "0.139.1"
+cranelift-codegen = { version = "0.139.1", features = ["all-native-arch"] }
 cranelift-frontend = "0.139.1"
 cranelift-module = "0.139.1"
 cranelift-native = "0.139.1"

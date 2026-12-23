@@ -18,7 +18,7 @@ The guide describes the intended language behaviour. The compiler is being devel
 
 The compiler is written in Rust and uses [Cranelift](https://cranelift.dev/) to generate native machine code. It compiles its C runtime with LLVM Clang and uses the Clang driver to link the final executable.
 
-Builds target the operating system and architecture of the machine running Cargo. Cross-compilation of Ceescript programs is not implemented yet.
+By default, builds target the operating system and architecture of the machine running `csc`. Use `--target` with a target triple to generate code for another supported architecture or platform. Cross-target builds also require a Clang toolchain and system headers/libraries for that target; Cranelift supplies the machine-code backend, while Clang compiles the native runtime and links the final executable.
 
 Application metadata is emitted in each platform's native format:
 
@@ -149,7 +149,7 @@ cargo build --release
 cargo test --all-targets
 ```
 
-The compiler executable is `target/release/csc` (or `target\release\csc.exe` on Windows). Cargo builds the compiler for the current host OS by default. Cross-compilation of Ceescript programs is not implemented yet.
+The compiler executable is `target/release/csc` (or `target\release\csc.exe` on Windows). Cargo builds the compiler for the current host OS by default. To cross-compile a Ceescript program, pass a Rust/LLVM-style target triple to `--target`; the matching target toolchain and sysroot must be installed and available to Clang.
 
 ## Usage
 
@@ -184,4 +184,4 @@ Platform output details:
 - **Windows:** metadata is embedded into the executable. `--icon` accepts `.ico` files. The compiler uses LLVM's `llvm-rc` to compile the resource script.
 - **macOS:** when any application metadata option is supplied, the output is a `.app` bundle. If `-o` does not end in `.app`, the compiler adds that extension. `--icon` accepts `.icns` files and copies them into `Contents/Resources/AppIcon.icns`.
 
-The compiler itself is built for the host OS with Cargo. These options do not enable cross-compilation; the Ceescript program still targets the host platform.
+The compiler itself is built for the host OS with Cargo. `--target` controls the generated Ceescript program, not the platform on which the `csc` compiler runs. Cross-target linking depends on the installed Clang target support and sysroot. Application metadata is currently limited to host-target builds.

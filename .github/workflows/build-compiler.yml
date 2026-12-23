@@ -1,4 +1,4 @@
-name: Build CeeScript Compiler
+name: Build Ceescript Compiler
 
 on:
   push:
@@ -16,6 +16,8 @@ on:
       - "tests/**"
       - ".github/workflows/build-compiler.yml"
   workflow_dispatch:
+  release:
+    types: [published]
 
 permissions:
   contents: read
@@ -23,19 +25,18 @@ permissions:
 jobs:
   build:
     name: Build (${{ matrix.os }})
+    permissions:
+      contents: write
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         include:
           - os: ubuntu-latest
-            artifact: csc-linux
             binary: target/release/csc
           - os: windows-latest
-            artifact: csc-windows.exe
             binary: target/release/csc.exe
           - os: macos-latest
-            artifact: csc-macos
             binary: target/release/csc
 
     steps:
@@ -48,6 +49,18 @@ jobs:
       - name: Cache Rust dependencies
         uses: Swatinem/rust-cache@v2
 
+      - name: Install LLVM MinGW on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          winget install -e --id MartinStorsjo.LLVM-MinGW.UCRT --accept-package-agreements --accept-source-agreements
+          $packageRoot = Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Packages'
+          $clang = Get-ChildItem -Path $packageRoot -Filter clang.exe -File -Recurse |
+            Where-Object { $_.FullName -match '-x86_64\\bin\\clang\.exe$' } |
+            Select-Object -First 1
+          if (-not $clang) { throw 'LLVM MinGW clang.exe was not found after installation.' }
+          $clang.Directory.FullName | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
       - name: Build compiler
         run: cargo build --release
 
@@ -56,11 +69,17 @@ jobs:
 
       - name: Prepare compiler artifact
         shell: bash
-        run: cp "${{ matrix.binary }}" "${{ matrix.artifact }}"
+        run: cp "${{ matrix.binary }}" "${{ matrix.os == 'windows-latest' && 'csc-windows.exe' || (matrix.os == 'macos-latest' && 'csc-macos' || 'csc-linux') }}"
 
       - name: Upload compiler
         uses: actions/upload-artifact@v7
         with:
-          path: ${{ matrix.artifact }}
+          path: ${{ matrix.os == 'windows-latest' && 'csc-windows.exe' || (matrix.os == 'macos-latest' && 'csc-macos' || 'csc-linux') }}
           if-no-files-found: error
           archive: false
+
+      - name: Attach compiler to GitHub release
+        if: github.event_name == 'release'
+        uses: softprops/action-gh-release@v2
+        with:
+          files: ${{ matrix.os == 'windows-latest' && 'csc-windows.exe' || (matrix.os == 'macos-latest' && 'csc-macos' || 'csc-linux') }}

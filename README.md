@@ -4,13 +4,13 @@
 </p>
 
 
-CeeScript is a case-insensitive, terminal-oriented programming language using the `.cs` source-file extension.
+Ceescript is a case-insensitive, terminal-oriented programming language using the `.cs` source-file extension.
 
-This repository contains the CeeScript native compiler, `csc`.
+This repository contains the Ceescript native compiler, `csc`.
 
 ## Language guide
 
-The [CeeScript language guide](docs/LANGUAGE.md) documents the language syntax, values, variables, functions, imports, control flow, arrays, terminal I/O, filesystem operations, errors, and built-ins.
+The [Ceescript language guide](docs/LANGUAGE.md) documents the language syntax, values, variables, functions, imports, control flow, arrays, terminal I/O, filesystem operations, errors, and built-ins.
 
 The guide describes the intended language behaviour. The compiler is being developed to implement the complete documented language.
 
@@ -18,7 +18,7 @@ The guide describes the intended language behaviour. The compiler is being devel
 
 The compiler is written in Rust and uses [Cranelift](https://cranelift.dev/) to generate native machine code. It emits a native object file and invokes the host platform's linker to produce an executable.
 
-Builds target the operating system and architecture of the machine running Cargo. Cross-compilation of CeeScript programs is not implemented yet.
+Builds target the operating system and architecture of the machine running Cargo. Cross-compilation of Ceescript programs is not implemented yet.
 
 Application metadata is emitted in each platform's native format:
 
@@ -73,4 +73,4 @@ Platform output details:
 - **Windows:** metadata is embedded into the executable. `--icon` accepts `.ico` files. The compiler needs `windres`, `llvm-rc`, or Microsoft's `rc.exe` on `PATH` to compile the resource script.
 - **macOS:** when any application metadata option is supplied, the output is a `.app` bundle. If `-o` does not end in `.app`, the compiler adds that extension. `--icon` accepts `.icns` files and copies them into `Contents/Resources/AppIcon.icns`.
 
-The compiler itself is built for the host OS with Cargo. These options do not enable cross-compilation; the CeeScript program still targets the host platform.
+The compiler itself is built for the host OS with Cargo. These options do not enable cross-compilation; the Ceescript program still targets the host platform.

@@ -478,7 +478,10 @@ int32_t cs_tcp_close(intptr_t handle) {
 intptr_t cs_process_start(const char *path) {
     pid_t child = -1;
     char *const arguments[] = {(char *)path, NULL};
-    if (posix_spawnp(&child, path, NULL, NULL, arguments, environ) != 0) {
+    int result = strchr(path, '/') != NULL
+        ? posix_spawn(&child, path, NULL, NULL, arguments, environ)
+        : posix_spawnp(&child, path, NULL, NULL, arguments, environ);
+    if (result != 0) {
         return (intptr_t)-1;
     }
     return (intptr_t)child;

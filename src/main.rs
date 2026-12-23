@@ -129,6 +129,9 @@ fn run() -> Result<(), String> {
 
     let source_path = input.ok_or_else(usage)?;
     let target = CompilationTarget::new(target_triple)?;
+    if metadata.has_values() && !(target.is_windows || target.is_macos || target.is_linux) {
+        return Err("Application metadata is supported only for Linux, Windows, and macOS targets".into());
+    }
     let source = fs::read_to_string(&source_path)
         .map_err(|e| format!("Could not read '{}': {e}", source_path.display()))?;
     let program = parser::parse(&source)?;
@@ -3778,7 +3781,9 @@ fn usage() -> String {
         "Options:\n",
         "  -o, --output <path>          Set executable output path\n",
         "  --opt-level <0|1|2|3>        Set optimization level (default: 2)\n",
-        "  --target <triple>            Compile for a target triple (requires a matching C toolchain/sysroot)\n",
+        "  --target <triple>            Compile for a target triple\n",
+        "  --clang <path>               Select Clang executable (default: CC or clang)\n",
+        "  --sysroot <path>             Set target system root\n",
         "  --app-name <name>            Set application name\n",
         "  --app-version <version>      Set application version metadata\n",
         "  --app-description <text>     Set application description metadata\n",

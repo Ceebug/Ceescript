@@ -11,6 +11,9 @@
 #include <string.h>
 #include <stdlib.h>
 #include <ctype.h>
+#ifndef _WIN32
+#include <dirent.h>
+#endif
 #ifdef _WIN32
 #include <conio.h>
 #include <io.h>
@@ -27,6 +30,7 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <windows.h>
+#include <wchar.h>
 #include <bcrypt.h>
 #include <bluetoothapis.h>
 
@@ -825,9 +829,88 @@ static char *cs_list_input(const char *packed_choices) {
     return result;
 }
 
+static int cs_file_list_append(char **result, size_t *length, size_t *capacity, const char *name) {
+    size_t name_length = strlen(name);
+    size_t extra = name_length + (*length > 0 ? 1 : 0);
+    if (*length + extra + 1 > *capacity) {
+        size_t next_capacity = *capacity == 0 ? 128 : *capacity;
+        while (next_capacity < *length + extra + 1) {
+            if (next_capacity > SIZE_MAX / 2) return -1;
+            next_capacity *= 2;
+        }
+        char *next = (char *)realloc(*result, next_capacity);
+        if (next == NULL) return -1;
+        *result = next;
+        *capacity = next_capacity;
+    }
+    if (*length > 0) (*result)[(*length)++] = '\n';
+    memcpy(*result + *length, name, name_length);
+    *length += name_length;
+    (*result)[*length] = '\0';
+    return 0;
+}
+
+static char *cs_file_list(const char *path) {
+    char *result = NULL;
+    size_t length = 0, capacity = 0;
+#ifdef _WIN32
+    int path_length = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, NULL, 0);
+    if (path_length <= 0) return NULL;
+    size_t pattern_capacity = (size_t)path_length + 3;
+    wchar_t *pattern = (wchar_t *)calloc(pattern_capacity, sizeof(wchar_t));
+    if (pattern == NULL) return NULL;
+    if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, pattern, path_length) <= 0) {
+        free(pattern);
+        return NULL;
+    }
+    size_t used = wcslen(pattern);
+    if (used > 0 && pattern[used - 1] != L'/' && pattern[used - 1] != L'\\') pattern[used++] = L'\\';
+    pattern[used++] = L'*';
+    pattern[used] = L'\0';
+    WIN32_FIND_DATAW entry;
+    HANDLE search = FindFirstFileW(pattern, &entry);
+    free(pattern);
+    if (search == INVALID_HANDLE_VALUE) return NULL;
+    do {
+        if (wcscmp(entry.cFileName, L".") == 0 || wcscmp(entry.cFileName, L"..") == 0) continue;
+        int name_length = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, entry.cFileName, -1, NULL, 0, NULL, NULL);
+        if (name_length <= 0) { free(result); FindClose(search); return NULL; }
+        char *name = (char *)malloc((size_t)name_length);
+        if (name == NULL) { free(result); FindClose(search); return NULL; }
+        if (WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, entry.cFileName, -1, name, name_length, NULL, NULL) <= 0 ||
+            cs_file_list_append(&result, &length, &capacity, name) != 0) {
+            free(name); free(result); FindClose(search); return NULL;
+        }
+        free(name);
+    } while (FindNextFileW(search, &entry));
+    DWORD error = GetLastError();
+    FindClose(search);
+    if (error != ERROR_NO_MORE_FILES) { free(result); return NULL; }
+#else
+    DIR *directory = opendir(path);
+    if (directory == NULL) return NULL;
+    errno = 0;
+    struct dirent *entry;
+    while ((entry = readdir(directory)) != NULL) {
+        if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0) continue;
+        if (cs_file_list_append(&result, &length, &capacity, entry->d_name) != 0) {
+            free(result); closedir(directory); return NULL;
+        }
+        errno = 0;
+    }
+    int read_error = errno;
+    if (closedir(directory) != 0 || read_error != 0) { free(result); return NULL; }
+#endif
+    if (result == NULL) return cs_duplicate_text("");
+    return result;
+}
+
 char *cs_native_call(uint32_t operation, const char *argument1, const char *argument2, const char *argument3) {
     if (operation == 9) {
         return cs_list_input(argument1);
+    }
+    if (operation == 17) {
+        return cs_file_list(argument1);
     }
     if (operation == 12) {
         if (cs_write_styled(stdout, argument1) != 0 || fputs(" ", stdout) == EOF || fflush(stdout) != 0) return NULL;

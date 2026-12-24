@@ -1862,6 +1862,13 @@ fn evaluate(
                 }
                 _ => return Err(format!("Unknown array method or invalid argument count: {name}")),
             };
+            if RUNTIME_BRANCH_DEPTH.with(|depth| depth.get() > 0) {
+                let json = value_to_runtime_json(&Value::Array(values.clone()))?;
+                file_actions.push(CompiledAction::LoadRuntimeString {
+                    name: receiver.to_owned(),
+                    source: RuntimeStringSource::Literal(json),
+                });
+            }
             variables.insert(receiver.to_owned(), Value::Array(values));
             Ok(result)
         }
@@ -2584,12 +2591,12 @@ fn execute_statements(
                             Value::RuntimeBoolean(RuntimeBooleanSource::Variable(target.clone()))
                         }
                         Value::Array(values) => {
-                            let json = value_to_runtime_json(&Value::Array(values))?;
+                            let json = value_to_runtime_json(&Value::Array(values.clone()))?;
                             file_actions.push(CompiledAction::LoadRuntimeString {
                                 name: target.clone(),
                                 source: RuntimeStringSource::Literal(json),
                             });
-                            Value::RuntimeArray(RuntimeStringSource::Variable(target.clone()))
+                            Value::Array(values)
                         }
                         other => other,
                     };

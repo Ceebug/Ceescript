@@ -2382,7 +2382,32 @@ fn execute_statements(
                 if constants.contains(&key) {
                     return Err(format!("Cannot reassign private constant '{name}'"));
                 }
-                let value = evaluate(value, variables, constants, functions, file_actions, in_function, return_value)?;
+                let mut value = evaluate(value, variables, constants, functions, file_actions, in_function, return_value)?;
+                if RUNTIME_BRANCH_DEPTH.with(|depth| depth.get() > 0) {
+                    value = match value {
+                        Value::String(_) | Value::RuntimeString(_)
+                        | Value::Number(_) | Value::RuntimeNumber(_)
+                        | Value::Boolean(_) | Value::RuntimeBoolean(_) => {
+                            store_runtime_value(value, &key, file_actions)?
+                        }
+                        Value::Array(values) => {
+                            let json = value_to_runtime_json(&Value::Array(values.clone()))?;
+                            file_actions.push(CompiledAction::LoadRuntimeString {
+                                name: key.clone(),
+                                source: RuntimeStringSource::Literal(json),
+                            });
+                            Value::Array(values)
+                        }
+                        Value::RuntimeArray(source) => {
+                            file_actions.push(CompiledAction::LoadRuntimeString {
+                                name: key.clone(),
+                                source,
+                            });
+                            Value::RuntimeArray(RuntimeStringSource::Variable(key.clone()))
+                        }
+                        other => other,
+                    };
+                }
                 variables.insert(key, value);
             }
             parser::Statement::Return(expression) => {

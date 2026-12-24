@@ -26,11 +26,29 @@ fn comprehensive_source_file_compiles_without_running_it() {
         .output()
         .expect("failed to start Ceescript compiler");
 
-    assert!(
-        result.status.success(),
-        "tests/testfile.ces must compile successfully; compiler output:\n{}",
-        String::from_utf8_lossy(&result.stderr)
-    );
-    assert!(output.is_file(), "compiler did not create its output executable");
-    fs::remove_file(output).unwrap();
+    #[cfg(all(windows, target_arch = "aarch64"))]
+    {
+        assert!(
+            !result.status.success(),
+            "Windows ARM64 application compilation must be rejected explicitly"
+        );
+        assert!(
+            String::from_utf8_lossy(&result.stderr)
+                .contains("Compiling Ceescript applications for Windows ARM64 is not supported yet."),
+            "compiler should explain the unsupported target; output:\n{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        assert!(!output.exists(), "compiler must not create an application output");
+    }
+
+    #[cfg(not(all(windows, target_arch = "aarch64")))]
+    {
+        assert!(
+            result.status.success(),
+            "tests/testfile.ces must compile successfully; compiler output:\n{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        assert!(output.is_file(), "compiler did not create its output executable");
+        fs::remove_file(output).unwrap();
+    }
 }

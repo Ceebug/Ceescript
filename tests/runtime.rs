@@ -786,6 +786,28 @@ fn documented_exit_and_exitapp_codes_are_honoured() {
 }
 
 #[test]
+fn functions_can_return_runtime_values_from_both_conditional_branches() {
+    let directory = temporary_directory("runtime-conditional-function-return");
+    let executable = compile(&directory, r#"
+fn choose value {
+    if value = "yes" {
+        return "YES";
+    } else {
+        return "NO";
+    }
+    exit;
+}
+print choose(args.get(0));
+"#);
+    for (argument, expected) in [("yes", "YES\n"), ("no", "NO\n")] {
+        let output = Command::new(&executable).arg(argument).output().unwrap();
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        assert_eq!(stdout_text(&output), expected);
+    }
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
 fn user_functions_can_call_themselves_recursively() {
     let directory = temporary_directory("runtime-function-recursion");
     let executable = compile(

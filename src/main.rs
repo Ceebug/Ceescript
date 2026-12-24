@@ -2208,6 +2208,52 @@ fn collect_loop_private_declarations(statements: &[parser::Statement], names: &m
     }
 }
 
+fn store_runtime_value(
+    value: Value,
+    name: &str,
+    file_actions: &mut Vec<CompiledAction>,
+) -> Result<Value, String> {
+    match value {
+        Value::String(value) => {
+            file_actions.push(CompiledAction::LoadRuntimeString {
+                name: name.to_owned(),
+                source: RuntimeStringSource::Literal(value),
+            });
+            Ok(Value::RuntimeString(RuntimeStringSource::Variable(name.to_owned())))
+        }
+        Value::RuntimeString(source) => {
+            file_actions.push(CompiledAction::LoadRuntimeString { name: name.to_owned(), source });
+            Ok(Value::RuntimeString(RuntimeStringSource::Variable(name.to_owned())))
+        }
+        Value::Number(value) => {
+            file_actions.push(CompiledAction::LoadRuntimeNumber {
+                name: name.to_owned(),
+                source: RuntimeNumberSource::Constant(value),
+            });
+            Ok(Value::RuntimeNumber(RuntimeNumberSource::Variable(name.to_owned())))
+        }
+        Value::RuntimeNumber(source) => {
+            file_actions.push(CompiledAction::LoadRuntimeNumber { name: name.to_owned(), source });
+            Ok(Value::RuntimeNumber(RuntimeNumberSource::Variable(name.to_owned())))
+        }
+        Value::Boolean(value) => {
+            file_actions.push(CompiledAction::LoadRuntimeBoolean {
+                name: name.to_owned(),
+                source: RuntimeBooleanSource::Constant(value),
+            });
+            Ok(Value::RuntimeBoolean(RuntimeBooleanSource::Variable(name.to_owned())))
+        }
+        Value::RuntimeBoolean(source) => {
+            file_actions.push(CompiledAction::LoadRuntimeBoolean { name: name.to_owned(), source });
+            Ok(Value::RuntimeBoolean(RuntimeBooleanSource::Variable(name.to_owned())))
+        }
+        Value::Null => Ok(Value::Null),
+        Value::Array(_) | Value::RuntimeArray(_) | Value::ProcessHandle(_) | Value::NetworkHandle(_) => {
+            Err("This value type cannot yet be returned from a runtime-dependent branch".into())
+        }
+    }
+}
+
 fn execute_statements(
     statements: &[parser::Statement],
     variables: &mut HashMap<String, Value>,
@@ -3070,9 +3116,14 @@ fn execute_statements(
                         let _branch = RuntimeBranchGuard::enter();
                         execute_statements(then_branch, &mut then_variables, &mut then_constants, functions, file_actions, in_function, &mut then_return)?
                     };
-                    if !matches!(then_flow, ExecutionFlow::Continue) {
-                        return Err("return and exit cannot be used inside a runtime-dependent if branch yet".into());
+                    if !matches!(then_flow, ExecutionFlow::Continue | ExecutionFlow::FunctionExit) {
+                        return Err("Application exit cannot be used inside a runtime-dependent if branch".into());
                     }
+                    let return_slot = format!("\0branch_return:{id}");
+                    let then_runtime_return = match then_return.clone() {
+                        Some(value) => Some(store_runtime_value(value, &return_slot, file_actions)?),
+                        None => None,
+                    };
                     file_actions.push(CompiledAction::BranchElse { id });
                     let mut else_variables = variables.clone();
                     let mut else_constants = constants.clone();
@@ -3081,8 +3132,29 @@ fn execute_statements(
                         let _branch = RuntimeBranchGuard::enter();
                         execute_statements(else_branch, &mut else_variables, &mut else_constants, functions, file_actions, in_function, &mut else_return)?
                     };
-                    if !matches!(else_flow, ExecutionFlow::Continue) {
-                        return Err("return and exit cannot be used inside a runtime-dependent if branch yet".into());
+                    if !matches!(else_flow, ExecutionFlow::Continue | ExecutionFlow::FunctionExit) {
+                        return Err("Application exit cannot be used inside a runtime-dependent if branch".into());
+                    }
+                    let else_runtime_return = match else_return.clone() {
+                        Some(value) => Some(store_runtime_value(value, &return_slot, file_actions)?),
+                        None => None,
+                    };
+                    if matches!(then_flow, ExecutionFlow::FunctionExit) != matches!(else_flow, ExecutionFlow::FunctionExit) {
+                        return Err("A function must return or exit consistently across both runtime-dependent if branches".into());
+                    }
+                    if let (Some(then_value), Some(else_value)) = (then_runtime_return, else_runtime_return) {
+                        if std::mem::discriminant(&then_value) != std::mem::discriminant(&else_value) {
+                            return Err("Both runtime-dependent if branches must return compatible value types".into());
+                        }
+                        *return_value = Some(match then_value {
+                            Value::RuntimeString(_) => Value::RuntimeString(RuntimeStringSource::Variable(return_slot.clone())),
+                            Value::RuntimeNumber(_) => Value::RuntimeNumber(RuntimeNumberSource::Variable(return_slot.clone())),
+                            Value::RuntimeBoolean(_) => Value::RuntimeBoolean(RuntimeBooleanSource::Variable(return_slot.clone())),
+                            Value::Null => Value::Null,
+                            _ => unreachable!(),
+                        });
+                    } else if matches!(then_flow, ExecutionFlow::FunctionExit) {
+                        return Err("A function exit inside a runtime-dependent if branch must return a value in both branches".into());
                     }
                     // Only declarations present in both branches are definitely initialized
                     // after the conditional. Existing variables are merged by their runtime type.

@@ -1,0 +1,48 @@
+#!/bin/sh
+set -eu
+
+library_directory="/usr/local/lib/ceescript"
+binary_directory="/usr/local/bin"
+
+if [ "$(sysctl -n hw.optional.arm64 2>/dev/null || printf '0')" = "1" ]; then
+    compiler="$library_directory/csc-arm64"
+else
+    compiler="$library_directory/csc-x86_64"
+fi
+
+[ -s "$compiler" ] || {
+    echo "Ceescript installer: no compiler binary exists for this Mac." >&2
+    exit 1
+}
+
+mkdir -p "$binary_directory"
+install -m 0755 "$compiler" "$binary_directory/csc"
+
+if ! /usr/bin/clang --version >/dev/null 2>&1; then
+    echo "Apple Clang is missing. Installing the Xcode Command Line Tools..."
+    marker="/tmp/.com.apple.dt.CommandLineTools.installondemand.in-progress"
+    touch "$marker"
+    tool_label="$(/usr/sbin/softwareupdate --list 2>&1 | /usr/bin/awk -F': ' '/Label: Command Line Tools/ { print $2; exit }')"
+    rm -f "$marker"
+
+    if [ -n "$tool_label" ]; then
+        /usr/sbin/softwareupdate --install "$tool_label" --verbose
+    else
+        /usr/bin/xcode-select --install || true
+        attempt=0
+        while [ "$attempt" -lt 360 ]; do
+            if /usr/bin/clang --version >/dev/null 2>&1; then
+                break
+            fi
+            sleep 5
+            attempt=$((attempt + 1))
+        done
+    fi
+fi
+
+/usr/bin/clang --version >/dev/null 2>&1 || {
+    echo "Ceescript installer: Apple Clang is still unavailable. Complete the Command Line Tools installation and rerun the installer." >&2
+    exit 1
+}
+
+echo "Ceescript installed successfully."

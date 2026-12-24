@@ -1,0 +1,87 @@
+name: csc bug report
+description: Report a reproducible problem with the Ceescript compiler (csc).
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use this form for problems with **csc**, such as compilation failures, crashes, incorrect generated-program behaviour, or compiler diagnostics.
+
+        Please check that you are using a current version and include a small reproducible example where possible. For a proposed language addition, use the **language feature request** form instead.
+  - type: input
+    id: version
+    attributes:
+      label: csc version
+      description: Include the output of `csc --version` (or `csc --v`).
+      placeholder: e.g. 1.0.0
+    validations:
+      required: true
+  - type: dropdown
+    id: operating-system
+    attributes:
+      label: Operating system
+      description: Where are you running csc and the compiled program?
+      options:
+        - Windows
+        - macOS
+        - Linux
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: architecture
+    attributes:
+      label: System architecture
+      description: For example, x86_64, aarch64 / ARM64, or x86.
+      placeholder: e.g. x86_64
+    validations:
+      required: false
+  - type: textarea
+    id: summary
+    attributes:
+      label: Describe the bug
+      description: What went wrong?
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      description: List the steps or commands needed to reproduce the problem.
+      placeholder: |
+        1. Create a file named ...
+        2. Run csc ...
+        3. Run the compiled program ...
+    validations:
+      required: true
+  - type: textarea
+    id: source
+    attributes:
+      label: Minimal Ceescript source
+      description: Provide the smallest .ces file that demonstrates the issue. Remove secrets or private information.
+      render: ces
+    validations:
+      required: false
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behaviour
+      description: What did you expect csc or the compiled program to do?
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behaviour
+      description: What happened instead? Include the full error message or relevant terminal output.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: extra
+    attributes:
+      label: Additional context
+      description: Anything else that may help diagnose the issue, such as build method, compiler flags, or screenshots.
+    validations:
+      required: false

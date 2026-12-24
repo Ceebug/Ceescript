@@ -25,13 +25,13 @@ The supported optimization levels are `0`, `1`, `2`, and `3`; the default is `2`
 | Option | Description |
 | --- | --- |
 | `-o`, `--output <path>` | Set the output executable path. |
-| `--opt-level <0\|1\|2\|3>` | Set the optimization level (default: `2`). |
-| `--target <triple>` | Reserved for target selection; compilation currently targets the host platform. |
-| `--app-name <name>` | Set application name metadata. |
-| `--app-version <version>` | Set application version metadata. |
-| `--app-description <text>` | Set application description metadata. |
-| `--app-author <name>` | Set application author metadata. |
-| `--icon <path>` | Set the application icon. |
+| `--ol`, `--opt-level <0\|1\|2\|3>` | Set the optimization level (default: `2`). |
+| `--t`, `--target <triple>` | TBI. Will allow you to cross compile. |
+| `--an`, `--app-name <name>` | Set application name metadata. |
+| `--av`, `--app-version <version>` | Set application version metadata. |
+| `--ad`, `--app-description <text>` | Set application description metadata. |
+| `--aa`, `--app-author <name>` | Set application author metadata. |
+| `--i`, `--icon <path>` | Set the application icon. |
 | `-h`, `--help` | Show compiler usage information. |
 
 ## Application metadata

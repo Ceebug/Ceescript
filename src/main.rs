@@ -117,12 +117,17 @@ fn run() -> Result<(), String> {
         }
     }
 
-    let source_path = input.ok_or_else(usage)?;
-
     #[cfg(all(target_os = "windows", target_arch = "aarch64"))]
-    return Err(
-        "Compiling Ceescript applications for Windows ARM64 is not supported yet.".into(),
-    );
+    {
+        let _ = (input, output, opt_level, metadata);
+        return Err(
+            "Compiling Ceescript applications for Windows ARM64 is not supported yet.".into(),
+        );
+    }
+
+    #[cfg(not(all(target_os = "windows", target_arch = "aarch64")))]
+    {
+        let source_path = input.ok_or_else(usage)?;
 
     let source = fs::read_to_string(&source_path)
         .map_err(|e| format!("Could not read '{}': {e}", source_path.display()))?;
@@ -196,6 +201,7 @@ fn run() -> Result<(), String> {
         output_path.display()
     );
     Ok(())
+    }
 }
 
 struct CompilationSpinner {

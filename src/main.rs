@@ -4550,25 +4550,25 @@ let ftell_id = module
         let exit_code = {
             let _runtime_program = RuntimeBranchGuard::enter();
             match execute_statements(
-            &program.statements,
-            &mut variables,
-            &mut constants,
-            &functions,
-            &mut file_actions,
-            false,
-            &mut top_level_return,
-        )? {
-            ExecutionFlow::Continue => 0,
-            ExecutionFlow::Exit(code) | ExecutionFlow::ExitApp(code) => code,
-            ExecutionFlow::FunctionExit => {
-                return Err("Function control flow escaped its function".into());
+                &program.statements,
+                &mut variables,
+                &mut constants,
+                &functions,
+                &mut file_actions,
+                false,
+                &mut top_level_return,
+            )? {
+                ExecutionFlow::Continue => 0,
+                ExecutionFlow::Exit(code) | ExecutionFlow::ExitApp(code) => code,
+                ExecutionFlow::FunctionExit => {
+                    return Err("Function control flow escaped its function".into());
+                }
+                ExecutionFlow::Break => return Err("break can only be used inside a loop".into()),
+                ExecutionFlow::ContinueLoop => {
+                    return Err("continue can only be used inside a loop".into()),
+                }
             }
-            ExecutionFlow::Break => return Err("break can only be used inside a loop".into()),
-            ExecutionFlow::ContinueLoop => {
-                return Err("continue can only be used inside a loop".into());
-            }
-            }
-        };        };
+        };
         let mut runtime_strings = HashMap::<String, StackSlot>::new();
         let mut runtime_booleans = HashMap::<String, StackSlot>::new();
         let mut runtime_numbers = HashMap::<String, StackSlot>::new();

@@ -12,9 +12,9 @@ Each operating-system installer job depends only on that operating system's comp
 
 | Operating system | Installer artifact | Native format |
 | --- | --- | --- |
-| Windows | `Ceescript-Installer-Windows.exe` | Inno Setup executable installer |
-| macOS | `Ceescript-Installer-macOS.pkg` | macOS installer package |
-| Linux | `Ceescript-Installer-Linux.sh` | Self-extracting shell installer |
+| Windows | `CSC-Installer-Windows.exe` | Inno Setup executable installer |
+| macOS | `CSC-Installer-macOS.pkg` | macOS installer package |
+| Linux | `CSC-Installer-Linux.sh` | Self-extracting shell installer |
 
 When the workflow runs for a published GitHub release, it also attaches all three installers to that release.
 

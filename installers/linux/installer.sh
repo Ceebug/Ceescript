@@ -21,7 +21,7 @@ tail -n +"$payload_line" "$0" | tar -xz -C "$temporary_directory"
 [ -s "$temporary_directory/$compiler" ] || fail "The compiler for this architecture is missing."
 
 install_clang() {
-    command -v clang >/dev/null 2>&1 && return 0
+    if command -v clang >/dev/null 2>&1 && clang --version >/dev/null 2>&1; then return 0; fi
     printf 'Clang is missing. Installing it with the system package manager...\n'
 
     if command -v apt-get >/dev/null 2>&1; then

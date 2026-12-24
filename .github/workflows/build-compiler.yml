@@ -362,7 +362,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          version="$(sed -n 's/^version = "\\([^"]*\\)".*/\\1/p' Cargo.toml | head -n 1)"
+          version="$(sed -n 's/^version = "\([^"]*\)".*/\1/p' Cargo.toml | head -n 1)"
           mkdir -p pkgroot/usr/local/lib/ceescript
           cp payload/arm64/csc-macos-arm64 pkgroot/usr/local/lib/ceescript/csc-arm64
           cp payload/x86_64/csc-macos-x86_64 pkgroot/usr/local/lib/ceescript/csc-x86_64

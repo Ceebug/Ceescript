@@ -27,7 +27,7 @@ use cranelift_object::{ObjectBuilder, ObjectModule};
 
 fn main() {
     if let Err(error) = run() {
-        eprintln!("Ceescript compiler error: {error}");
+        eprintln!("\x1b[31mCeescript compiler error: {error}\x1b[0m");
         std::process::exit(1);
     }
 }
@@ -3774,7 +3774,6 @@ fn link_object(
 
 fn usage() -> String {
     concat!(
-        "Ceescript compiler\n",
         "Usage: csc <source.ces> [options]\n",
         "Options:\n",
         "  -o, --output <path>          Set executable output path\n",

@@ -32,9 +32,9 @@ Application metadata is emitted in each platform's native format:
 
 Download and run the installer for your operating system from the [latest Ceescript release](https://github.com/Ceebug/Ceescript/releases/latest):
 
-- **Windows:** [Ceescript-Installer-Windows.exe](https://github.com/Ceebug/Ceescript/releases/latest/download/Ceescript-Installer-Windows.exe)
-- **macOS:** [Ceescript-Installer-macOS.pkg](https://github.com/Ceebug/Ceescript/releases/latest/download/Ceescript-Installer-macOS.pkg)
-- **Linux:** [Ceescript-Installer-Linux.sh](https://github.com/Ceebug/Ceescript/releases/latest/download/Ceescript-Installer-Linux.sh) — run it with `sh Ceescript-Installer-Linux.sh`.
+- **Windows:** [CSC-Installer-Windows.exe](https://github.com/Ceebug/Ceescript/releases/latest/download/CSC-Installer-Windows.exe)
+- **macOS:** [CSC-Installer-macOS.pkg](https://github.com/Ceebug/Ceescript/releases/latest/download/CSC-Installer-macOS.pkg)
+- **Linux:** [CSC-Installer-Linux.sh](https://github.com/Ceebug/Ceescript/releases/latest/download/CSC-Installer-Linux.sh) — run it with `sh CSC-Installer-Linux.sh`.
 
 Each installer detects whether the machine is x86_64 or ARM64 and installs the matching compiler bundled inside the installer. No architecture selection or separate compiler download is needed.
 

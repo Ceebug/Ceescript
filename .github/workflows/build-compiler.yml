@@ -47,11 +47,6 @@ jobs:
             artifact: csc-windows-x86_64
             binary: csc.exe
             release_asset: csc-windows.exe
-          - name: Windows ARM64
-            os: windows-11-arm
-            artifact: csc-windows-arm64
-            binary: csc.exe
-            release_asset: csc-windows-arm64.exe
           - name: macOS ARM64
             os: macos-latest
             artifact: csc-macos-arm64

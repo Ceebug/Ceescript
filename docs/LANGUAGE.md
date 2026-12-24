@@ -991,3 +991,7 @@ if count >= 3 {
 
 exit 0;
 ```
+
+## Compiler
+
+Compiler installation, command-line options, application metadata, and source builds are documented in the [CSC compiler reference](COMPILER.md).

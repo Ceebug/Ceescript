@@ -3,68 +3,58 @@
   <img alt="Ceescript" src="/assets/logo/light.png#gh-light-mode-only" width="500px">
 </p>
 
-
 Ceescript is a case-insensitive, terminal-oriented programming language using the `.ces` source-file extension.
 
-This repository contains **CSC**, the native compiler for the Ceescript programming language.
+This repository contains **CSC**, the native compiler for Ceescript. CSC is written in Rust and uses [Cranelift](https://cranelift.dev/) to generate native machine code.
 
-## Language guide
+## Documentation
 
-The [Ceescript language guide](docs/LANGUAGE.md) documents the language syntax, values, variables, functions, imports, control flow, arrays, terminal I/O, filesystem operations, errors, and built-ins.
+The documentation is organised by task:
 
-The guide describes Ceescript syntax and language behaviour, independently of compiler implementation details.
+- **[Getting started](docs/GETTING_STARTED.md)** — create, compile, and run your first program.
+- **[Language guide](docs/LANGUAGE.md)** — syntax, values, variables, functions, imports, control flow, arrays, and built-ins.
+- **[Installation guide](docs/INSTALLATION.md)** — install CSC and its required toolchain.
+- **[Compiler reference](docs/COMPILER.md)** — compiler options, application metadata, platform output, and building CSC from source.
+- **[All documentation](docs/README.md)** — documentation index.
 
-For compiler internals and architecture, see the [CSC compiler documentation](docs/COMPILER.md). For installation, command-line options, and compiling programs, see [Using CSC](docs/USING_CSC.md).
+## Install CSC
 
-## Compiler
+Download the installer for your operating system from the [latest CSC release](https://github.com/Ceebug/Ceescript/releases/latest):
 
-The compiler is written in Rust and uses [Cranelift](https://cranelift.dev/) to generate native machine code. It compiles its C runtime with LLVM Clang and uses the Clang driver to link the final executable.
+- [Windows installer](https://github.com/Ceebug/Ceescript/releases/latest/download/CSC-Installer-Windows.exe)
+- [macOS installer](https://github.com/Ceebug/Ceescript/releases/latest/download/CSC-Installer-macOS.pkg)
+- [Linux installer](https://github.com/Ceebug/Ceescript/releases/latest/download/CSC-Installer-Linux.sh)
 
-Builds target the operating system and architecture of the machine running Cargo. Cross-compilation of Ceescript programs is not implemented yet.
+The installers include compiler binaries for x86_64 and ARM64 and check for the required Clang toolchain. Read the [installation guide](docs/INSTALLATION.md) before installing, especially for platform-specific requirements.
 
-The compiler can run on Windows ARM64, but compiling Ceescript applications for Windows ARM64 is not supported yet.
+## Quick example
 
-Application metadata is emitted in each platform's native format:
+Save this as `hello.ces`:
 
-- **Linux:** a `.desktop` entry beside the executable, optionally referencing the supplied icon.
-- **Windows:** application icon and version information embedded directly into the `.exe` as native resources. LLVM's `llvm-rc` is used to compile embedded Windows application resources.
-- **macOS:** a `.app` bundle containing the executable, `Contents/Info.plist`, `Contents/PkgInfo`, and an optional `.icns` icon.
-
-## Install the compiler
-
-Download and run the installer for your operating system from the [latest CSC release](https://github.com/Ceebug/Ceescript/releases/latest):
-
-- **Windows:** [CSC-Installer-Windows.exe](https://github.com/Ceebug/Ceescript/releases/latest/download/CSC-Installer-Windows.exe)
-- **macOS:** [CSC-Installer-macOS.pkg](https://github.com/Ceebug/Ceescript/releases/latest/download/CSC-Installer-macOS.pkg)
-- **Linux:** [CSC-Installer-Linux.sh](https://github.com/Ceebug/Ceescript/releases/latest/download/CSC-Installer-Linux.sh) — run it with `sh CSC-Installer-Linux.sh`.
-
-Each installer detects whether the machine is x86_64 or ARM64 and installs the matching compiler bundled inside the installer. No architecture selection or separate compiler download is needed.
-
-The installer also checks for Clang and installs the required toolchain when it is missing. Windows installs LLVM-MinGW/UCRT (including `clang` and `llvm-rc`); macOS uses Apple's Xcode Command Line Tools; Linux uses the distribution's package manager.
-
-After installation, open a new terminal and verify both tools:
-
-```sh
-csc --version
-clang --version
+```ces
+print "Hello, Ceescript!";
 ```
 
-On Windows, the installer adds the compiler and LLVM-MinGW directories to the current user's PATH. On Linux, `csc` is installed to `~/.local/bin` and that directory is added to common shell startup files. On macOS, `csc` is installed to `/usr/local/bin`.
+Compile it:
 
-See [the installer documentation](installers/README.md) for implementation and platform details.
+```sh
+csc hello.ces -o hello
+```
+
+See [Getting started](docs/GETTING_STARTED.md) for how to run the resulting executable and continue learning the language.
 
 ## Build from source
 
-The compiler is written in Rust and uses [Cranelift](https://cranelift.dev/) to generate native machine code. It compiles its C runtime with Clang and uses the Clang driver to link the final executable.
-
-Requirements:
-
-- Rust stable toolchain
-- Clang available as `clang` on `PATH`
+CSC requires the Rust stable toolchain and LLVM Clang on `PATH`.
 
 ```sh
 cargo build --release
 cargo test --all-targets
 ```
 
-The compiler executable is `target/release/csc` (or `target\release\csc.exe` on Windows). Cargo builds the compiler for the current host OS by default. Cross-compilation of Ceescript programs is not implemented yet.
+For build details and platform limitations, see the [compiler reference](docs/COMPILER.md).
+
+## Project links
+
+- [Releases](https://github.com/Ceebug/Ceescript/releases)
+- [Issues and bug reports](https://github.com/Ceebug/Ceescript/issues)

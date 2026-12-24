@@ -53,15 +53,12 @@ mkdir -p "$install_directory"
 install -m 0755 "$temporary_directory/$compiler" "$install_directory/csc"
 
 profile_line='export PATH="$HOME/.local/bin:$PATH"'
-profile_found=false
 for profile in "$HOME/.profile" "$HOME/.bashrc" "$HOME/.zshrc"; do
-    [ -f "$profile" ] || continue
-    profile_found=true
-    grep -Fqx "$profile_line" "$profile" || printf '\n%s\n' "$profile_line" >> "$profile"
+    if [ "$profile" = "$HOME/.profile" ] || [ -f "$profile" ]; then
+        touch "$profile"
+        grep -Fqx "$profile_line" "$profile" || printf '\n%s\n' "$profile_line" >> "$profile"
+    fi
 done
-if [ "$profile_found" = false ]; then
-    printf '%s\n' "$profile_line" >> "$HOME/.profile"
-fi
 
 printf '\nCeescript was installed to %s/csc\n' "$install_directory"
 printf 'Open a new terminal, or run: export PATH="$HOME/.local/bin:$PATH"\n'

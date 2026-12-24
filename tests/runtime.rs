@@ -1,3 +1,9 @@
+#![cfg(not(all(target_os = "windows", target_arch = "aarch64")))]
+
+// Runtime integration tests compile and execute generated applications. Windows ARM64
+// application code generation is currently unsupported by Cranelift, so this entire
+// integration-test target is skipped there until that backend limitation is resolved.
+
 use std::{
     fs,
     io::{Read, Write},

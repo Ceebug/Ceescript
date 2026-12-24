@@ -336,8 +336,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'csc --version failed.' }
           & clang --version
           if ($LASTEXITCODE -ne 0) { throw 'clang --version failed.' }
-          & llvm-rc --version
-          if ($LASTEXITCODE -ne 0) { throw 'llvm-rc --version failed.' }
+          if (-not (Get-Command llvm-rc -ErrorAction SilentlyContinue)) {
+            throw 'llvm-rc was not found on PATH.'
+          }
 
   installer-macos:
     name: Package macOS installer

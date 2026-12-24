@@ -878,7 +878,7 @@ fn value_to_runtime_json(value: &Value) -> Result<String, String> {
                 '\n' => output.push_str("\\n"),
                 '\r' => output.push_str("\\r"),
                 '\t' => output.push_str("\\t"),
-                character if character <= '\\u{001f}' => {
+                character if character <= '\u{001f}' => {
                     output.push_str(&format!("\\u{:04x}", character as u32));
                 }
                 character => output.push(character),
@@ -4618,7 +4618,7 @@ let ftell_id = module
                 }
                 ExecutionFlow::Break => return Err("break can only be used inside a loop".into()),
                 ExecutionFlow::ContinueLoop => {
-                    return Err("continue can only be used inside a loop".into()),
+                    return Err("continue can only be used inside a loop".into());
                 }
             }
         };

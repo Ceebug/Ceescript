@@ -6,17 +6,21 @@
 #endif
 
 #include <stdint.h>
+#include <math.h>
 #include <signal.h>
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
 #include <ctype.h>
+#include <sys/stat.h>
+#include <wchar.h>
 #ifndef _WIN32
 #include <dirent.h>
 #endif
 #ifdef _WIN32
 #include <conio.h>
 #include <io.h>
+#include <windows.h>
 #define cs_isatty(fd) _isatty(fd)
 #define cs_stdout_fd() _fileno(stdout)
 #define cs_stderr_fd() _fileno(stderr)
@@ -56,6 +60,7 @@ void cs_init_unicode_console(void) {}
 #include <sys/wait.h>
 #include <sys/utsname.h>
 #include <sys/ioctl.h>
+#include <sys/select.h>
 #if defined(__APPLE__)
 #include <sys/event.h>
 #elif defined(__linux__)
@@ -66,8 +71,22 @@ void cs_init_unicode_console(void) {}
 #include <unistd.h>
 #endif
 
+#ifndef _WIN32
+static struct termios cs_original_terminal;
+static int cs_terminal_raw = 0;
+#endif
+
 static void cs_reset_terminal(void) {
-    static const char reset[] = "\x1b[0m";
+    static const char reset[] = "\x1b[0m\x1b[?25h";
+#ifndef _WIN32
+    if (cs_terminal_raw) {
+        (void)tcsetattr(STDIN_FILENO, TCSAFLUSH, &cs_original_terminal);
+        cs_terminal_raw = 0;
+    }
+#else
+    HANDLE input = GetStdHandle(STD_INPUT_HANDLE);
+    if (input != INVALID_HANDLE_VALUE) (void)FlushConsoleInputBuffer(input);
+#endif
     if (cs_isatty(cs_stdout_fd())) {
         (void)fwrite(reset, 1, sizeof(reset) - 1, stdout);
         (void)fflush(stdout);
@@ -397,17 +416,84 @@ int32_t cs_tcp_close(intptr_t handle) {
     return closesocket((SOCKET)handle) == 0 ? 0 : -1;
 }
 
-intptr_t cs_process_start(const char *path) {
-    STARTUPINFOA startup;
+static wchar_t *cs_utf8_to_wide(const char *text) {
+    int length = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text, -1, NULL, 0);
+    if (length <= 0) return NULL;
+    wchar_t *result = (wchar_t *)calloc((size_t)length, sizeof(wchar_t));
+    if (result == NULL) return NULL;
+    if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text, -1, result, length) <= 0) {
+        free(result);
+        return NULL;
+    }
+    return result;
+}
+
+static int cs_wide_append(wchar_t **buffer, size_t *length, size_t *capacity, wchar_t value) {
+    if (*length + 2 > *capacity) {
+        size_t next = *capacity == 0 ? 128 : *capacity * 2;
+        while (next < *length + 2) next *= 2;
+        wchar_t *resized = (wchar_t *)realloc(*buffer, next * sizeof(wchar_t));
+        if (resized == NULL) return -1;
+        *buffer = resized;
+        *capacity = next;
+    }
+    (*buffer)[(*length)++] = value;
+    (*buffer)[*length] = L'\0';
+    return 0;
+}
+
+static int cs_append_quoted_windows_arg(wchar_t **buffer, size_t *length, size_t *capacity, const wchar_t *argument) {
+    if (cs_wide_append(buffer, length, capacity, L'"') != 0) return -1;
+    size_t slashes = 0;
+    for (const wchar_t *cursor = argument;; cursor++) {
+        wchar_t character = *cursor;
+        if (character == L'\\') { slashes++; continue; }
+        if (character == L'"' || character == L'\0') {
+            size_t count = slashes * 2 + (character == L'"' ? 1 : 0);
+            for (size_t i = 0; i < count; i++) if (cs_wide_append(buffer, length, capacity, L'\\') != 0) return -1;
+            slashes = 0;
+            if (character == L'\0') break;
+        } else {
+            for (size_t i = 0; i < slashes; i++) if (cs_wide_append(buffer, length, capacity, L'\\') != 0) return -1;
+            slashes = 0;
+        }
+        if (character != L'\0' && cs_wide_append(buffer, length, capacity, character) != 0) return -1;
+        if (character == L'\0') break;
+    }
+    return cs_wide_append(buffer, length, capacity, L'"');
+}
+
+intptr_t cs_process_start_with_args(const char *path, const char *const *arguments, uint32_t argument_count) {
+    wchar_t *wide_path = cs_utf8_to_wide(path);
+    if (wide_path == NULL) return (intptr_t)-1;
+    wchar_t *command_line = NULL;
+    size_t length = 0, capacity = 0;
+    if (cs_append_quoted_windows_arg(&command_line, &length, &capacity, wide_path) != 0) {
+        free(wide_path); free(command_line); return (intptr_t)-1;
+    }
+    for (uint32_t i = 0; i < argument_count; i++) {
+        wchar_t *wide_argument = cs_utf8_to_wide(arguments[i]);
+        if (wide_argument == NULL || cs_wide_append(&command_line, &length, &capacity, L' ') != 0 ||
+            cs_append_quoted_windows_arg(&command_line, &length, &capacity, wide_argument) != 0) {
+            free(wide_argument); free(wide_path); free(command_line); return (intptr_t)-1;
+        }
+        free(wide_argument);
+    }
+    STARTUPINFOW startup;
     PROCESS_INFORMATION process;
     ZeroMemory(&startup, sizeof(startup));
     ZeroMemory(&process, sizeof(process));
     startup.cb = sizeof(startup);
-    if (!CreateProcessA(path, NULL, NULL, NULL, FALSE, 0, NULL, NULL, &startup, &process)) {
-        return (intptr_t)-1;
-    }
+    BOOL created = CreateProcessW(wide_path, command_line, NULL, NULL, FALSE, 0, NULL, NULL, &startup, &process);
+    free(wide_path);
+    free(command_line);
+    if (!created) return (intptr_t)-1;
     CloseHandle(process.hThread);
     return (intptr_t)process.hProcess;
+}
+
+intptr_t cs_process_start(const char *path) {
+    return cs_process_start_with_args(path, NULL, 0);
 }
 
 int32_t cs_process_wait(intptr_t handle) {
@@ -569,16 +655,22 @@ int32_t cs_tcp_close(intptr_t handle) {
     return close((int)handle) == 0 ? 0 : -1;
 }
 
-intptr_t cs_process_start(const char *path) {
+intptr_t cs_process_start_with_args(const char *path, const char *const *arguments, uint32_t argument_count) {
     pid_t child = -1;
-    char *const arguments[] = {(char *)path, NULL};
+    char **argv = (char **)calloc((size_t)argument_count + 2, sizeof(char *));
+    if (argv == NULL) return (intptr_t)-1;
+    argv[0] = (char *)path;
+    for (uint32_t i = 0; i < argument_count; i++) argv[i + 1] = (char *)arguments[i];
     int result = strchr(path, '/') != NULL
-        ? posix_spawn(&child, path, NULL, NULL, arguments, environ)
-        : posix_spawnp(&child, path, NULL, NULL, arguments, environ);
-    if (result != 0) {
-        return (intptr_t)-1;
-    }
+        ? posix_spawn(&child, path, NULL, NULL, argv, environ)
+        : posix_spawnp(&child, path, NULL, NULL, argv, environ);
+    free(argv);
+    if (result != 0) return (intptr_t)-1;
     return (intptr_t)child;
+}
+
+intptr_t cs_process_start(const char *path) {
+    return cs_process_start_with_args(path, NULL, 0);
 }
 
 int32_t cs_process_wait(intptr_t handle) {
@@ -657,7 +749,7 @@ static DWORD cs_serial_speed(unsigned int baud) { return (DWORD)baud; }
 #endif
 
 
-static char *cs_list_input(const char *packed_choices) {
+char *cs_list_input(const char *packed_choices) {
     if (packed_choices == NULL || packed_choices[0] == '\0') return NULL;
     size_t packed_length = strlen(packed_choices);
     size_t count = 1;
@@ -843,7 +935,7 @@ static int cs_file_list_append(char **result, size_t *length, size_t *capacity, 
         *result = next;
         *capacity = next_capacity;
     }
-    if (*length > 0) (*result)[(*length)++] = '\n';
+    if (*length > 0) (*result)[(*length)++] = '\x1f';
     memcpy(*result + *length, name, name_length);
     *length += name_length;
     (*result)[*length] = '\0';
@@ -905,12 +997,287 @@ static char *cs_file_list(const char *path) {
     return result;
 }
 
+static size_t cs_utf8_character_count(const char *text) {
+    size_t count = 0;
+    for (const unsigned char *cursor = (const unsigned char *)text; *cursor != 0; cursor++) {
+        if ((*cursor & 0xc0) != 0x80) count++;
+    }
+    return count;
+}
+
+static char *cs_utf8_slice(const char *text, size_t start, size_t end) {
+    const unsigned char *bytes = (const unsigned char *)text;
+    size_t byte_length = strlen(text), character = 0;
+    size_t first = byte_length, last = byte_length;
+    for (size_t index = 0; index < byte_length;) {
+        if (character == start) first = index;
+        if (character == end) { last = index; break; }
+        unsigned char lead = bytes[index];
+        size_t width = (lead & 0x80) == 0 ? 1 : (lead & 0xe0) == 0xc0 ? 2 : (lead & 0xf0) == 0xe0 ? 3 : (lead & 0xf8) == 0xf0 ? 4 : 1;
+        index += width;
+        if (index > byte_length) index = byte_length;
+        character++;
+    }
+    if (start >= character && first == byte_length) first = byte_length;
+    if (last == byte_length) last = byte_length;
+    if (last < first) last = first;
+    size_t output_length = last - first;
+    char *result = (char *)malloc(output_length + 1);
+    if (result == NULL) return NULL;
+    memcpy(result, text + first, output_length);
+    result[output_length] = '\0';
+    return result;
+}
+
+int64_t cs_utf8_index_of(const char *text, const char *needle) {
+    if (text == NULL || needle == NULL) return -1;
+    const char *match = strstr(text, needle);
+    if (match == NULL) return -1;
+    size_t count = 0;
+    const unsigned char *cursor = (const unsigned char *)text;
+    const unsigned char *end = (const unsigned char *)match;
+    while (cursor < end) {
+        unsigned char lead = *cursor;
+        size_t width = (lead & 0x80) == 0 ? 1 : (lead & 0xe0) == 0xc0 ? 2 : (lead & 0xf0) == 0xe0 ? 3 : (lead & 0xf8) == 0xf0 ? 4 : 1;
+        cursor += width;
+        if (cursor > end) cursor = end;
+        count++;
+    }
+    return (int64_t)count;
+}
+
+char *cs_utf8_case_convert(const char *text, int uppercase) {
+    if (text == NULL) return NULL;
+    size_t length = strlen(text);
+    char *result = (char *)malloc(length + 1);
+    if (result == NULL) return NULL;
+    for (size_t index = 0; index < length; index++) {
+        unsigned char value = (unsigned char)text[index];
+        if (value < 0x80) result[index] = (char)(uppercase ? toupper(value) : tolower(value));
+        else result[index] = (char)value;
+    }
+    result[length] = '\0';
+    return result;
+}
+
+size_t cs_utf8_length(const char *text) { return text == NULL ? 0 : cs_utf8_character_count(text); }
+char *cs_utf8_character_at(const char *text, size_t index) {
+    if (text == NULL) return NULL;
+    return cs_utf8_slice(text, index, index + 1);
+}
+char *cs_utf8_substring_dynamic(const char *text, double start_value, double end_value) {
+    if (text == NULL || !isfinite(start_value) || !isfinite(end_value) && !isnan(end_value)) return NULL;
+    size_t count = cs_utf8_character_count(text);
+    double start_number = trunc(start_value);
+    double end_number = isnan(end_value) ? (double)count : trunc(end_value);
+    if (start_number < 0) start_number += (double)count;
+    if (end_number < 0) end_number += (double)count;
+    if (start_number < 0) start_number = 0;
+    if (end_number < 0) end_number = 0;
+    if (start_number > (double)count) start_number = (double)count;
+    if (end_number > (double)count) end_number = (double)count;
+    size_t start = (size_t)start_number, end = (size_t)end_number;
+    if (end < start) end = start;
+    return cs_utf8_slice(text, start, end);
+}
+
+char *cs_utf8_substring(const char *text, size_t start, size_t end) {
+    if (text == NULL) return NULL;
+    size_t count = cs_utf8_character_count(text);
+    if (start > count) start = count;
+    if (end > count) end = count;
+    return cs_utf8_slice(text, start, end);
+}
+
+static size_t cs_array_count(const char *encoded) {
+    if (encoded == NULL || *encoded == '\0') return 0;
+    size_t count = 1;
+    for (const char *cursor = encoded; *cursor != '\0'; cursor++) if (*cursor == '\x1f') count++;
+    return count;
+}
+size_t cs_array_length(const char *encoded) { return cs_array_count(encoded); }
+static const char *cs_array_item(const char *encoded, size_t wanted, size_t *length) {
+    if (encoded == NULL || *encoded == '\0') return NULL;
+    const char *start = encoded;
+    size_t index = 0;
+    for (const char *cursor = encoded;; cursor++) {
+        if (*cursor == '\x1f' || *cursor == '\0') {
+            if (index == wanted) { *length = (size_t)(cursor - start); return start; }
+            if (*cursor == '\0') return NULL;
+            start = cursor + 1;
+            index++;
+        }
+        if (*cursor == '\0') return NULL;
+    }
+}
+int64_t cs_array_index_of(const char *encoded, const char *needle) {
+    if (needle == NULL) return -1;
+    size_t count = cs_array_count(encoded);
+    for (size_t index = 0; index < count; index++) {
+        size_t length = 0;
+        const char *item = cs_array_item(encoded, index, &length);
+        if (item != NULL && strlen(needle) == length && memcmp(item, needle, length) == 0) return (int64_t)index;
+    }
+    return -1;
+}
+int32_t cs_array_contains(const char *encoded, const char *needle) { return cs_array_index_of(encoded, needle) >= 0; }
+char *cs_array_get(const char *encoded, size_t wanted) {
+    size_t length = 0;
+    const char *item = cs_array_item(encoded, wanted, &length);
+    if (item == NULL) return NULL;
+    char *result = (char *)malloc(length + 1);
+    if (result == NULL) return NULL;
+    memcpy(result, item, length); result[length] = '\0';
+    return result;
+}
+
+int32_t cs_file_is_dir(const char *path) {
+    if (path == NULL) return 0;
+#ifdef _WIN32
+    int length = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, NULL, 0);
+    if (length <= 0) return 0;
+    wchar_t *wide = (wchar_t *)calloc((size_t)length, sizeof(wchar_t));
+    if (wide == NULL) return 0;
+    if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, wide, length) <= 0) { free(wide); return 0; }
+    DWORD attributes = GetFileAttributesW(wide);
+    free(wide);
+    return attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+#else
+    struct stat info;
+    return stat(path, &info) == 0 && S_ISDIR(info.st_mode);
+#endif
+}
+
+static int cs_append_key(char **buffer, size_t *length, size_t *capacity, const char *key) {
+    size_t key_length = strlen(key);
+    size_t needed = *length + key_length + (*length != 0 ? 1 : 0) + 1;
+    if (needed > *capacity) {
+        size_t next = *capacity == 0 ? 128 : *capacity;
+        while (next < needed) next *= 2;
+        char *resized = (char *)realloc(*buffer, next);
+        if (resized == NULL) return -1;
+        *buffer = resized; *capacity = next;
+    }
+    if (*length != 0) (*buffer)[(*length)++] = '\x1f';
+    memcpy(*buffer + *length, key, key_length);
+    *length += key_length; (*buffer)[*length] = '\0';
+    return 0;
+}
+
+#ifdef _WIN32
+char *cs_get_key(void) {
+    if (GetForegroundWindow() != GetConsoleWindow()) return cs_duplicate_text("");
+    static const struct { int code; const char *name; } keys[] = {
+        {VK_UP,"up"},{VK_DOWN,"down"},{VK_LEFT,"left"},{VK_RIGHT,"right"},
+        {VK_RETURN,"enter"},{VK_ESCAPE,"esc"},{VK_SPACE,"space"},{VK_BACK,"backspace"},
+        {VK_TAB,"tab"},{VK_SHIFT,"shift"},{VK_CONTROL,"ctrl"},{VK_MENU,"alt"}
+    };
+    char *result = NULL; size_t length = 0, capacity = 0;
+    for (size_t index = 0; index < sizeof(keys)/sizeof(keys[0]); index++) {
+        if ((GetAsyncKeyState(keys[index].code) & 0x8000) != 0 && cs_append_key(&result, &length, &capacity, keys[index].name) != 0) { free(result); return NULL; }
+    }
+    for (int key = 'A'; key <= 'Z'; key++) {
+        if ((GetAsyncKeyState(key) & 0x8000) != 0) {
+            char name[2] = {(char)(key + ('a' - 'A')), '\0'};
+            if (cs_append_key(&result, &length, &capacity, name) != 0) { free(result); return NULL; }
+        }
+    }
+    if (result == NULL) return cs_duplicate_text("");
+    return result;
+}
+#else
+char *cs_get_key(void) {
+    if (!cs_isatty(STDIN_FILENO)) return cs_duplicate_text("");
+    if (!cs_terminal_raw) {
+        if (tcgetattr(STDIN_FILENO, &cs_original_terminal) != 0) return cs_duplicate_text("");
+        struct termios raw = cs_original_terminal;
+        raw.c_lflag &= (tcflag_t)~(ICANON | ECHO);
+        raw.c_cc[VMIN] = 0; raw.c_cc[VTIME] = 0;
+        if (tcsetattr(STDIN_FILENO, TCSAFLUSH, &raw) != 0) return cs_duplicate_text("");
+        cs_terminal_raw = 1;
+    }
+    char input[64]; size_t input_length = 0;
+    for (;;) {
+        fd_set read_set; FD_ZERO(&read_set); FD_SET(STDIN_FILENO, &read_set);
+        struct timeval timeout = {0, 0};
+        int ready = select(STDIN_FILENO + 1, &read_set, NULL, NULL, &timeout);
+        if (ready <= 0) break;
+        ssize_t count = read(STDIN_FILENO, input + input_length, sizeof(input) - input_length);
+        if (count <= 0) break;
+        input_length += (size_t)count;
+        if (input_length == sizeof(input)) break;
+    }
+    char *result = NULL; size_t length = 0, capacity = 0;
+    for (size_t index = 0; index < input_length; index++) {
+        const char *name = NULL; char single[2] = {0,0};
+        unsigned char key = (unsigned char)input[index];
+        if (key == 0x1b && index + 2 < input_length && input[index + 1] == '[') {
+            switch (input[index + 2]) { case 'A': name="up"; break; case 'B': name="down"; break; case 'C': name="right"; break; case 'D': name="left"; break; default: break; }
+            index += 2;
+        } else if (key == '\r' || key == '\n') name = "enter";
+        else if (key == 0x1b) name = "esc";
+        else if (key == ' ') name = "space";
+        else if (key == 0x7f || key == 0x08) name = "backspace";
+        else if (key == '\t') name = "tab";
+        else if (key >= 'A' && key <= 'Z') { single[0] = (char)(key + ('a' - 'A')); name = single; }
+        else if (key >= 'a' && key <= 'z') { single[0] = (char)key; name = single; }
+        if (name != NULL && cs_append_key(&result, &length, &capacity, name) != 0) { free(result); return NULL; }
+    }
+    if (result == NULL) return cs_duplicate_text("");
+    return result;
+}
+#endif
+
+double cs_string_to_number(const char *text) {
+    if (text == NULL) return NAN;
+    errno = 0;
+    char *end = NULL;
+    double value = strtod(text, &end);
+    if (end == text || errno == ERANGE || !isfinite(value)) return NAN;
+    while (*end != '\0' && isspace((unsigned char)*end)) end++;
+    if (*end != '\0') return NAN;
+    return value;
+}
+
+double cs_hex_to_number(const char *text) {
+    if (text == NULL || *text == '\0' || *text == '-') return NAN;
+    char *end = NULL;
+    unsigned long long value = strtoull(text, &end, 16);
+    if (end == text || *end != '\0') return NAN;
+    return (double)value;
+}
+
+char *cs_number_to_hex(double value) {
+    if (!isfinite(value) || value < 0.0 || floor(value) != value || value > 18446744073709551615.0) return NULL;
+    char buffer[32];
+    snprintf(buffer, sizeof(buffer), "%llx", (unsigned long long)value);
+    size_t length = strlen(buffer);
+    char *result = (char *)malloc(length + 1);
+    if (result != NULL) memcpy(result, buffer, length + 1);
+    return result;
+}
+
+char *cs_number_to_string(double value) {
+    char buffer[128];
+    int length = snprintf(buffer, sizeof(buffer), "%.17g", value);
+    if (length < 0 || (size_t)length >= sizeof(buffer)) return NULL;
+    char *result = (char *)malloc((size_t)length + 1);
+    if (result == NULL) return NULL;
+    memcpy(result, buffer, (size_t)length + 1);
+    return result;
+}
+
 char *cs_native_call(uint32_t operation, const char *argument1, const char *argument2, const char *argument3) {
     if (operation == 9) {
         return cs_list_input(argument1);
     }
-    if (operation == 17) {
-        return cs_file_list(argument1);
+    if (operation == 17) return cs_file_list(argument1);
+    if (operation == 18) return cs_get_key();
+    if (operation == 20 || operation == 21) {
+        if (cs_isatty(cs_stdout_fd())) {
+            if (fputs(operation == 20 ? "\x1b[?25l" : "\x1b[?25h", stdout) == EOF || fflush(stdout) != 0) return NULL;
+        }
+        return cs_duplicate_text("");
     }
     if (operation == 12) {
         if (cs_write_styled(stdout, argument1) != 0 || fputs(" ", stdout) == EOF || fflush(stdout) != 0) return NULL;

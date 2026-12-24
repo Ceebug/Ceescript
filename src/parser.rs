@@ -28,11 +28,13 @@ pub enum Statement {
         value: Expression,
     },
     Exit(Expression),
+    ExitApp(Expression),
     Return(Expression),
     Function {
         name: String,
         parameters: Vec<String>,
         body: Vec<Statement>,
+        private: bool,
     },
     FunctionAlias {
         alias: String,
@@ -79,6 +81,15 @@ pub enum Expression {
     Call {
         name: String,
         arguments: Vec<Expression>,
+    },
+    MethodCall {
+        receiver: Box<Expression>,
+        name: String,
+        arguments: Vec<Expression>,
+    },
+    Property {
+        receiver: Box<Expression>,
+        name: String,
     },
     UnaryMinus(Box<Expression>),
     Binary {
@@ -152,7 +163,7 @@ pub fn parse(source: &str) -> Result<Program, String> {
         let mut statements = Vec::new();
         while !matches!(parser.peek(), Token::End) {
             let statement = parser.statement()?;
-            let ends_program = matches!(statement, Statement::Exit(_));
+            let ends_program = matches!(statement, Statement::Exit(_) | Statement::ExitApp(_));
             statements.push(statement);
             if ends_program {
                 break;
@@ -209,6 +220,7 @@ impl Parser {
                     | "fn"
                     | "func"
                     | "function"
+                    | "privatefunction" | "privatefunc" | "privatefn" | "pfunction" | "pfunc" | "pfn"
                     | "return"
                     | "exit"
                     | "exitapp"
@@ -229,7 +241,8 @@ impl Parser {
                 let body = self.block()?;
                 Ok(Statement::While { condition, body })
             }
-            "fn" | "func" | "function" => self.function_statement(),
+            "fn" | "func" | "function" => self.function_statement(false),
+            "privatefunction" | "privatefunc" | "privatefn" | "pfunction" | "pfunc" | "pfn" => self.function_statement(true),
             "pvar" | "privatevar" => {
                 let name = match self.take() {
                     Token::Identifier(name) => name,
@@ -266,7 +279,7 @@ impl Parser {
                     self.expression(0)?
                 };
                 self.expect(Token::Semicolon, "Expected ';' after exit")?;
-                Ok(Statement::Exit(code))
+                if keyword == "exitapp" { Ok(Statement::ExitApp(code)) } else { Ok(Statement::Exit(code)) }
             }
             name if self.peek() == Token::Dot || self.peek() == Token::LeftParen => {
                 let expression = self.named_call(name.to_owned())?;
@@ -344,7 +357,7 @@ impl Parser {
             }
         }
     }
-    fn function_statement(&mut self) -> Result<Statement, String> {
+    fn function_statement(&mut self, private: bool) -> Result<Statement, String> {
         if matches!(self.peek(), Token::Identifier(ref word) if word == "alias") {
             self.take();
             let alias = match self.take() {
@@ -372,7 +385,7 @@ impl Parser {
                 | "continue"
                 | "fn"
                 | "func"
-                | "function"
+                | "function" | "privatefunction" | "privatefunc" | "privatefn" | "pfunction" | "pfunc" | "pfn"
                 | "return"
                 | "exit"
                 | "exitapp"
@@ -409,6 +422,7 @@ impl Parser {
             name,
             parameters,
             body,
+            private,
         })
     }
 
@@ -556,9 +570,29 @@ impl Parser {
                 "true" => Expression::Boolean(true),
                 "false" => Expression::Boolean(false),
                 "null" => Expression::Null,
-                _ if self.peek() == Token::Dot || self.peek() == Token::LeftParen => {
-                    self.named_call(name.to_owned())?
+                _ if self.peek() == Token::Dot => {
+                    let mut qualified = name.clone();
+                    while self.peek() == Token::Dot {
+                        self.take();
+                        let member = match self.take() {
+                            Token::Identifier(member) => member,
+                            other => return Err(format!("Expected a member name after '.', found {other:?}")),
+                        };
+                        qualified.push('.');
+                        qualified.push_str(&member);
+                    }
+                    let parts = qualified.split('.').map(str::to_owned).collect::<Vec<_>>();
+                    if self.peek() == Token::LeftParen {
+                        self.named_call(qualified)?
+                    } else {
+                        let mut parts = parts.into_iter();
+                        let root = parts.next().unwrap_or_default();
+                        parts.fold(Expression::Variable(root), |receiver, name| {
+                            Expression::Property { receiver: Box::new(receiver), name }
+                        })
+                    }
                 }
+                _ if self.peek() == Token::LeftParen => self.named_call(name.to_owned())?,
                 _ => Expression::Variable(name),
             },
             Token::Minus => Expression::UnaryMinus(Box::new(self.expression(6)?)),
@@ -586,6 +620,24 @@ impl Parser {
             other => return Err(format!("Expected an expression, found {other:?}")),
         };
         loop {
+            if self.peek() == Token::Dot {
+                self.take();
+                let name = match self.take() { Token::Identifier(name) => name, other => return Err(format!("Expected a string method after '.', found {other:?}")) };
+                if self.peek() == Token::LeftParen {
+                    self.take();
+                    let mut arguments = Vec::new();
+                    while self.peek() != Token::RightParen {
+                        if self.peek() == Token::End { return Err(format!("Unterminated argument list for string method '{name}'")); }
+                        arguments.push(self.expression(0)?);
+                        if self.peek() == Token::Comma { self.take(); }
+                    }
+                    self.take();
+                    left = Expression::MethodCall { receiver: Box::new(left), name, arguments };
+                } else {
+                    left = Expression::Property { receiver: Box::new(left), name };
+                }
+                continue;
+            }
             if self.peek() == Token::LeftBracket {
                 self.take();
                 let index = self.expression(0)?;
@@ -1059,7 +1111,7 @@ mod tests {
     fn parses_function_declarations_aliases_returns_and_calls() {
         let program = parse("fn add a b { result = a + b; return result; exit; } func second { exit; } function third { exit; } function alias sum = add; answer = sum(5 10); greet \"Ceebug\"; sayHello;").unwrap();
         assert!(
-            matches!(&program.statements[0], Statement::Function { name, parameters, body } if name == "add" && parameters == &["a", "b"] && matches!(body.get(1), Some(Statement::Return(_))))
+            matches!(&program.statements[0], Statement::Function { name, parameters, body, .. } if name == "add" && parameters == &["a", "b"] && matches!(body.get(1), Some(Statement::Return(_))))
         );
         assert!(
             matches!(&program.statements[1], Statement::Function { name, .. } if name == "second")
@@ -1121,6 +1173,16 @@ mod tests {
     fn rejects_reserved_words_as_variable_names() {
         let error = parse("if = 3;").unwrap_err();
         assert!(error.contains("Reserved keyword 'if'"), "{error}");
+    }
+
+    #[test]
+    fn parses_colons_and_hash_characters_inside_string_literals() {
+        let program = parse("prompt = \"Enter text: # not a comment\"; print prompt;").unwrap();
+        assert!(matches!(
+            &program.statements[0],
+            Statement::Assign { value: Expression::String(value), .. }
+                if value == "Enter text: # not a comment"
+        ));
     }
 
     #[test]

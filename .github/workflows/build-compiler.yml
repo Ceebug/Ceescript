@@ -249,7 +249,7 @@ jobs:
       - name: Download Linux installer
         uses: actions/download-artifact@v8
         with:
-          name: Ceescript-Installer-Linux
+          name: Ceescript-Installer-Linux.sh
       - name: Install and verify Ceescript and Clang
         shell: bash
         run: |
@@ -322,7 +322,7 @@ jobs:
       - name: Download Windows installer
         uses: actions/download-artifact@v8
         with:
-          name: Ceescript-Installer-Windows
+          name: Ceescript-Installer-Windows.exe
       - name: Install and verify Ceescript and Clang
         shell: pwsh
         run: |
@@ -390,7 +390,7 @@ jobs:
       - name: Download macOS installer
         uses: actions/download-artifact@v8
         with:
-          name: Ceescript-Installer-macOS
+          name: Ceescript-Installer-macOS.pkg
       - name: Install and verify Ceescript and Clang
         shell: bash
         run: |

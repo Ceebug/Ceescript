@@ -900,6 +900,19 @@ fn evaluate(
             };
             Ok(Value::RuntimeString(RuntimeStringSource::FileRead(path)))
         }
+        Expression::Call { name, arguments } if name == "file.list" => {
+            if arguments.len() != 1 {
+                return Err("file.list expects exactly one argument".into());
+            }
+            let path = match evaluate(&arguments[0], variables, constants, functions, file_actions, in_function, return_value)? {
+                Value::String(path) => path,
+                _ => return Err("file.list path must be a string".into()),
+            };
+            Ok(Value::RuntimeString(RuntimeStringSource::NativeCall {
+                operation: 17,
+                arguments: vec![path],
+            }))
+        }
         Expression::Call { name, arguments }
             if matches!(name.as_str(), "abs" | "round" | "floor" | "ceil" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "sqrt" | "pow" | "numbertostring" | "stringtonumber") =>
         {

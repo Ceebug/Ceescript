@@ -1,5 +1,23 @@
 mod parser;
 
+#[cfg(target_os = "windows")]
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn SetConsoleCP(code_page: u32) -> i32;
+    fn SetConsoleOutputCP(code_page: u32) -> i32;
+}
+
+#[cfg(target_os = "windows")]
+fn enable_unicode_console() {
+    unsafe {
+        SetConsoleCP(65001);
+        SetConsoleOutputCP(65001);
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn enable_unicode_console() {}
+
 use std::{
     collections::{HashMap, HashSet},
     env, fs,
@@ -26,6 +44,7 @@ use cranelift_module::{FuncId, Linkage, Module, default_libcall_names};
 use cranelift_object::{ObjectBuilder, ObjectModule};
 
 fn main() {
+    enable_unicode_console();
     if let Err(error) = run() {
         eprintln!("\x1b[31mCSC compiler error: {error}\x1b[0m");
         std::process::exit(1);
@@ -3039,6 +3058,11 @@ let ftell_id = module
         )
         .map_err(|e| e.to_string())?;
 
+    let unicode_console_signature = module.make_signature();
+    let unicode_console_id = module
+        .declare_function("cs_init_unicode_console", Linkage::Import, &unicode_console_signature)
+        .map_err(|e| e.to_string())?;
+
     let mut main_signature = module.make_signature();
     main_signature.params.push(AbiParam::new(types::I32));
     main_signature.params.push(AbiParam::new(pointer_type));
@@ -3060,6 +3084,10 @@ let ftell_id = module
         let argc = builder.block_params(entry)[0];
         let argv = builder.block_params(entry)[1];
         builder.seal_block(entry);
+
+        let unicode_console_ref =
+            module.declare_func_in_func(unicode_console_id, builder.func);
+        builder.ins().call(unicode_console_ref, &[]);
 
         let mut variables = HashMap::<String, Value>::new();
         let mut constants = HashSet::<String>::new();

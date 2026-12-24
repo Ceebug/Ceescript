@@ -71,7 +71,7 @@ fn run() -> Result<(), String> {
                     return Err("Optimization level must be 0, 1, 2, or 3".into());
                 }
             }
-            "--target" => {
+            "--target" | "--t" => {
                 let target = args
                     .next()
                     .ok_or("Expected a target triple after --target")?;
@@ -79,22 +79,22 @@ fn run() -> Result<(), String> {
                     "Cross-target compilation for '{target}' is not implemented yet; this build targets the host platform."
                 ));
             }
-            "--app-name" => {
+            "--app-name" | "--an" => {
                 metadata.name = Some(args.next().ok_or("Expected a value after --app-name")?)
             }
-            "--app-version" => {
+            "--app-version" | "--av" => {
                 metadata.version = Some(args.next().ok_or("Expected a value after --app-version")?)
             }
-            "--app-description" => {
+            "--app-description" | "--ad" => {
                 metadata.description = Some(
                     args.next()
                         .ok_or("Expected a value after --app-description")?,
                 )
             }
-            "--app-author" => {
+            "--app-author" | "--aa" => {
                 metadata.author = Some(args.next().ok_or("Expected a value after --app-author")?)
             }
-            "--icon" => {
+            "--icon" | "--i" => {
                 metadata.icon = Some(PathBuf::from(
                     args.next().ok_or("Expected a path after --icon")?,
                 ))
@@ -3778,11 +3778,11 @@ fn usage() -> String {
         "Options:\n",
         "  -o, --output <path>          Set executable output path\n",
         "  -ol, --opt-level <0|1|2|3>  Set optimization level (default: 2)\n",
-        "  --app-name <name>            Set application name\n",
-        "  --app-version <version>      Set application version metadata\n",
-        "  --app-description <text>     Set application description metadata\n",
-        "  --app-author <name>          Set application author metadata\n",
-        "  --icon <path>                Set application icon\n",
+        "  --an, --app-name <name>     Set application name\n",
+        "  --av, --app-version <version> Set application version metadata\n",
+        "  --ad, --app-description <text> Set application description metadata\n",
+        "  --aa, --app-author <name>    Set application author metadata\n",
+        "  --i, --icon <path>           Set application icon\n",
         "  --v, --version                Show the compiler version\n",
         "  -h, --help                   Show this help\n"
     )

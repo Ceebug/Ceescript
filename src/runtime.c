@@ -6,6 +6,7 @@
 #endif
 
 #include <stdint.h>
+#include <limits.h>
 #include <math.h>
 #include <signal.h>
 #include <stdio.h>
@@ -114,6 +115,66 @@ void cs_runtime_initialize(void) {
 }
 
 char *cs_stdin_read(void) {
+#ifdef _WIN32
+    HANDLE input = GetStdHandle(STD_INPUT_HANDLE);
+    DWORD console_mode = 0;
+    if (input != INVALID_HANDLE_VALUE && GetConsoleMode(input, &console_mode)) {
+        size_t capacity = 128;
+        size_t length = 0;
+        wchar_t *wide = (wchar_t *)malloc(capacity * sizeof(wchar_t));
+        if (wide == NULL) return NULL;
+        int complete = 0;
+        while (!complete) {
+            wchar_t chunk[128];
+            DWORD received = 0;
+            if (!ReadConsoleW(input, chunk, (DWORD)(sizeof(chunk) / sizeof(chunk[0])), &received, NULL)) {
+                free(wide);
+                return NULL;
+            }
+            if (received == 0) break;
+            for (DWORD index = 0; index < received; index++) {
+                if (length + 1 >= capacity) {
+                    size_t next_capacity = capacity * 2;
+                    wchar_t *next = (wchar_t *)realloc(wide, next_capacity * sizeof(wchar_t));
+                    if (next == NULL) {
+                        free(wide);
+                        return NULL;
+                    }
+                    wide = next;
+                    capacity = next_capacity;
+                }
+                wide[length++] = chunk[index];
+                if (chunk[index] == L'\n') {
+                    complete = 1;
+                    break;
+                }
+            }
+        }
+        while (length > 0 && (wide[length - 1] == L'\n' || wide[length - 1] == L'\r')) length--;
+        if (length > INT_MAX) {
+            free(wide);
+            return NULL;
+        }
+        int utf8_length = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide, (int)length, NULL, 0, NULL, NULL);
+        if (utf8_length == 0 && length != 0) {
+            free(wide);
+            return NULL;
+        }
+        char *utf8 = (char *)malloc((size_t)utf8_length + 1);
+        if (utf8 == NULL) {
+            free(wide);
+            return NULL;
+        }
+        if (utf8_length != 0 && WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide, (int)length, utf8, utf8_length, NULL, NULL) == 0) {
+            free(wide);
+            free(utf8);
+            return NULL;
+        }
+        utf8[utf8_length] = '\0';
+        free(wide);
+        return utf8;
+    }
+#endif
     size_t capacity = 128;
     size_t length = 0;
     char *buffer = (char *)malloc(capacity);
@@ -136,6 +197,38 @@ char *cs_stdin_read(void) {
     return buffer;
 }
 
+static int cs_write_bytes(FILE *stream, const char *text, size_t length) {
+#ifdef _WIN32
+    intptr_t descriptor = _get_osfhandle(_fileno(stream));
+    HANDLE output = descriptor == -1 ? INVALID_HANDLE_VALUE : (HANDLE)descriptor;
+    DWORD console_mode = 0;
+    if (output != INVALID_HANDLE_VALUE && GetConsoleMode(output, &console_mode)) {
+        if (fflush(stream) != 0 || length > INT_MAX) return -1;
+        int wide_length = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text, (int)length, NULL, 0);
+        if (wide_length == 0 && length != 0) return -1;
+        wchar_t *wide = (wchar_t *)malloc(((size_t)wide_length + 1) * sizeof(wchar_t));
+        if (wide == NULL) return -1;
+        if (wide_length != 0 && MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text, (int)length, wide, wide_length) == 0) {
+            free(wide);
+            return -1;
+        }
+        int written = 0;
+        while (written < wide_length) {
+            DWORD chunk_written = 0;
+            DWORD remaining = (DWORD)(wide_length - written);
+            if (!WriteConsoleW(output, wide + written, remaining, &chunk_written, NULL) || chunk_written == 0) {
+                free(wide);
+                return -1;
+            }
+            written += (int)chunk_written;
+        }
+        free(wide);
+        return 0;
+    }
+#endif
+    return fwrite(text, 1, length, stream) == length ? 0 : -1;
+}
+
 static int cs_write_styled(FILE *stream, const char *text) {
     static const struct { const char *tag; const char *ansi; } tags[] = {
         {"<bold>", "\x1b[1m"}, {"<b>", "\x1b[1m"},
@@ -147,71 +240,73 @@ static int cs_write_styled(FILE *stream, const char *text) {
         {"<strikethrough>", "\x1b[9m"}, {"<st>", "\x1b[9m"},
         {"</strikethrough>", "\x1b[29m"}, {"</st>", "\x1b[29m"}
     };
+    const char *segment = text;
     while (*text != '\0') {
-        int matched = 0;
+        const char *ansi = NULL;
+        const char *end = NULL;
+        char colour[40];
         if (*text == '<') {
             if (text[1] == '/' && text[2] == '#') {
                 int background = text[3] == '#';
-                const char *end = strchr(text + (background ? 4 : 3), '>');
+                end = strchr(text + (background ? 4 : 3), '>');
                 if (end != NULL) {
                     const char *digits = text + (background ? 4 : 3);
                     int valid = 1;
                     for (const char *cursor = digits; cursor < end; cursor++) {
                         if (!isxdigit((unsigned char)*cursor)) valid = 0;
                     }
-                    if (valid) {
-                        if (fputs(background ? "\x1b[49m" : "\x1b[39m", stream) == EOF) return -1;
-                        text = end + 1;
-                        matched = 1;
-                    }
+                    if (valid) ansi = background ? "\x1b[49m" : "\x1b[39m";
+                    else end = NULL;
                 }
             }
-            if (!matched && text[1] == '#') {
+            if (ansi == NULL && text[1] == '#') {
                 int background = text[2] == '#';
                 const char *digits = text + (background ? 3 : 2);
-                const char *end = strchr(digits, '>');
+                end = strchr(digits, '>');
                 if (end != NULL && end - digits == 6) {
                     int valid = 1;
                     for (int index = 0; index < 6; index++) {
                         if (!isxdigit((unsigned char)digits[index])) valid = 0;
                     }
                     if (valid) {
-                        char colour[40];
-                        unsigned int red = 0, green = 0, blue = 0;
                         char component[3] = {digits[0], digits[1], '\0'};
-                        red = (unsigned int)strtoul(component, NULL, 16);
+                        unsigned int red = (unsigned int)strtoul(component, NULL, 16);
                         component[0] = digits[2]; component[1] = digits[3];
-                        green = (unsigned int)strtoul(component, NULL, 16);
+                        unsigned int green = (unsigned int)strtoul(component, NULL, 16);
                         component[0] = digits[4]; component[1] = digits[5];
-                        blue = (unsigned int)strtoul(component, NULL, 16);
+                        unsigned int blue = (unsigned int)strtoul(component, NULL, 16);
                         snprintf(colour, sizeof(colour), "\x1b[%d;2;%u;%u;%um", background ? 48 : 38, red, green, blue);
-                        if (fputs(colour, stream) == EOF) return -1;
-                        text = end + 1;
-                        matched = 1;
+                        ansi = colour;
+                    } else end = NULL;
+                } else end = NULL;
+            }
+            if (ansi == NULL) {
+                for (size_t index = 0; index < sizeof(tags) / sizeof(tags[0]); index++) {
+                    size_t tag_length = strlen(tags[index].tag);
+                    if (strncmp(text, tags[index].tag, tag_length) == 0) {
+                        ansi = tags[index].ansi;
+                        end = text + tag_length - 1;
+                        break;
                     }
                 }
             }
-            for (size_t index = 0; !matched && index < sizeof(tags) / sizeof(tags[0]); index++) {
-                size_t length = strlen(tags[index].tag);
-                if (strncmp(text, tags[index].tag, length) == 0) {
-                    if (fputs(tags[index].ansi, stream) == EOF) return -1;
-                    text += length;
-                    matched = 1;
-                    break;
-                }
-            }
         }
-        if (!matched) {
-            if (fputc((unsigned char)*text, stream) == EOF) return -1;
+        if (ansi != NULL && end != NULL) {
+            if (cs_write_bytes(stream, segment, (size_t)(text - segment)) != 0 ||
+                cs_write_bytes(stream, ansi, strlen(ansi)) != 0) return -1;
+            text = end + 1;
+            segment = text;
+        } else {
             text++;
         }
     }
+    if (cs_write_bytes(stream, segment, (size_t)(text - segment)) != 0) return -1;
     return ferror(stream) ? -1 : 0;
 }
 
 int32_t cs_print(const char *text) {
     if (cs_write_styled(stdout, text) != 0) return -1;
-    return fputc('\n', stdout) == EOF ? -1 : 0;
+    return cs_write_bytes(stdout, "\n", 1);
 }
 
 int32_t cs_stdout_write(const char *text) {

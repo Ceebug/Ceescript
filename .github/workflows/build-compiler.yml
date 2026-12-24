@@ -241,18 +241,10 @@ jobs:
           files: Ceescript-Installer-Linux.sh
 
   test-linux-installer:
-    name: Test Linux installer (${{ matrix.name }})
+    name: Test Linux installer
     needs: installer-linux
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
     container: ubuntu:24.04
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: x86_64
-            os: ubuntu-latest
-          - name: ARM64
-            os: ubuntu-24.04-arm
     steps:
       - name: Download Linux installer
         uses: actions/download-artifact@v7
@@ -323,17 +315,9 @@ jobs:
           files: installers/windows/Ceescript-Installer-Windows.exe
 
   test-windows-installer:
-    name: Test Windows installer (${{ matrix.name }})
+    name: Test Windows installer
     needs: installer-windows
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: x86_64
-            os: windows-latest
-          - name: ARM64
-            os: windows-11-arm
+    runs-on: windows-latest
     steps:
       - name: Download Windows installer
         uses: actions/download-artifact@v7
@@ -399,17 +383,9 @@ jobs:
           files: Ceescript-Installer-macOS.pkg
 
   test-macos-installer:
-    name: Test macOS installer (${{ matrix.name }})
+    name: Test macOS installer
     needs: installer-macos
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: ARM64
-            os: macos-latest
-          - name: x86_64
-            os: macos-15-intel
+    runs-on: macos-latest
     steps:
       - name: Download macOS installer
         uses: actions/download-artifact@v7

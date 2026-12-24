@@ -27,7 +27,7 @@ use cranelift_object::{ObjectBuilder, ObjectModule};
 
 fn main() {
     if let Err(error) = run() {
-        eprintln!("\x1b[31mCeescript compiler error: {error}\x1b[0m");
+        eprintln!("\x1b[31mCSC compiler error: {error}\x1b[0m");
         std::process::exit(1);
     }
 }
@@ -125,7 +125,7 @@ fn run() -> Result<(), String> {
     {
         let _ = (input, output, opt_level, metadata);
         return Err(
-            "Compiling Ceescript applications for Windows ARM64 is not supported yet.".into(),
+            "Compiling CSC applications for Windows ARM64 is not supported yet.".into(),
         );
     }
 
@@ -288,7 +288,7 @@ fn write_application_metadata(output: &Path, metadata: &AppMetadata) -> Result<(
         output
             .file_stem()
             .and_then(|s| s.to_str())
-            .unwrap_or("Ceescript application")
+            .unwrap_or("CSC application")
     });
     let icon_value = if let Some(icon) = &metadata.icon {
         let icon = icon
@@ -355,7 +355,7 @@ fn compile_windows_resources(output: &Path, metadata: &AppMetadata) -> Result<Pa
     {
         let version = metadata.version.as_deref().unwrap_or("1.0.0.0");
         let numeric_version = windows_numeric_version(version);
-        let app_name = metadata.name.as_deref().unwrap_or("Ceescript application");
+        let app_name = metadata.name.as_deref().unwrap_or("CSC application");
         let description = metadata.description.as_deref().unwrap_or(app_name);
         let author = metadata.author.as_deref().unwrap_or("");
         rc.push_str(&format!(
@@ -466,7 +466,7 @@ fn write_application_metadata(bundle: &Path, metadata: &AppMetadata) -> Result<(
     );
 if let Some(version) = &metadata.version {
         let numeric_version = macos_numeric_version(version);
-        plist.push_str(&format!(" <key>CFBundleShortVersionString</key><string>{numeric_version}</string>\n <key>CFBundleVersion</key><string>{numeric_version}</string>\n <key>CeescriptApplicationVersion</key><string>{}</string>\n", plist_escape(version)));
+        plist.push_str(&format!(" <key>CFBundleShortVersionString</key><string>{numeric_version}</string>\n <key>CFBundleVersion</key><string>{numeric_version}</string>\n <key>CSCApplicationVersion</key><string>{}</string>\n", plist_escape(version)));
     }
     if let Some(description) = &metadata.description {
         plist.push_str(&format!(
@@ -476,7 +476,7 @@ if let Some(version) = &metadata.version {
     }
     if let Some(author) = &metadata.author {
         plist.push_str(&format!(
-            " <key>CeescriptApplicationAuthor</key><string>{}</string>\n",
+            " <key>CSCApplicationAuthor</key><string>{}</string>\n",
             plist_escape(author)
         ));
     }
@@ -542,11 +542,11 @@ fn bundle_identifier(name: &str) -> String {
         .collect::<String>();
     let slug = slug.trim_matches('-');
     if slug.is_empty() {
-        "com.ceescript.application".to_owned()
+        "dev.ceebug.csc".to_owned()
     } else if slug.as_bytes()[0].is_ascii_alphabetic() {
-        format!("com.ceescript.{slug}")
+        format!("dev.ceebug.csc.{slug}")
     } else {
-        format!("com.ceescript.app-{slug}")
+        format!("dev.ceebug.csc-{slug}")
     }
 }
 
@@ -3720,8 +3720,8 @@ StreamKind::Stderr => stderr_write_id,
 }
 
 fn compile_runtime_support(object: &Path) -> Result<(PathBuf, PathBuf), String> {
-    let source_path = object.with_extension("ceescript-runtime.c");
-    let runtime_object = object.with_extension("ceescript-runtime.o");
+    let source_path = object.with_extension("csc-runtime.c");
+    let runtime_object = object.with_extension("csc-runtime.o");
     fs::write(&source_path, include_str!("runtime.c"))
         .map_err(|e| format!("Could not write native runtime support source: {e}"))?;
     let compiler = "clang";

@@ -1,4 +1,4 @@
-# Ceescript installers
+# CSC installers
 
 The compiler build workflow has three independent operating-system build matrices:
 

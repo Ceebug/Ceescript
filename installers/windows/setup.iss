@@ -4,11 +4,12 @@
 
 [Setup]
 AppId={{C9E1F5E4-91D2-4A5D-A7F7-2D9B8C6E5F10}
-AppName=Ceescript
+AppName=CSC
 AppVersion={#AppVersion}
+AppVerName=CSC {#AppVersion}
 AppPublisher=Ceebug
 DefaultDirName={localappdata}\Programs\CSC
-DefaultGroupName=Ceescript
+DefaultGroupName=CSC
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64 arm64
 ArchitecturesInstallIn64BitMode=x64 arm64
@@ -42,7 +43,7 @@ begin
     else
       NewPath := ExistingPath + ';' + Directory;
     if not RegWriteStringValue(HKEY_CURRENT_USER, 'Environment', 'Path', NewPath) then
-      RaiseException('Could not add the Ceescript installation directory to the user PATH.');
+      RaiseException('Could not add the CSC installation directory to the user PATH.');
   end;
 end;
 
@@ -60,7 +61,7 @@ begin
       SourceCompiler := ExpandConstant('{app}\payload\csc-windows-x86_64.exe');
 
     if not FileCopy(SourceCompiler, ExpandConstant('{app}\csc.exe'), False) then
-      RaiseException('Could not install the Ceescript compiler for this architecture.');
+      RaiseException('Could not install the CSC compiler for this architecture.');
 
     PowerShell := ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe');
     Parameters := '-NoProfile -ExecutionPolicy Bypass -File "' +

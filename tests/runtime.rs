@@ -1499,6 +1499,6 @@ print isEven(stringToNumber(args.get(0)));
 "#);
     let output = Command::new(&executable).arg("8").output().unwrap();
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    assert_eq!(stdout_text(&output), "true\\n");
+    assert_eq!(stdout_text(&output), "true\n");
     fs::remove_dir_all(directory).unwrap();
 }

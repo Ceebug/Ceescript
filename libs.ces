@@ -1,0 +1,142 @@
+# Ceescript - Default libs (These ones are ones that can be coded in ceescript but are nice to have, unlike ones that are like interacting with the os, which are part of the compiler to implement.) #
+# Ceescript Default Hex & Random Library #
+
+# Takes a hex value and returns it as an int #
+fn hexToNumber hex {
+    pvar i = 0;
+    pvar len = hex.length();
+    pvar total = 0;
+
+    # Skip optional # or 0x prefix #
+    if len >= 1 {
+        if hex.slice(0, 1) = "#" {
+            i = 1;
+        }
+    }
+    if len >= 2 {
+        pvar prefix = hex.slice(0, 2);
+        if prefix = "0x" | prefix = "0X" {
+            i = 2;
+        }
+    }
+
+    if i >= len {
+        error "Empty hex string in hexToNumber";
+    }
+
+    while i < len {
+        pvar ch = hex.slice(i, i + 1);
+        pvar digit = -1;
+
+        if ch = "0" { digit = 0; }
+        elif ch = "1" { digit = 1; }
+        elif ch = "2" { digit = 2; }
+        elif ch = "3" { digit = 3; }
+        elif ch = "4" { digit = 4; }
+        elif ch = "5" { digit = 5; }
+        elif ch = "6" { digit = 6; }
+        elif ch = "7" { digit = 7; }
+        elif ch = "8" { digit = 8; }
+        elif ch = "9" { digit = 9; }
+        elif ch = "a" | ch = "A" { digit = 10; }
+        elif ch = "b" | ch = "B" { digit = 11; }
+        elif ch = "c" | ch = "C" { digit = 12; }
+        elif ch = "d" | ch = "D" { digit = 13; }
+        elif ch = "e" | ch = "E" { digit = 14; }
+        elif ch = "f" | ch = "F" { digit = 15; }
+
+        if digit = -1 {
+            error "Invalid hex character in hexToNumber";
+        }
+
+        total = total * 16 + digit;
+        i++;
+    }
+
+    return total;
+    exit;
+}
+
+# takes an int and returns a hex value #
+fn numberToHex num {
+    if num = 0 {
+        return "0";
+        exit;
+    }
+
+    pvar n = num;
+    pvar result = "";
+    pvar chars = "0123456789abcdef";
+
+    while n > 0 {
+        pvar rem = n % 16;
+        pvar ch = chars.slice(rem, rem + 1);
+        result = "(ch)(result)";
+        n = (n - rem) / 16;
+    }
+
+    return result;
+    exit;
+}
+
+# returns a random integer with a min and max #
+fn randomInt min max {
+    if min > max {
+        error "min cannot be greater than max in randomInt";
+    }
+    pvar hex = random.secure(4);
+    pvar val = hexToNumber(hex);
+    pvar range = max - min + 1;
+    pvar result = (val % range) + min;
+    return result;
+    exit;
+}
+
+pvar _lowerChars = "abcdefghijklmnopqrstuvwxyz";
+pvar _upperChars = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+
+# converts a string to lowercase #
+fn toLowerCase str {
+    pvar result = "";
+    pvar i = 0;
+    pvar len = str.length();
+
+    while i < len {
+        pvar ch = str.slice(i, i + 1);
+        pvar idx = _upperChars.indexOf(ch);
+        if idx >= 0 {
+            ch = _lowerChars.slice(idx, idx + 1);
+        }
+        result = "(result)(ch)";
+        i++;
+    }
+
+    return result;
+    exit;
+}
+
+# converts a string to upper case #
+fn toUpperCase str {
+    pvar result = "";
+    pvar i = 0;
+    pvar len = str.length();
+
+    while i < len {
+        pvar ch = str.slice(i, i + 1);
+        pvar idx = _lowerChars.indexOf(ch);
+        if idx >= 0 {
+            ch = _upperChars.slice(idx, idx + 1);
+        }
+        result = "(result)(ch)";
+        i++;
+    }
+
+    return result;
+    exit;
+}
+
+toLower = toLowerCase;
+toUpper = toUpperCase;
+intToHex = numberToHex;
+hexToInt = hexToNumber;
+randomNumber = randomInt;

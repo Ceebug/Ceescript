@@ -1,4 +1,4 @@
-name: Build Ceescript Compilers and Installers
+name: Build CSC Compilers and Installers
 
 on:
   push:
@@ -250,7 +250,7 @@ jobs:
         uses: actions/download-artifact@v8
         with:
           name: CSC-Installer-Linux.sh
-      - name: Install and verify Ceescript and Clang
+      - name: Install and verify CSC and Clang
         shell: bash
         run: |
           set -euo pipefail
@@ -323,13 +323,13 @@ jobs:
         uses: actions/download-artifact@v8
         with:
           name: CSC-Installer-Windows.exe
-      - name: Install and verify Ceescript and Clang
+      - name: Install and verify CSC and Clang
         shell: pwsh
         run: |
           $installer = Join-Path $PWD 'CSC-Installer-Windows.exe'
           $process = Start-Process -FilePath $installer -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-' -Wait -PassThru
           if ($process.ExitCode -ne 0) { throw "The installer exited with code $($process.ExitCode)." }
-          $installDirectory = Join-Path $env:LOCALAPPDATA 'Programs\Ceescript'
+          $installDirectory = Join-Path $env:LOCALAPPDATA 'Programs\CSC'
           $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
           $env:Path = "$installDirectory;$userPath;$env:Path"
           & csc --version
@@ -365,8 +365,8 @@ jobs:
           set -euo pipefail
           version="$(sed -n 's/^version = "\([^"]*\)".*/\1/p' Cargo.toml | head -n 1)"
           mkdir -p pkgroot/usr/local/lib/CSC
-          cp payload/arm64/csc-macos-arm64 pkgroot/usr/local/lib/ceescript/csc-arm64
-          cp payload/x86_64/csc-macos-x86_64 pkgroot/usr/local/lib/ceescript/csc-x86_64
+          cp payload/arm64/csc-macos-arm64 pkgroot/usr/local/lib/CSC/csc-arm64
+          cp payload/x86_64/csc-macos-x86_64 pkgroot/usr/local/lib/CSC/csc-x86_64
           chmod +x installers/macos/postinstall
           pkgbuild --root pkgroot --scripts installers/macos --identifier dev.ceebug.csc --version "$version" --install-location / CSC-Installer-macOS.pkg
           test -s CSC-Installer-macOS.pkg
@@ -392,7 +392,7 @@ jobs:
         uses: actions/download-artifact@v8
         with:
           name: CSC-Installer-macOS.pkg
-      - name: Install and verify Ceescript and Clang
+      - name: Install and verify CSC and Clang
         shell: bash
         run: |
           set -euo pipefail

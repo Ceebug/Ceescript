@@ -2,7 +2,7 @@
 set -eu
 
 fail() {
-    printf 'Ceescript installer: %s\n' "$*" >&2
+    printf 'CSC installer: %s\n' "$*" >&2
     exit 1
 }
 
@@ -60,12 +60,12 @@ for profile in "$HOME/.profile" "$HOME/.bashrc" "$HOME/.zshrc"; do
     fi
 done
 
-printf '\nCeescript was installed to %s/csc\n' "$install_directory"
+printf '\nCSC was installed to %s/csc\n' "$install_directory"
 printf 'Open a new terminal, or run: export PATH="$HOME/.local/bin:$PATH"\n'
 printf 'Verify with: csc --version\n'
 printf 'Clang: '
 clang --version | head -n 1
-printf 'Ceescript: '
+printf 'CSC: '
 "$install_directory/csc" --version
 
 exit 0

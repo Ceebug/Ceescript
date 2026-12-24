@@ -353,7 +353,21 @@ int32_t cs_udp_send(intptr_t handle, const char *text, const char *host, uint32_
     size_t length = strlen(text);
     int status = -1;
     for (struct addrinfo *address = addresses; address != NULL; address = address->ai_next) {
-        int result = sendto((SOCKET)handle, text, (int)length, 0, address->ai_addr, (int)address->ai_addrlen);
+        struct sockaddr_in6 mapped_address;
+        const struct sockaddr *destination = address->ai_addr;
+        int destination_length = (int)address->ai_addrlen;
+        if (address->ai_family == AF_INET) {
+            const struct sockaddr_in *ipv4 = (const struct sockaddr_in *)address->ai_addr;
+            ZeroMemory(&mapped_address, sizeof(mapped_address));
+            mapped_address.sin6_family = AF_INET6;
+            mapped_address.sin6_port = ipv4->sin_port;
+            mapped_address.sin6_addr.s6_addr[10] = 0xff;
+            mapped_address.sin6_addr.s6_addr[11] = 0xff;
+            memcpy(&mapped_address.sin6_addr.s6_addr[12], &ipv4->sin_addr, sizeof(ipv4->sin_addr));
+            destination = (const struct sockaddr *)&mapped_address;
+            destination_length = (int)sizeof(mapped_address);
+        }
+        int result = sendto((SOCKET)handle, text, (int)length, 0, destination, destination_length);
         if (result >= 0 && (size_t)result == length) {
             status = 0;
             break;
@@ -508,7 +522,21 @@ int32_t cs_udp_send(intptr_t handle, const char *text, const char *host, uint32_
     size_t length = strlen(text);
     int status = -1;
     for (struct addrinfo *address = addresses; address != NULL; address = address->ai_next) {
-        ssize_t result = sendto((int)handle, text, length, 0, address->ai_addr, address->ai_addrlen);
+        struct sockaddr_in6 mapped_address;
+        const struct sockaddr *destination = address->ai_addr;
+        socklen_t destination_length = (socklen_t)address->ai_addrlen;
+        if (address->ai_family == AF_INET) {
+            const struct sockaddr_in *ipv4 = (const struct sockaddr_in *)address->ai_addr;
+            memset(&mapped_address, 0, sizeof(mapped_address));
+            mapped_address.sin6_family = AF_INET6;
+            mapped_address.sin6_port = ipv4->sin_port;
+            mapped_address.sin6_addr.s6_addr[10] = 0xff;
+            mapped_address.sin6_addr.s6_addr[11] = 0xff;
+            memcpy(&mapped_address.sin6_addr.s6_addr[12], &ipv4->sin_addr, sizeof(ipv4->sin_addr));
+            destination = (const struct sockaddr *)&mapped_address;
+            destination_length = (socklen_t)sizeof(mapped_address);
+        }
+        ssize_t result = sendto((int)handle, text, length, 0, destination, destination_length);
         if (result >= 0 && (size_t)result == length) {
             status = 0;
             break;

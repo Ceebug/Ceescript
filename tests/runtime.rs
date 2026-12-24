@@ -1474,3 +1474,31 @@ fn udp_sockets_support_ipv6_loopback() {
     server_thread.join().unwrap();
     fs::remove_dir_all(directory).unwrap();
 }
+
+#[test]
+fn mutually_recursive_user_functions_execute_with_runtime_arguments() {
+    let directory = temporary_directory("runtime-mutually-recursive-functions");
+    let executable = compile(&directory, r#"
+fn isEven n {
+    if n <= 0 {
+        return true;
+    } else {
+        return isOdd(n - 1);
+    }
+    exit;
+}
+fn isOdd n {
+    if n <= 0 {
+        return false;
+    } else {
+        return isEven(n - 1);
+    }
+    exit;
+}
+print isEven(stringToNumber(args.get(0)));
+"#);
+    let output = Command::new(&executable).arg("8").output().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(stdout_text(&output), "true\\n");
+    fs::remove_dir_all(directory).unwrap();
+}

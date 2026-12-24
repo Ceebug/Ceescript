@@ -3779,12 +3779,12 @@ fn usage() -> String {
         "Options:\n",
         "  -o, --output <path>          Set executable output path\n",
         "  --opt-level <0|1|2|3>        Set optimization level (default: 2)\n",
-        "  --target <triple>            Select a target (host-only in this version)\n",
         "  --app-name <name>            Set application name\n",
         "  --app-version <version>      Set application version metadata\n",
         "  --app-description <text>     Set application description metadata\n",
         "  --app-author <name>          Set application author metadata\n",
         "  --icon <path>                Set application icon\n",
+        "  --version                    Show the compiler version\n",
         "  -h, --help                   Show this help\n",
         "Linux creates a .desktop entry; Windows embeds .ico and version resources; macOS creates a .app bundle with an .icns icon.\n",
         "Build the compiler for this host OS with: cargo build --release\n"

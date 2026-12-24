@@ -1,8 +1,11 @@
 use std::{
-    env, fs,
+    env,
     process::Command,
     time::{SystemTime, UNIX_EPOCH},
 };
+
+#[cfg(not(all(windows, target_arch = "aarch64")))]
+use std::fs;
 
 #[test]
 fn comprehensive_source_file_compiles_without_running_it() {

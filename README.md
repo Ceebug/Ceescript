@@ -34,7 +34,7 @@ Download and run the installer for your operating system from the [latest Ceescr
 
 - **Windows:** [Ceescript-Installer-Windows.exe](https://github.com/Ceebug/Ceescript/releases/latest/download/Ceescript-Installer-Windows.exe)
 - **macOS:** [Ceescript-Installer-macOS.pkg](https://github.com/Ceebug/Ceescript/releases/latest/download/Ceescript-Installer-macOS.pkg)
-- **Linux:** [Ceescript-Installer-Linux.sh](https://github.com/Ceebug/Ceescript/releases/latest/download/Ceescript-Installer-Linux.sh)
+- **Linux:** [Ceescript-Installer-Linux.sh](https://github.com/Ceebug/Ceescript/releases/latest/download/Ceescript-Installer-Linux.sh) — run it with `sh Ceescript-Installer-Linux.sh`.
 
 Each installer detects whether the machine is x86_64 or ARM64 and installs the matching compiler bundled inside the installer. No architecture selection or separate compiler download is needed.
 

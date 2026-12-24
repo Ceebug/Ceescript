@@ -63,7 +63,7 @@ fn run() -> Result<(), String> {
                     args.next().ok_or("Expected a path after --output")?,
                 ));
             }
-            "--opt-level" => {
+            "-ol" | "--opt-level" => {
                 opt_level = args
                     .next()
                     .ok_or("Expected 0, 1, 2, or 3 after --opt-level")?;
@@ -3777,7 +3777,7 @@ fn usage() -> String {
         "Usage: csc <source.ces> [options]\n",
         "Options:\n",
         "  -o, --output <path>          Set executable output path\n",
-        "  --opt-level <0|1|2|3>        Set optimization level (default: 2)\n",
+        "  -ol, --opt-level <0|1|2|3>  Set optimization level (default: 2)\n",
         "  --app-name <name>            Set application name\n",
         "  --app-version <version>      Set application version metadata\n",
         "  --app-description <text>     Set application description metadata\n",

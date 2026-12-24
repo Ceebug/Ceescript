@@ -117,9 +117,14 @@ jobs:
                         Microsoft.VisualStudio.Component.VC.Tools.ARM64 `
               -property installationPath
             if (-not $vsPath) { throw 'Visual Studio with Clang and ARM64 C++ tools was not found.' }
-            $clangBin = Join-Path $vsPath 'VC\Tools\Llvm\bin'
-            $clang = Join-Path $clangBin 'clang.exe'
-            if (-not (Test-Path $clang)) { throw "Visual Studio Clang was not found at '$clang'." }
+            $llvmRoot = Join-Path $vsPath 'VC\Tools\Llvm'
+            $clangCandidates = Get-ChildItem -Path $llvmRoot -Filter clang.exe -File -Recurse
+            $clang = $clangCandidates |
+              Where-Object { $_.FullName -match '\\arm64\\bin\\clang\.exe$' } |
+              Select-Object -First 1
+            if (-not $clang) { $clang = $clangCandidates | Select-Object -First 1 }
+            if (-not $clang) { throw "Visual Studio clang.exe was not found under '$llvmRoot'." }
+            $clangBin = $clang.Directory.FullName
             $clangBin | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
             & $clang --version
             $headerCheck = Join-Path $env:RUNNER_TEMP 'check-arm64-msvc-headers.c'

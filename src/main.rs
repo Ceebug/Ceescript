@@ -1950,8 +1950,8 @@ fn evaluate(
             for (key, value) in &previous_private_variables {
                 if matches!(value, Value::RuntimeString(_) | Value::RuntimeNumber(_) | Value::RuntimeBoolean(_)) {
                     let temporary = format!("\0function_frame:{frame_id}:private:{key}");
-                    store_runtime_value(value.clone(), &temporary, file_actions)?;
-                    saved_private_slots.push((key.clone(), temporary, value.clone()));
+                    store_runtime_value((*value).clone(), &temporary, file_actions)?;
+                    saved_private_slots.push((key.clone(), temporary, (*value).clone()));
                 }
             }
 
@@ -1966,8 +1966,8 @@ fn evaluate(
                 if let Some(value) = previous.as_ref() {
                     if matches!(value, Value::RuntimeString(_) | Value::RuntimeNumber(_) | Value::RuntimeBoolean(_)) {
                         let temporary = format!("\0function_frame:{frame_id}:parameter:{index}");
-                        store_runtime_value(value.clone(), &temporary, file_actions)?;
-                        saved_parameter_slots.push((parameter.clone(), temporary, value.clone()));
+                        store_runtime_value((*value).clone(), &temporary, file_actions)?;
+                        saved_parameter_slots.push((parameter.clone(), temporary, (*value).clone()));
                     }
                 }
                 previous_parameters.push((parameter.clone(), previous, was_constant));

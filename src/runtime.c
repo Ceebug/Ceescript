@@ -21,6 +21,13 @@
 #endif
 
 #ifdef _WIN32
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#include <windows.h>
+#include <bcrypt.h>
+#include <bluetoothapis.h>
+
+#ifdef _WIN32
 void cs_init_unicode_console(void) {
     SetConsoleCP(CP_UTF8);
     SetConsoleOutputCP(CP_UTF8);
@@ -29,12 +36,6 @@ void cs_init_unicode_console(void) {
 void cs_init_unicode_console(void) {}
 #endif
 
-#ifdef _WIN32
-#include <winsock2.h>
-#include <ws2tcpip.h>
-#include <windows.h>
-#include <bcrypt.h>
-#include <bluetoothapis.h>
 #else
 #include <errno.h>
 #include <fcntl.h>

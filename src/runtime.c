@@ -21,6 +21,7 @@
 #include <conio.h>
 #include <io.h>
 #include <windows.h>
+#include <shellapi.h>
 #define cs_isatty(fd) _isatty(fd)
 #define cs_stdout_fd() _fileno(stdout)
 #define cs_stderr_fd() _fileno(stderr)
@@ -428,6 +429,44 @@ static wchar_t *cs_utf8_to_wide(const char *text) {
     return result;
 }
 
+#ifdef _WIN32
+static char **cs_utf8_arguments = NULL;
+static int cs_utf8_argument_count = 0;
+static int cs_utf8_arguments_initialized = 0;
+
+static int cs_initialize_utf8_arguments(void) {
+    if (cs_utf8_arguments_initialized) return cs_utf8_arguments != NULL ? 0 : -1;
+    cs_utf8_arguments_initialized = 1;
+    int count = 0;
+    LPWSTR *wide_arguments = CommandLineToArgvW(GetCommandLineW(), &count);
+    if (wide_arguments == NULL || count <= 0) {
+        if (wide_arguments != NULL) LocalFree(wide_arguments);
+        return -1;
+    }
+    char **arguments = (char **)calloc((size_t)count, sizeof(char *));
+    if (arguments == NULL) {
+        LocalFree(wide_arguments);
+        return -1;
+    }
+    for (int index = 0; index < count; index++) {
+        int length = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide_arguments[index], -1, NULL, 0, NULL, NULL);
+        if (length <= 0) goto failed;
+        arguments[index] = (char *)malloc((size_t)length);
+        if (arguments[index] == NULL || WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide_arguments[index], -1, arguments[index], length, NULL, NULL) <= 0) goto failed;
+    }
+    LocalFree(wide_arguments);
+    cs_utf8_arguments = arguments;
+    cs_utf8_argument_count = count;
+    return 0;
+
+failed:
+    for (int index = 0; index < count; index++) free(arguments[index]);
+    free(arguments);
+    LocalFree(wide_arguments);
+    return -1;
+}
+#endif
+
 static int cs_wide_append(wchar_t **buffer, size_t *length, size_t *capacity, wchar_t value) {
     if (*length + 2 > *capacity) {
         size_t next = *capacity == 0 ? 128 : *capacity * 2;
@@ -692,6 +731,18 @@ int32_t cs_process_kill(intptr_t handle) {
 }
 #endif
 
+
+const char *cs_argument_at(int argc, char **argv, int32_t index) {
+#ifdef _WIN32
+    (void)argc;
+    (void)argv;
+    if (index < 0 || cs_initialize_utf8_arguments() != 0 || index + 1 >= cs_utf8_argument_count) return NULL;
+    return cs_utf8_arguments[index + 1];
+#else
+    if (index < 0 || index + 1 >= argc || argv == NULL) return NULL;
+    return argv[index + 1];
+#endif
+}
 
 static char *cs_duplicate_text(const char *text) {
     size_t length = strlen(text);

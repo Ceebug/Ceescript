@@ -12,7 +12,7 @@ case "$(uname -m)" in
     *) fail "Unsupported Linux architecture: $(uname -m)" ;;
 esac
 
-payload_line="$(awk '/^__PAYLOAD_BELOW__$/ { print NR + 1; exit }' "$0")"
+payload_line="$(awk '/^#__PAYLOAD_BELOW__$/ { print NR + 1; exit }' "$0")"
 [ -n "$payload_line" ] || fail "Embedded compiler payload is missing."
 
 temporary_directory="$(mktemp -d)"
@@ -68,4 +68,4 @@ clang --version | head -n 1
 printf 'Ceescript: '
 "$install_directory/csc" --version
 
-__PAYLOAD_BELOW__
+#__PAYLOAD_BELOW__

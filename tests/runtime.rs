@@ -114,6 +114,40 @@ fn runtime_file_read_and_returned_strings_work_after_compilation() {
 }
 
 #[test]
+fn file_list_returns_immediate_directory_entry_names() {
+    let directory = temporary_directory("file-list");
+    fs::write(directory.join("alpha.txt"), "alpha").unwrap();
+    fs::write(directory.join("zeta space.txt"), "zeta").unwrap();
+    fs::write(directory.join("é.txt"), "unicode").unwrap();
+    fs::create_dir(directory.join("nested-folder")).unwrap();
+
+    let executable = compile(&directory, "entries = file.list(\".\"); print entries;");
+    let result = Command::new(&executable).current_dir(&directory).output().unwrap();
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    let mut entries: Vec<_> = stdout_text(&result).lines().map(str::to_owned).collect();
+    entries.sort();
+    let executable_name = if cfg!(windows) { "program.exe" } else { "program" };
+    let mut expected = vec!["alpha.txt", "nested-folder", "program.ces", "zeta space.txt", "é.txt"];
+    expected.push(executable_name);
+    expected.sort();
+    assert_eq!(entries, expected);
+
+    let missing_executable = compile(&directory, "print file.list(\"missing-directory\");");
+    let missing_result = Command::new(&missing_executable).current_dir(&directory).output().unwrap();
+    assert!(!missing_result.status.success());
+
+    let empty = temporary_directory("file-list-empty");
+    fs::create_dir(empty.join("empty")).unwrap();
+    let empty_executable = compile(&empty, "print file.list(\"empty\");");
+    let empty_result = Command::new(&empty_executable).current_dir(&empty).output().unwrap();
+    assert!(empty_result.status.success());
+    assert_eq!(stdout_text(&empty_result), "\n");
+
+    fs::remove_dir_all(directory).unwrap();
+    fs::remove_dir_all(empty).unwrap();
+}
+
+#[test]
 fn environment_and_command_line_strings_are_runtime_values() {
     let directory = temporary_directory("runtime-values");
     let executable = compile(

@@ -1,0 +1,51 @@
+name: Language feature request
+description: Suggest an addition or change to the Ceescript language.
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use this form for proposed additions or changes to the **Ceescript language itself** (syntax, keywords, operators, built-in functions, types, or language behaviour).
+
+        If something that is already documented does not work correctly in the compiler, use the **csc bug report** form instead.
+  - type: textarea
+    id: summary
+    attributes:
+      label: What would you like to add?
+      description: Describe the language feature or change.
+      placeholder: A concise description of the proposed feature.
+    validations:
+      required: true
+  - type: textarea
+    id: motivation
+    attributes:
+      label: Why should Ceescript have this?
+      description: What problem would this solve, or what would it make easier?
+    validations:
+      required: true
+  - type: textarea
+    id: examples
+    attributes:
+      label: Example syntax or usage
+      description: Show how you imagine this working. Pseudocode is fine.
+      render: text
+      placeholder: |
+        # Example of the proposed syntax
+        ...
+    validations:
+      required: false
+  - type: textarea
+    id: behaviour
+    attributes:
+      label: Expected behaviour
+      description: Explain how the feature should behave, including any important edge cases.
+    validations:
+      required: false
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Have you considered another syntax or approach?
+    validations:
+      required: false

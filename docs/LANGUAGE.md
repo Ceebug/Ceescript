@@ -168,7 +168,7 @@ print "<##202020>Text on a dark background";
 print "<#73a7ff>Blue text<##101820> on a dark background";
 ```
 
-The hexadecimal value specifies the colour. A later tag changes that colour again.
+The hexadecimal value specifies the colour. A later tag changes that colour again. Close a foreground colour with `</#>` or `</#hex>` to restore the terminal's default foreground (`ANSI 39`). Close a background colour with `</##>` or `</##hex>` to restore the default background (`ANSI 49`). The hexadecimal digits in a closing tag are optional and do not affect the reset colour.
 
 ### 5.4 Text style tags
 
@@ -187,7 +187,7 @@ print "<i>Italic</i> and <u>underlined</u>";
 print "<st>Deprecated</st> <b>Current</b>";
 ```
 
-The tags are converted to ANSI escape sequences when text is written to the terminal. They work with `print`, `stdout.write`, and `stderr.write`. Closing a tag disables only its corresponding style rather than resetting every active style.
+The tags are converted to ANSI escape sequences when text is written to the terminal. They work with `print`, `stdout.write`, and `stderr.write`. Closing a tag disables only its corresponding style rather than resetting every active style. Compiled applications register a terminal cleanup handler that restores terminal styling on normal process termination when the output stream is an interactive terminal.
 
 ## 6. Output and terminal display
 
@@ -750,14 +750,14 @@ print mode;
 
 ### 18.3 Command-line arguments
 
-`args.get(index)` returns a command-line argument as a string. The index is zero-based and excludes the executable name. If the requested argument was not supplied, the program exits with code `1`.
+`args.get(index)` returns a command-line argument as a UTF-8 string. The index is zero-based and excludes the executable name. If the requested argument was not supplied, the program exits with code `1`.
 
 ```ces
 filename = args.get(0);
 print filename;
 ```
 
-Runtime strings returned by `file.read`, `env.get`, `args.get`, `stdin.read`, `input`, and `listInput` can be printed or used as the contents passed to `file.write`. Runtime-string interpolation and comparisons are not supported yet. A runtime string can also be used as the executable path passed to `process.start`.
+Runtime strings returned by `file.read`, `env.get`, `args.get`, `stdin.read`, `input`, and `listInput` can be printed or used as the contents passed to `file.write`. Runtime-string interpolation, equality comparisons, and conversion with `stringToNumber` are not supported yet. A runtime string can also be used as the executable path passed to `process.start`. Text is represented as UTF-8; the runtime does not yet expose length-aware binary strings, so embedded NUL bytes are not supported by these string operations.
 
 ### 18.4 Process management
 
@@ -768,11 +768,11 @@ child = process.start("//usr//bin//tool");
 process.wait(child);
 ```
 
-The executable path may be a literal string or a runtime string such as the value returned by `args.get`. The initial implementation starts the executable without additional command-line arguments. `process.wait` blocks the current thread and does not expose the child's exit code yet. `process.kill` uses the operating system's process-termination facility. A process handle can only be passed to `process.wait` or `process.kill`.
+The executable path may be a literal string or a runtime string such as the value returned by `args.get`. Additional child-process arguments and returning the child's exit code from `process.wait` are not implemented yet. `process.wait` blocks the current thread. `process.kill` uses the operating system's process-termination facility. A process handle can only be passed to `process.wait` or `process.kill`.
 
 ### 18.5 Console streams
 
-`stdin.read()` reads one line from standard input, excluding the line ending, and returns it as a string. At end-of-input it returns an empty string. `stdout.write(text)` and `stderr.write(text)` write a string to the corresponding output stream without adding a newline.
+`stdin.read()` reads one line from standard input, excluding the line ending, and returns it as a UTF-8 string. At end-of-input it returns an empty string. `stdout.write(text)` and `stderr.write(text)` write a string to the corresponding output stream without adding a newline. Compiled applications initialize Windows console input/output code pages to UTF-8 and enable ANSI virtual-terminal processing when available. Terminal styling is restored at normal process exit when connected to a terminal.
 
 ```ces
 input = stdin.read();
@@ -808,7 +808,7 @@ print message;
 net.close(socket);
 ```
 
-The destination port must be from `1` to `65535`; the receive maximum must be from `1` to `65507`. UDP sockets currently use IPv4. UDP receive returns one datagram and truncates it if it exceeds the requested maximum. These initial functions are for text data; embedded NUL bytes and binary-safe buffers are not supported yet.
+The destination port must be from `1` to `65535`; the receive maximum must be from `1` to `65507`. UDP sockets use dual-stack IPv6 sockets where supported and resolve destinations using either IPv4 or IPv6, allowing IPv4 and IPv6 addresses. UDP receive returns one datagram and truncates it if it exceeds the requested maximum. These initial functions are for text data; embedded NUL bytes and binary-safe buffers are not supported yet.
 
 ### 18.8 Secure random data
 

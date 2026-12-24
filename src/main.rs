@@ -5,13 +5,24 @@ mod parser;
 unsafe extern "system" {
     fn SetConsoleCP(code_page: u32) -> i32;
     fn SetConsoleOutputCP(code_page: u32) -> i32;
+    fn GetStdHandle(handle: u32) -> *mut core::ffi::c_void;
+    fn GetConsoleMode(handle: *mut core::ffi::c_void, mode: *mut u32) -> i32;
+    fn SetConsoleMode(handle: *mut core::ffi::c_void, mode: u32) -> i32;
 }
 
 #[cfg(target_os = "windows")]
 fn enable_unicode_console() {
     unsafe {
+        const ENABLE_VIRTUAL_TERMINAL_PROCESSING: u32 = 0x0004;
         SetConsoleCP(65001);
         SetConsoleOutputCP(65001);
+        for id in [(-11i32) as u32, (-12i32) as u32] {
+            let handle = GetStdHandle(id);
+            let mut mode = 0;
+            if !handle.is_null() && GetConsoleMode(handle, &mut mode) != 0 {
+                let _ = SetConsoleMode(handle, mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING);
+            }
+        }
     }
 }
 
@@ -43,21 +54,29 @@ use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
 use cranelift_module::{FuncId, Linkage, Module, default_libcall_names};
 use cranelift_object::{ObjectBuilder, ObjectModule};
 
+fn reset_compiler_terminal() {
+    if io::stdout().is_terminal() { print!("\x1b[0m"); let _ = io::stdout().flush(); }
+    if io::stderr().is_terminal() { eprint!("\x1b[0m"); let _ = io::stderr().flush(); }
+}
+
 fn main() {
     enable_unicode_console();
     if let Err(error) = run() {
-        eprintln!("\x1b[31mCSC compiler error: {error}\x1b[0m");
+        eprintln!("\x1b[91mCeescript compiler error: {error}\x1b[0m");
+        reset_compiler_terminal();
         std::process::exit(1);
     }
+    reset_compiler_terminal();
 }
 
 fn run() -> Result<(), String> {
+    print_update_banner();
     let mut args = env::args().skip(1).peekable();
     if args.peek().is_none() {
         println!("{}", usage());
         return Ok(());
     }
-    if args.peek().is_some_and(|arg| (arg == "--version" || arg == "--v")) {
+    if args.peek().is_some_and(|arg| arg == "--version" || arg == "--v") {
         println!("CSC {}", env!("CARGO_PKG_VERSION"));
         return Ok(());
     }
@@ -3085,9 +3104,13 @@ let ftell_id = module
         let argv = builder.block_params(entry)[1];
         builder.seal_block(entry);
 
-        let unicode_console_ref =
-            module.declare_func_in_func(unicode_console_id, builder.func);
+        let unicode_console_ref = module.declare_func_in_func(unicode_console_id, builder.func);
         builder.ins().call(unicode_console_ref, &[]);
+        let runtime_init_signature = module.make_signature();
+        let runtime_init_id = module.declare_function("cs_runtime_initialize", Linkage::Import, &runtime_init_signature)
+            .map_err(|e| e.to_string())?;
+        let runtime_init_ref = module.declare_func_in_func(runtime_init_id, builder.func);
+        builder.ins().call(runtime_init_ref, &[]);
 
         let mut variables = HashMap::<String, Value>::new();
         let mut constants = HashSet::<String>::new();
@@ -3800,8 +3823,41 @@ fn link_object(
     Ok(())
 }
 
+fn release_version_is_newer(candidate: &str, current: &str) -> bool {
+    let numbers = |value: &str| -> Vec<u64> {
+        value.trim_start_matches('v').split('.')
+            .map(|part| part.chars().take_while(|ch| ch.is_ascii_digit()).collect::<String>().parse().unwrap_or(0))
+            .collect()
+    };
+    numbers(candidate) > numbers(current)
+}
+
+fn print_update_banner() {
+    let current = env!("CARGO_PKG_VERSION");
+    let latest = Command::new("curl")
+        .args(["--connect-timeout", "2", "--max-time", "4", "-fsSL", "https://api.github.com/repos/Ceebug/Ceescript/releases/latest"])
+        .output().ok().filter(|output| output.status.success())
+        .and_then(|output| String::from_utf8(output.stdout).ok())
+        .and_then(|body| {
+            let key = "\"tag_name\"";
+            let start = body.find(key)? + key.len();
+            let colon = body[start..].find(':')? + start;
+            let quote = body[colon + 1..].find('\"')? + colon + 1;
+            let end = body[quote + 1..].find('\"')? + quote + 1;
+            Some(body[quote + 1..end].to_owned())
+        });
+    let Some(latest) = latest.filter(|version| release_version_is_newer(version, current)) else { return; };
+    let lines = ["Update available!".to_owned(), format!("Current version: {current}"),
+        format!("New version: {latest}"), "Download: github.com/Ceebug/Ceescript/releases/latest".to_owned()];
+    let inner_width = lines.iter().map(|line| line.chars().count()).max().unwrap_or(0).max(40);
+    let border = "─".repeat(inner_width + 2);
+    println!("\x1b[38;2;230;201;14m╭{border}╮");
+    for line in lines { println!("│ \x1b[97m{line:<inner_width$}\x1b[38;2;230;201;14m │"); }
+    println!("╰{border}╯\x1b[0m");
+}
+
 fn usage() -> String {
-    concat!(
+    format!("\x1b[97m{}\x1b[0m", concat!(
         "Usage: csc <source.ces> [options]\n",
         "Options:\n",
         "  -o, --output <path>          Set executable output path\n",
@@ -3813,6 +3869,5 @@ fn usage() -> String {
         "  --i, --icon <path>           Set application icon\n",
         "  --v, --version                Show the compiler version\n",
         "  -h, --help                   Show this help\n"
-    )
-    .to_owned()
+    ))
 }

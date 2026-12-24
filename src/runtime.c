@@ -6,6 +6,7 @@
 #endif
 
 #include <stdint.h>
+#include <signal.h>
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
@@ -15,9 +16,11 @@
 #include <io.h>
 #define cs_isatty(fd) _isatty(fd)
 #define cs_stdout_fd() _fileno(stdout)
+#define cs_stderr_fd() _fileno(stderr)
 #else
 #define cs_isatty(fd) isatty(fd)
 #define cs_stdout_fd() STDOUT_FILENO
+#define cs_stderr_fd() STDERR_FILENO
 #endif
 
 #ifdef _WIN32
@@ -27,16 +30,18 @@
 #include <bcrypt.h>
 #include <bluetoothapis.h>
 
+#endif
+
 #ifdef _WIN32
 void cs_init_unicode_console(void) {
-    SetConsoleCP(CP_UTF8);
-    SetConsoleOutputCP(CP_UTF8);
+    (void)SetConsoleCP(65001);
+    (void)SetConsoleOutputCP(65001);
 }
 #else
 void cs_init_unicode_console(void) {}
 #endif
 
-#else
+#ifndef _WIN32
 #include <errno.h>
 #include <fcntl.h>
 #include <netdb.h>
@@ -56,6 +61,33 @@ void cs_init_unicode_console(void) {}
 #include <limits.h>
 #include <unistd.h>
 #endif
+
+static void cs_reset_terminal(void) {
+    static const char reset[] = "\x1b[0m";
+    if (cs_isatty(cs_stdout_fd())) {
+        (void)fwrite(reset, 1, sizeof(reset) - 1, stdout);
+        (void)fflush(stdout);
+    }
+    if (cs_isatty(cs_stderr_fd())) {
+        (void)fwrite(reset, 1, sizeof(reset) - 1, stderr);
+        (void)fflush(stderr);
+    }
+}
+
+void cs_runtime_initialize(void) {
+#ifdef _WIN32
+    (void)SetConsoleCP(65001);
+    (void)SetConsoleOutputCP(65001);
+    HANDLE handles[] = { GetStdHandle(STD_OUTPUT_HANDLE), GetStdHandle(STD_ERROR_HANDLE) };
+    for (size_t index = 0; index < sizeof(handles) / sizeof(handles[0]); index++) {
+        DWORD mode = 0;
+        if (handles[index] != INVALID_HANDLE_VALUE && GetConsoleMode(handles[index], &mode)) {
+            (void)SetConsoleMode(handles[index], mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING);
+        }
+    }
+#endif
+    (void)atexit(cs_reset_terminal);
+}
 
 char *cs_stdin_read(void) {
     size_t capacity = 128;
@@ -94,7 +126,23 @@ static int cs_write_styled(FILE *stream, const char *text) {
     while (*text != '\0') {
         int matched = 0;
         if (*text == '<') {
-            if (text[1] == '#') {
+            if (text[1] == '/' && text[2] == '#') {
+                int background = text[3] == '#';
+                const char *end = strchr(text + (background ? 4 : 3), '>');
+                if (end != NULL) {
+                    const char *digits = text + (background ? 4 : 3);
+                    int valid = 1;
+                    for (const char *cursor = digits; cursor < end; cursor++) {
+                        if (!isxdigit((unsigned char)*cursor)) valid = 0;
+                    }
+                    if (valid) {
+                        if (fputs(background ? "\x1b[49m" : "\x1b[39m", stream) == EOF) return -1;
+                        text = end + 1;
+                        matched = 1;
+                    }
+                }
+            }
+            if (!matched && text[1] == '#') {
                 int background = text[2] == '#';
                 const char *digits = text + (background ? 3 : 2);
                 const char *end = strchr(digits, '>');
@@ -271,7 +319,7 @@ intptr_t cs_udp_open(uint32_t port) {
     struct addrinfo hints;
     struct addrinfo *addresses = NULL;
     ZeroMemory(&hints, sizeof(hints));
-    hints.ai_family = AF_INET;
+    hints.ai_family = AF_INET6;
     hints.ai_socktype = SOCK_DGRAM;
     hints.ai_protocol = IPPROTO_UDP;
     hints.ai_flags = AI_PASSIVE;
@@ -280,6 +328,8 @@ intptr_t cs_udp_open(uint32_t port) {
     for (struct addrinfo *address = addresses; address != NULL; address = address->ai_next) {
         SOCKET candidate = socket(address->ai_family, address->ai_socktype, address->ai_protocol);
         if (candidate == INVALID_SOCKET) continue;
+        DWORD dual_stack = 0;
+        (void)setsockopt(candidate, IPPROTO_IPV6, IPV6_V6ONLY, (const char *)&dual_stack, sizeof(dual_stack));
         if (bind(candidate, address->ai_addr, (int)address->ai_addrlen) == 0) {
             socket_handle = candidate;
             break;
@@ -296,7 +346,7 @@ int32_t cs_udp_send(intptr_t handle, const char *text, const char *host, uint32_
     struct addrinfo hints;
     struct addrinfo *addresses = NULL;
     ZeroMemory(&hints, sizeof(hints));
-    hints.ai_family = AF_INET;
+    hints.ai_family = AF_UNSPEC;
     hints.ai_socktype = SOCK_DGRAM;
     hints.ai_protocol = IPPROTO_UDP;
     if (getaddrinfo(host, service, &hints, &addresses) != 0) return -1;
@@ -424,7 +474,7 @@ intptr_t cs_udp_open(uint32_t port) {
     struct addrinfo hints;
     struct addrinfo *addresses = NULL;
     memset(&hints, 0, sizeof(hints));
-    hints.ai_family = AF_INET;
+    hints.ai_family = AF_INET6;
     hints.ai_socktype = SOCK_DGRAM;
     hints.ai_protocol = IPPROTO_UDP;
     hints.ai_flags = AI_PASSIVE;
@@ -433,6 +483,8 @@ intptr_t cs_udp_open(uint32_t port) {
     for (struct addrinfo *address = addresses; address != NULL; address = address->ai_next) {
         int candidate = socket(address->ai_family, address->ai_socktype, address->ai_protocol);
         if (candidate < 0) continue;
+        int dual_stack = 0;
+        (void)setsockopt(candidate, IPPROTO_IPV6, IPV6_V6ONLY, &dual_stack, sizeof(dual_stack));
         if (bind(candidate, address->ai_addr, address->ai_addrlen) == 0) {
             socket_handle = candidate;
             break;
@@ -449,7 +501,7 @@ int32_t cs_udp_send(intptr_t handle, const char *text, const char *host, uint32_
     struct addrinfo hints;
     struct addrinfo *addresses = NULL;
     memset(&hints, 0, sizeof(hints));
-    hints.ai_family = AF_INET;
+    hints.ai_family = AF_UNSPEC;
     hints.ai_socktype = SOCK_DGRAM;
     hints.ai_protocol = IPPROTO_UDP;
     if (getaddrinfo(host, service, &hints, &addresses) != 0) return -1;
@@ -545,7 +597,9 @@ static speed_t cs_serial_speed(unsigned int baud) {
 }
 
 static volatile sig_atomic_t cs_received_signal = 0;
+static volatile sig_atomic_t cs_list_input_interrupted = 0;
 static void cs_signal_handler(int signal_number) { cs_received_signal = signal_number; }
+static void cs_list_input_signal_handler(int signal_number) { (void)signal_number; cs_list_input_interrupted = 1; }
 
 static int cs_signal_number(const char *name) {
     if (strcmp(name, "interrupt") == 0 || strcmp(name, "int") == 0) return SIGINT;
@@ -557,9 +611,11 @@ static int cs_signal_number(const char *name) {
 }
 #else
 static volatile LONG cs_console_signal_received = 0;
+static volatile LONG cs_list_input_interrupted = 0;
 static BOOL WINAPI cs_console_signal_handler(DWORD event) {
     if (event == CTRL_C_EVENT || event == CTRL_BREAK_EVENT || event == CTRL_CLOSE_EVENT) {
         InterlockedExchange(&cs_console_signal_received, (LONG)event);
+        InterlockedExchange(&cs_list_input_interrupted, 1);
         return TRUE;
     }
     return FALSE;
@@ -636,7 +692,18 @@ static char *cs_list_input(const char *packed_choices) {
         selected = (size_t)number - 1;
     } else {
 #ifdef _WIN32
+        InterlockedExchange(&cs_list_input_interrupted, 0);
+        if (!SetConsoleCtrlHandler(cs_console_signal_handler, TRUE)) {
+            free(storage);
+            free(choices);
+            return NULL;
+        }
+        int cancelled = 0;
         for (;;) {
+            if (InterlockedCompareExchange(&cs_list_input_interrupted, 0, 0) != 0) {
+                cancelled = 1;
+                break;
+            }
             for (size_t index = 0; index < count; index++) {
                 printf("\r\x1b[2K");
                 if (index == selected) printf("\x1b[7m > %s \x1b[0m", choices[index]);
@@ -645,6 +712,11 @@ static char *cs_list_input(const char *packed_choices) {
             }
             printf("\x1b[%zuA", count);
             fflush(stdout);
+            while (!_kbhit()) {
+                if (InterlockedCompareExchange(&cs_list_input_interrupted, 0, 0) != 0) { cancelled = 1; break; }
+                Sleep(10);
+            }
+            if (cancelled) break;
             int key = _getch();
             if (key == 13) break;
             if (key == 0 || key == 224) {
@@ -653,17 +725,36 @@ static char *cs_list_input(const char *packed_choices) {
                 else if (key == 80 && selected + 1 < count) selected++;
             }
         }
+        SetConsoleCtrlHandler(cs_console_signal_handler, FALSE);
         printf("\x1b[%zuB\n", count);
+        if (cancelled) {
+            free(storage);
+            free(choices);
+            raise(SIGINT);
+            return NULL;
+        }
 #else
+        struct sigaction interrupt_action, previous_interrupt_action;
+        memset(&interrupt_action, 0, sizeof(interrupt_action));
+        interrupt_action.sa_handler = cs_list_input_signal_handler;
+        sigemptyset(&interrupt_action.sa_mask);
+        cs_list_input_interrupted = 0;
+        if (sigaction(SIGINT, &interrupt_action, &previous_interrupt_action) != 0) {
+            free(storage);
+            free(choices);
+            return NULL;
+        }
         struct termios raw = original;
         raw.c_lflag &= (tcflag_t)~(ICANON | ECHO);
         raw.c_cc[VMIN] = 1;
         raw.c_cc[VTIME] = 0;
         if (tcsetattr(STDIN_FILENO, TCSANOW, &raw) != 0) {
+            (void)sigaction(SIGINT, &previous_interrupt_action, NULL);
             free(storage);
             free(choices);
             return NULL;
         }
+        int cancelled = 0;
         for (;;) {
             for (size_t index = 0; index < count; index++) {
                 printf("\r\x1b[2K");
@@ -674,7 +765,11 @@ static char *cs_list_input(const char *packed_choices) {
             printf("\x1b[%zuA", count);
             fflush(stdout);
             unsigned char key = 0;
-            if (read(STDIN_FILENO, &key, 1) != 1) break;
+            ssize_t key_read = read(STDIN_FILENO, &key, 1);
+            if (key_read != 1) {
+                if (cs_list_input_interrupted) cancelled = 1;
+                break;
+            }
             if (key == '\n' || key == '\r') break;
             if (key == 27) {
                 unsigned char sequence[2];
@@ -685,8 +780,15 @@ static char *cs_list_input(const char *packed_choices) {
                 }
             }
         }
-        tcsetattr(STDIN_FILENO, TCSANOW, &original);
+        (void)tcsetattr(STDIN_FILENO, TCSANOW, &original);
+        (void)sigaction(SIGINT, &previous_interrupt_action, NULL);
         printf("\x1b[%zuB\n", count);
+        if (cancelled) {
+            free(storage);
+            free(choices);
+            raise(SIGINT);
+            return NULL;
+        }
 #endif
     }
     char *result = cs_duplicate_text(choices[selected]);

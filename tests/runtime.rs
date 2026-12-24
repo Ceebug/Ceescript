@@ -336,7 +336,7 @@ fn comprehensive_installed_compiler_smoke_program_runs_end_to_end() {
     process.stdin.take().unwrap().write_all(b"hello from stdin\n2\n").unwrap();
     let result = process.wait_with_output().unwrap();
     assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
-    let stdout = String::from_utf8_lossy(&result.stdout);
+    let stdout = String::from_utf8_lossy(&result.stdout).replace("\r\n", "\n");
     let stderr = String::from_utf8_lossy(&result.stderr);
     for marker in [
         "SMOKE:language\n", "SMOKE:string-comparison\n", "SMOKE:interpolation:smoke value\n",

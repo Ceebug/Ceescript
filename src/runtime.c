@@ -21,6 +21,15 @@
 #endif
 
 #ifdef _WIN32
+void cs_init_unicode_console(void) {
+    SetConsoleCP(CP_UTF8);
+    SetConsoleOutputCP(CP_UTF8);
+}
+#else
+void cs_init_unicode_console(void) {}
+#endif
+
+#ifdef _WIN32
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <windows.h>

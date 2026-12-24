@@ -585,6 +585,7 @@ Only supported source/target type pairs can be converted. A conversion that is n
 Filesystem operations are accessed through the `file` namespace:
 
 - `file.read`
+- `file.list`
 - `file.write`
 - `file.create`
 - `file.delete`
@@ -604,7 +605,18 @@ contents = file.read("notes.txt");
 
 The path is resolved relative to the compiled program's current working directory unless it is absolute. A missing or unreadable file causes the compiled program to exit with code `1`.
 
-### 15.2 Write
+### 15.2 List directory entries
+
+`file.list(path)` returns the names of the entries directly inside a directory as a newline-separated string. It includes files and subdirectories, does not recurse into subdirectories, omits the `.` and `..` navigation entries, and does not guarantee an ordering. The directory is read when the compiled program runs. An empty directory returns an empty string; a missing or unreadable directory causes the compiled program to exit with code `1`.
+
+```ces
+entries = file.list(".");
+print entries;
+```
+
+The path follows the same working-directory and absolute-path rules as the other filesystem operations.
+
+### 15.3 Write
 
 `file.write(path contents mode)` writes text to a file. The first argument is the path, the second is the text to write, and the third selects what happens to existing content:
 
@@ -618,7 +630,7 @@ file.write("notes.txt" "\nAnother line." append);
 
 The file is opened when the compiled program runs, not when the compiler is run. The path is resolved relative to the program's current working directory unless it is absolute. If the file cannot be opened, written, or closed successfully, the compiled program exits with code `1`.
 
-### 15.3 Create
+### 15.4 Create
 
 `file.create` creates an empty file at the supplied path when the compiled program runs. It exits with code `1` if the file cannot be created:
 
@@ -626,7 +638,7 @@ The file is opened when the compiled program runs, not when the compiler is run.
 file.create("notes.txt");
 ```
 
-### 15.4 Delete
+### 15.5 Delete
 
 `file.delete` deletes the file at the supplied path when the compiled program runs. It exits with code `1` if the file cannot be deleted:
 
@@ -634,7 +646,7 @@ file.create("notes.txt");
 file.delete("old-notes.txt");
 ```
 
-### 15.5 Rename
+### 15.6 Rename
 
 `file.rename` renames or moves a file using its source and destination paths when the compiled program runs. It exits with code `1` if the rename fails:
 

@@ -997,7 +997,7 @@ enum CompiledAction {
         mode: parser::WriteMode,
     },
     WriteRuntimeString {
-        path: String,
+        path: StringOperand,
         source: RuntimeStringSource,
         mode: parser::WriteMode,
     },
@@ -2943,7 +2943,8 @@ fn execute_statements(
                     in_function,
                     return_value,
                 )? {
-                    Value::String(v) => v,
+                    Value::String(value) => StringOperand::Static(value),
+                    Value::RuntimeString(source) => StringOperand::Runtime(source),
                     _ => return Err("file.write path must be a string".into()),
                 };
                 match evaluate(
@@ -2955,11 +2956,18 @@ fn execute_statements(
                     in_function,
                     return_value,
                 )? {
-                    Value::String(contents) => file_actions.push(CompiledAction::Write {
-                        path,
-                        contents,
-                        mode: *mode,
-                    }),
+                    Value::String(contents) => match path {
+                        StringOperand::Static(path) => file_actions.push(CompiledAction::Write {
+                            path,
+                            contents,
+                            mode: *mode,
+                        }),
+                        path => file_actions.push(CompiledAction::WriteRuntimeString {
+                            path,
+                            source: RuntimeStringSource::Literal(contents),
+                            mode: *mode,
+                        }),
+                    },
                     Value::RuntimeString(source) => {
                         file_actions.push(CompiledAction::WriteRuntimeString {
                             path,
@@ -5021,8 +5029,24 @@ StreamKind::Stderr => stderr_write_id,
                     None
                 }
                 CompiledAction::WriteRuntimeString { path, source, mode } => {
-                    let path_address =
-                        declare_string("runtime_write_path", path, &mut module, &mut builder)?;
+                    let (path_address, path_should_free) = match path {
+                        StringOperand::Static(value) => (
+                            declare_string("runtime_write_path", value, &mut module, &mut builder)?,
+                            false,
+                        ),
+                        StringOperand::Runtime(source) => {
+                            let imports = RuntimeImports {
+                                fopen: fopen_id, fclose: fclose_id, getenv: getenv_id, fseek: fseek_id,
+                                ftell: ftell_id, calloc: calloc_id, fread: fread_id, strlen: strlen_id,
+                                memcpy: memcpy_id, stdin_read: stdin_read_id, tcp_receive: tcp_receive_id,
+                                udp_receive: udp_receive_id, secure_random: secure_random_id,
+                            };
+                            emit_runtime_string_source(
+                                source, index, &mut module, &mut builder, pointer_type, long_type,
+                                &imports, argc, argv, &runtime_strings, &runtime_numbers, &network_handles,
+                            )?
+                        }
+                    };
                     let mode_text = match mode {
                         parser::WriteMode::Overwrite => "w",
                         parser::WriteMode::Append => "a",
@@ -5031,6 +5055,10 @@ StreamKind::Stderr => stderr_write_id,
                         declare_string("runtime_write_mode", mode_text, &mut module, &mut builder)?;
                     let fopen_ref = module.declare_func_in_func(fopen_id, builder.func);
                     let open_call = builder.ins().call(fopen_ref, &[path_address, mode_address]);
+                    if path_should_free {
+                        let free_ref = module.declare_func_in_func(free_id, builder.func);
+                        builder.ins().call(free_ref, &[path_address]);
+                    }
                     let handle = builder.inst_results(open_call)[0];
                     let null_pointer = builder.ins().iconst(pointer_type, 0);
                     let open_failed = builder.ins().icmp(IntCC::Equal, handle, null_pointer);

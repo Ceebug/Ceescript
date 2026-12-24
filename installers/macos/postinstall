@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-library_directory="/usr/local/lib/ceescript"
+library_directory="/usr/local/lib/CSC"
 binary_directory="/usr/local/bin"
 
 if [ "$(sysctl -n hw.optional.arm64 2>/dev/null || printf '0')" = "1" ]; then
@@ -11,7 +11,7 @@ else
 fi
 
 [ -s "$compiler" ] || {
-    echo "Ceescript installer: no compiler binary exists for this Mac." >&2
+    echo "CSC installer: no compiler binary exists for this Mac." >&2
     exit 1
 }
 
@@ -41,8 +41,8 @@ if ! /usr/bin/clang --version >/dev/null 2>&1; then
 fi
 
 /usr/bin/clang --version >/dev/null 2>&1 || {
-    echo "Ceescript installer: Apple Clang is still unavailable. Complete the Command Line Tools installation and rerun the installer." >&2
+    echo "CSC installer: Apple Clang is still unavailable. Complete the Command Line Tools installation and rerun the installer." >&2
     exit 1
 }
 
-echo "Ceescript installed successfully."
+echo "CSC installed successfully."

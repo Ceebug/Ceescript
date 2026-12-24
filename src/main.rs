@@ -37,7 +37,7 @@ use std::{
     process::Command,
     sync::{
         Arc,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     thread::{self, JoinHandle},
     time::Duration,
@@ -45,8 +45,8 @@ use std::{
 
 use cranelift_codegen::{
     ir::{
-        AbiParam, InstBuilder, MemFlagsData, Type, UserFuncName, Value as IrValue,
-        condcodes::IntCC, types,
+        AbiParam, Block, InstBuilder, MemFlagsData, StackSlot, StackSlotData, StackSlotKind, Type, UserFuncName, Value as IrValue,
+        condcodes::{FloatCC, IntCC}, types,
     },
     settings::{self, Configurable},
 };
@@ -93,9 +93,11 @@ fn run() -> Result<(), String> {
     let mut output = None::<PathBuf>;
     let mut opt_level = "2".to_owned();
     let mut metadata = AppMetadata::default();
+    let mut reload_remote_modules = false;
 
     while let Some(arg) = args.next() {
         match arg.as_str() {
+            "--reload" => reload_remote_modules = true,
             "-o" | "--output" => {
                 output = Some(PathBuf::from(
                     args.next().ok_or("Expected a path after --output")?,
@@ -173,6 +175,10 @@ fn run() -> Result<(), String> {
 
     let source = fs::read_to_string(&source_path)
         .map_err(|e| format!("Could not read '{}': {e}", source_path.display()))?;
+    let source = namespace_private_symbols(&source, &private_namespace(&source_path.to_string_lossy()));
+    let expanded_source = expand_imports(&source, &source_path, reload_remote_modules)?;
+    let standard_library = namespace_private_symbols(include_str!("../libs.ces"), "standard_library");
+    let source = format!("{standard_library}\n{expanded_source}");
     let program = parser::parse(&source)?;
 
     let requested_output = output.unwrap_or_else(|| {
@@ -244,6 +250,195 @@ fn run() -> Result<(), String> {
     );
     Ok(())
     }
+}
+
+#[derive(Clone)]
+enum ImportBase {
+    Local(PathBuf),
+    Remote(url::Url),
+}
+
+fn remote_cache_directory() -> PathBuf {
+    #[cfg(target_os = "windows")]
+    let base = env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(env::temp_dir);
+    #[cfg(target_os = "macos")]
+    let base = env::var_os("HOME").map(PathBuf::from).unwrap_or_else(env::temp_dir).join("Library").join("Caches");
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let base = env::var_os("XDG_CACHE_HOME").map(PathBuf::from).unwrap_or_else(|| {
+        env::var_os("HOME").map(PathBuf::from).unwrap_or_else(env::temp_dir).join(".cache")
+    });
+    base.join("Ceescript").join("remote-modules")
+}
+
+fn remote_module_cache_path(url: &url::Url) -> PathBuf {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    url.as_str().hash(&mut hasher);
+    remote_cache_directory().join(format!("{:016x}.ces", hasher.finish()))
+}
+
+fn fetch_remote_module(url: &url::Url, reload: bool) -> Result<String, String> {
+    let cache_path = remote_module_cache_path(url);
+    if !reload {
+        if let Ok(contents) = fs::read_to_string(&cache_path) {
+            return Ok(contents);
+        }
+    }
+    let response = ureq::get(url.as_str()).call().map_err(|error| match error {
+        ureq::Error::Status(status, _) => format!("Could not import '{url}': HTTP status {status} (expected 200)"),
+        ureq::Error::Transport(error) => format!("Could not fetch '{url}': {error}"),
+    })?;
+    if response.status() != 200 {
+        return Err(format!("Could not import '{url}': HTTP status {} (expected 200)", response.status()));
+    }
+    let contents = response.into_string().map_err(|error| format!("Could not read response from '{url}': {error}"))?;
+    fs::create_dir_all(&cache_path.parent().unwrap()).map_err(|error| format!("Could not create remote module cache: {error}"))?;
+    fs::write(&cache_path, &contents).map_err(|error| format!("Could not cache remote module '{url}': {error}"))?;
+    Ok(contents)
+}
+
+fn import_target(specifier: &str, base: &ImportBase) -> Result<(String, ImportBase, bool), String> {
+    if specifier.starts_with("https://") || specifier.starts_with("http://") {
+        let url = url::Url::parse(specifier).map_err(|error| format!("Invalid import URL '{specifier}': {error}"))?;
+        return Ok((url.to_string(), ImportBase::Remote(url), true));
+    }
+    match base {
+        ImportBase::Remote(base_url) => {
+            let url = base_url.join(specifier).map_err(|error| format!("Could not resolve remote import '{specifier}' against '{base_url}': {error}"))?;
+            Ok((url.to_string(), ImportBase::Remote(url), true))
+        }
+        ImportBase::Local(directory) => {
+            let path = directory.join(specifier);
+            let canonical = path.canonicalize().map_err(|error| format!("Could not resolve import '{}': {error}", path.display()))?;
+            let child_base = ImportBase::Local(canonical.parent().unwrap_or(Path::new(".")).to_path_buf());
+            Ok((canonical.to_string_lossy().into_owned(), child_base, false))
+        }
+    }
+}
+
+fn namespace_private_symbols(source: &str, namespace: &str) -> String {
+    let chars = source.chars().collect::<Vec<_>>();
+    let mut symbols = HashSet::<String>::new();
+    let mut i = 0usize;
+    let mut in_comment = false;
+    let mut tokens = Vec::<(String, usize, usize)>::new();
+    while i < chars.len() {
+        let ch = chars[i];
+        if in_comment { if ch == '#' { in_comment = false; } i += 1; continue; }
+        if ch == '"' {
+            i += 1;
+            while i < chars.len() {
+                if chars[i] == '"' { i += 1; break; }
+                if chars[i] == '/' && i + 1 < chars.len() { i += 2; } else { i += 1; }
+            }
+            continue;
+        }
+        if ch == '#' { in_comment = true; i += 1; continue; }
+        if ch.is_ascii_alphabetic() || ch == '_' {
+            let start = i; i += 1;
+            while i < chars.len() && (chars[i].is_ascii_alphanumeric() || chars[i] == '_') { i += 1; }
+            tokens.push((chars[start..i].iter().collect(), start, i));
+        } else { i += 1; }
+    }
+    let private_function_keywords = ["privatefunction", "privatefunc", "privatefn", "pfunction", "pfunc", "pfn"];
+    for pair in tokens.windows(2) {
+        if pair[0].1 < pair[1].1 && (pair[0].0 == "pvar" || pair[0].0 == "privatevar" || private_function_keywords.contains(&pair[0].0.as_str())) {
+            symbols.insert(pair[1].0.clone());
+        }
+    }
+    if symbols.is_empty() { return source.to_owned(); }
+    let mut mapping = HashMap::new();
+    for symbol in &symbols {
+        mapping.insert(symbol.clone(), format!("__cs_private_{namespace}_{symbol}"));
+    }
+    let mut output = String::with_capacity(source.len() + symbols.len() * 16);
+    let mut i = 0usize;
+    in_comment = false;
+    while i < chars.len() {
+        let ch = chars[i];
+        if in_comment { output.push(ch); if ch == '#' { in_comment = false; } i += 1; continue; }
+        if ch == '"' {
+            output.push(ch); i += 1;
+            while i < chars.len() {
+                let current = chars[i];
+                if current == '"' { output.push(current); i += 1; break; }
+                if current == '/' && i + 1 < chars.len() { output.push(chars[i]); output.push(chars[i + 1]); i += 2; continue; }
+                if current == '(' {
+                    let mut end = i + 1;
+                    while end < chars.len() && (chars[end].is_ascii_alphanumeric() || chars[end] == '_') { end += 1; }
+                    if end > i + 1 && end < chars.len() && chars[end] == ')' {
+                        let name = chars[i + 1..end].iter().collect::<String>();
+                        output.push('('); output.push_str(mapping.get(&name).map(String::as_str).unwrap_or(&name)); output.push(')');
+                        i = end + 1; continue;
+                    }
+                }
+                output.push(current); i += 1;
+            }
+            continue;
+        }
+        if ch == '#' { output.push(ch); in_comment = true; i += 1; continue; }
+        if ch.is_ascii_alphabetic() || ch == '_' {
+            let start = i; i += 1;
+            while i < chars.len() && (chars[i].is_ascii_alphanumeric() || chars[i] == '_') { i += 1; }
+            let name = chars[start..i].iter().collect::<String>();
+            output.push_str(mapping.get(&name).map(String::as_str).unwrap_or(&name));
+        } else { output.push(ch); i += 1; }
+    }
+    output
+}
+
+fn private_namespace(key: &str) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    key.hash(&mut hasher);
+    format!("{:016x}", hasher.finish())
+}
+
+fn expand_imports(source: &str, source_path: &Path, reload: bool) -> Result<String, String> {
+    let base = ImportBase::Local(source_path.canonicalize().unwrap_or_else(|_| source_path.to_path_buf()).parent().unwrap_or(Path::new(".")).to_path_buf());
+    let mut visited = HashSet::new();
+    expand_imports_inner(source, &base, reload, &mut visited)
+}
+
+fn expand_imports_inner(source: &str, base: &ImportBase, reload: bool, visited: &mut HashSet<String>) -> Result<String, String> {
+    let mut expanded = String::new();
+    for line in source.lines() {
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed.strip_prefix("from ") {
+            if let Some(after_quote) = rest.strip_prefix('"') {
+                if let Some((specifier, tail)) = after_quote.split_once('"') {
+                    let tail = tail.trim();
+                    if let Some(imports) = tail.strip_prefix("import ") {
+                        let (selection, remainder) = imports.split_once(';').ok_or_else(|| format!("Expected ';' after import from '{specifier}'"))?;
+                        if selection.trim().is_empty() {
+                            return Err(format!("Import from '{specifier}' must name at least one symbol or '*'"));
+                        }
+                        let (key, child_base, remote) = import_target(specifier, base)?;
+                        if visited.insert(key.clone()) {
+                            let contents = if remote {
+                                let url = url::Url::parse(&key).map_err(|error| format!("Invalid import URL '{key}': {error}"))?;
+                                fetch_remote_module(&url, reload)?
+                            } else {
+                                fs::read_to_string(&key).map_err(|error| format!("Could not read imported module '{}': {error}", key))?
+                            };
+                            expanded.push_str(&format!("\n# Imported module: {key} #\n"));
+                            let contents = namespace_private_symbols(&contents, &private_namespace(&key));
+                            expanded.push_str(&expand_imports_inner(&contents, &child_base, reload, visited)?);
+                            expanded.push('\n');
+                        }
+                        if !remainder.trim().is_empty() {
+                            expanded.push_str(remainder);
+                            expanded.push('\n');
+                        }
+                        continue;
+                    }
+                }
+            }
+        }
+        expanded.push_str(line);
+        expanded.push('\n');
+    }
+    Ok(expanded)
 }
 
 struct CompilationSpinner {
@@ -612,6 +807,7 @@ fn desktop_exec_escape(path: &Path) -> String {
 
 #[derive(Clone)]
 enum RuntimeStringSource {
+    Literal(String),
     FileRead(String),
     EnvironmentGet(String),
     Argument(u32),
@@ -631,12 +827,29 @@ enum RuntimeStringSource {
         operation: u32,
         arguments: Vec<String>,
     },
+    Concat(Vec<RuntimeStringPart>),
+    Boolean(Box<RuntimeComparison>),
+    BooleanVariable(String),
+    NumberToString(Box<RuntimeNumberSource>),
+    NumberToHex(Box<RuntimeNumberSource>),
+    ListInput(Box<RuntimeStringSource>),
+    CharacterAt { source: Box<RuntimeStringSource>, index: usize },
+    ArrayItem { source: Box<RuntimeStringSource>, index: usize },
+    Slice { source: Box<RuntimeStringSource>, start: usize, end: Option<usize> },
+    SliceDynamic { source: Box<RuntimeStringSource>, start: RuntimeNumberOperand, end: Option<RuntimeNumberOperand> },
+    CaseConvert { source: Box<RuntimeStringSource>, uppercase: bool },
 }
 
 #[derive(Clone)]
 struct UserFunction {
     parameters: Vec<String>,
     body: Vec<parser::Statement>,
+}
+
+#[derive(Clone)]
+enum RuntimeStringPart {
+    Static(String),
+    Dynamic(RuntimeStringSource),
 }
 
 #[derive(Clone)]
@@ -647,6 +860,9 @@ enum Value {
     String(String),
     Array(Vec<Value>),
     RuntimeString(RuntimeStringSource),
+    RuntimeArray(RuntimeStringSource),
+    RuntimeBoolean(RuntimeBooleanSource),
+    RuntimeNumber(RuntimeNumberSource),
     ProcessHandle(String),
     NetworkHandle(String),
 }
@@ -657,9 +873,50 @@ enum StreamKind {
     Stderr,
 }
 
+#[derive(Clone)]
 enum StringOperand {
     Static(String),
     Runtime(RuntimeStringSource),
+}
+
+#[derive(Clone)]
+struct RuntimeComparison {
+    left: StringOperand,
+    right: StringOperand,
+    operator: parser::BinaryOp,
+}
+
+#[derive(Clone)]
+enum RuntimeNumberSource {
+    ParseString(RuntimeStringSource),
+    ParseHexString(RuntimeStringSource),
+    Variable(String),
+    Constant(f64),
+    UnaryMath { operation: String, value: Box<RuntimeNumberSource> },
+    Power { base: RuntimeNumberOperand, exponent: RuntimeNumberOperand },
+    StringLength(Box<RuntimeStringSource>),
+    StringIndexOf { source: Box<RuntimeStringSource>, value: StringOperand },
+    ArrayLength(Box<RuntimeStringSource>),
+    ArrayIndexOf { source: Box<RuntimeStringSource>, value: StringOperand },
+    Binary { left: RuntimeNumberOperand, operator: parser::BinaryOp, right: RuntimeNumberOperand },
+}
+
+#[derive(Clone)]
+enum RuntimeNumberOperand {
+    Static(f64),
+    Runtime(Box<RuntimeNumberSource>),
+}
+
+#[derive(Clone)]
+enum RuntimeBooleanSource {
+    Constant(bool),
+    And(Box<RuntimeBooleanSource>, Box<RuntimeBooleanSource>),
+    Or(Box<RuntimeBooleanSource>, Box<RuntimeBooleanSource>),
+    Comparison(RuntimeComparison),
+    NumberComparison { left: RuntimeNumberOperand, operator: parser::BinaryOp, right: RuntimeNumberOperand },
+    ArrayIncludes { source: Box<RuntimeStringSource>, value: StringOperand },
+    FileIsDir(String),
+    Variable(String),
 }
 
 enum CompiledAction {
@@ -673,10 +930,30 @@ enum CompiledAction {
         name: String,
         source: RuntimeStringSource,
     },
+    LoadRuntimeBoolean {
+        name: String,
+        source: RuntimeBooleanSource,
+    },
+    PrintRuntimeBoolean {
+        source: RuntimeBooleanSource,
+    },
+    LoadRuntimeNumber { name: String, source: RuntimeNumberSource },
+    PrintRuntimeNumber { source: RuntimeNumberSource },
+    BranchIfFalse {
+        id: usize,
+        condition: RuntimeBooleanSource,
+    },
+    BranchElse { id: usize },
+    BranchEnd { id: usize },
+    LoopBegin { id: usize, condition: RuntimeBooleanSource },
+    LoopEnd { id: usize },
+    LoopBreak { id: usize },
+    LoopContinue { id: usize },
     StreamWrite {
         stream: StreamKind,
         contents: StringOperand,
     },
+    RaiseError { message: StringOperand },
     Write {
         path: String,
         contents: String,
@@ -710,13 +987,16 @@ enum CompiledAction {
     ProcessStart {
         variable: String,
         path: String,
+        arguments: Vec<StringOperand>,
     },
     ProcessStartRuntime {
         variable: String,
         source: RuntimeStringSource,
+        arguments: Vec<StringOperand>,
     },
     ProcessWait {
         variable: String,
+        result: Option<String>,
     },
     ProcessKill {
         variable: String,
@@ -757,7 +1037,9 @@ fn collect_functions(
                 name,
                 parameters,
                 body,
+                private,
             } => {
+                let _is_private_function = *private;
                 if variables.contains_key(name) {
                     return Err(format!("Function '{name}' conflicts with a variable"));
                 }
@@ -811,7 +1093,9 @@ fn collect_functions(
 }
 
 thread_local! {
+    static ACTIVE_LOOP_IDS: std::cell::RefCell<Vec<usize>> = const { std::cell::RefCell::new(Vec::new()) };
     static USER_FUNCTION_CALL_DEPTH: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static APPLICATION_EXIT_CODE: std::cell::Cell<Option<i32>> = const { std::cell::Cell::new(None) };
 }
 
 struct FunctionCallGuard;
@@ -851,7 +1135,7 @@ fn evaluate(
         Expression::Number(value) => Ok(Value::Number(*value)),
         Expression::Boolean(value) => Ok(Value::Boolean(*value)),
         Expression::Null => Ok(Value::Null),
-        Expression::String(value) => Ok(Value::String(interpolate(
+        Expression::String(value) => interpolate(
             value,
             variables,
             constants,
@@ -859,9 +1143,10 @@ fn evaluate(
             file_actions,
             in_function,
             return_value,
-        )?)),
+        ),
         Expression::Variable(name) => variables
             .get(&format!("\0private:{name}"))
+            .or_else(|| variables.get(&format!("\0fileprivate:{name}")))
             .or_else(|| variables.get(name))
             .cloned()
             .ok_or_else(|| format!("Undefined variable '{name}'")),
@@ -882,7 +1167,10 @@ fn evaluate(
             };
             match array {
                 Value::Array(values) => values.get(index).cloned().ok_or_else(|| format!("Array index {index} is out of bounds for length {}", values.len())),
-                _ => Err("Array indexing requires an array".into()),
+                Value::String(value) => value.chars().nth(index).map(|character| Value::String(character.to_string())).ok_or_else(|| format!("String index {index} is out of bounds")),
+                Value::RuntimeArray(source) => Ok(Value::RuntimeString(RuntimeStringSource::ArrayItem { source: Box::new(source), index })),
+                Value::RuntimeString(source) => Ok(Value::RuntimeString(RuntimeStringSource::CharacterAt { source: Box::new(source), index })),
+                _ => Err("Indexing requires an array or string".into()),
             }
         },
         Expression::FileRead(path) => {
@@ -900,6 +1188,80 @@ fn evaluate(
             };
             Ok(Value::RuntimeString(RuntimeStringSource::FileRead(path)))
         }
+        Expression::MethodCall { receiver, name, arguments } => {
+            let receiver = evaluate(receiver, variables, constants, functions, file_actions, in_function, return_value)?;
+            let mut evaluated = Vec::with_capacity(arguments.len());
+            for argument in arguments { evaluated.push(evaluate(argument, variables, constants, functions, file_actions, in_function, return_value)?); }
+            match receiver {
+                Value::String(text) => match name.as_str() {
+                    "length" if evaluated.is_empty() => Ok(Value::Number(text.chars().count() as f64)),
+                    "slice" if (1..=2).contains(&evaluated.len()) => {
+                        if evaluated.iter().any(|value| matches!(value, Value::RuntimeNumber(_))) {
+                            let to_operand = |value: Value, label: &str| -> Result<RuntimeNumberOperand, String> {
+                                match value {
+                                    Value::Number(number) => Ok(RuntimeNumberOperand::Static(number)),
+                                    Value::RuntimeNumber(number) => Ok(RuntimeNumberOperand::Runtime(Box::new(number))),
+                                    _ => Err(format!("{label} must be a number")),
+                                }
+                            };
+                            let mut args = evaluated;
+                            let start = to_operand(args.remove(0), "string slice start")?;
+                            let end = if args.is_empty() { None } else { Some(to_operand(args.remove(0), "string slice end")?) };
+                            Ok(Value::RuntimeString(RuntimeStringSource::SliceDynamic { source: Box::new(RuntimeStringSource::Literal(text)), start, end }))
+                        } else {
+                            let start = array_position(&evaluated[0], text.chars().count(), "string slice start")?;
+                            let end = if evaluated.len() == 2 { array_position(&evaluated[1], text.chars().count(), "string slice end")? } else { text.chars().count() };
+                            let chars = text.chars().collect::<Vec<_>>();
+                            Ok(Value::String(chars[start.min(chars.len())..end.min(chars.len())].iter().collect()))
+                        }
+                    }
+                    "indexof" if evaluated.len() == 1 => match evaluated.remove(0) {
+                        Value::String(needle) => Ok(Value::Number(text.find(&needle).map(|byte| text[..byte].chars().count() as f64).unwrap_or(-1.0))),
+                        Value::RuntimeString(needle) => Ok(Value::RuntimeNumber(RuntimeNumberSource::StringIndexOf {
+                            source: Box::new(RuntimeStringSource::Literal(text)),
+                            value: StringOperand::Runtime(needle),
+                        })),
+                        _ => Err("string.indexOf expects a string".into()),
+                    },
+                    "tolowercase" if evaluated.is_empty() => Ok(Value::String(text.to_lowercase())),
+                    "touppercase" if evaluated.is_empty() => Ok(Value::String(text.to_uppercase())),
+                    _ => Err(format!("Unknown string method or invalid argument count: {name}")),
+                },
+                Value::RuntimeString(source) => match name.as_str() {
+                    "length" if evaluated.is_empty() => Ok(Value::RuntimeNumber(RuntimeNumberSource::StringLength(Box::new(source)))),
+                    "slice" if (1..=2).contains(&evaluated.len()) => {
+                        let to_operand = |value: Value, label: &str| -> Result<RuntimeNumberOperand, String> {
+                            match value {
+                                Value::Number(number) => Ok(RuntimeNumberOperand::Static(number)),
+                                Value::RuntimeNumber(number) => Ok(RuntimeNumberOperand::Runtime(Box::new(number))),
+                                _ => Err(format!("{label} must be a number")),
+                            }
+                        };
+                        let start = to_operand(evaluated.remove(0), "string slice start")?;
+                        let end = if evaluated.is_empty() { None } else { Some(to_operand(evaluated.remove(0), "string slice end")?) };
+                        Ok(Value::RuntimeString(RuntimeStringSource::SliceDynamic { source: Box::new(source), start, end }))
+                    }
+                    "indexof" if evaluated.len() == 1 => {
+                        let value = match evaluated.remove(0) { Value::String(value) => StringOperand::Static(value), Value::RuntimeString(source) => StringOperand::Runtime(source), _ => return Err("string.indexOf expects a string".into()) };
+                        Ok(Value::RuntimeNumber(RuntimeNumberSource::StringIndexOf { source: Box::new(source), value }))
+                    }
+                    "tolowercase" if evaluated.is_empty() => Ok(Value::RuntimeString(RuntimeStringSource::CaseConvert { source: Box::new(source), uppercase: false })),
+                    "touppercase" if evaluated.is_empty() => Ok(Value::RuntimeString(RuntimeStringSource::CaseConvert { source: Box::new(source), uppercase: true })),
+                    _ => Err(format!("Unknown runtime string method or invalid argument count: {name}")),
+                },
+                _ => Err(format!("String method '{name}' requires a string receiver")),
+            }
+        }
+        Expression::Property { receiver, name } => {
+            let receiver = evaluate(receiver, variables, constants, functions, file_actions, in_function, return_value)?;
+            match (name.as_str(), receiver) {
+                ("length", Value::String(text)) => Ok(Value::Number(text.chars().count() as f64)),
+                ("length", Value::Array(values)) => Ok(Value::Number(values.len() as f64)),
+                ("length", Value::RuntimeString(source)) => Ok(Value::RuntimeNumber(RuntimeNumberSource::StringLength(Box::new(source)))),
+                ("length", Value::RuntimeArray(source)) => Ok(Value::RuntimeNumber(RuntimeNumberSource::ArrayLength(Box::new(source)))),
+                _ => Err(format!("Unknown property '{name}'")),
+            }
+        }
         Expression::Call { name, arguments } if name == "file.list" => {
             if arguments.len() != 1 {
                 return Err("file.list expects exactly one argument".into());
@@ -908,10 +1270,43 @@ fn evaluate(
                 Value::String(path) => path,
                 _ => return Err("file.list path must be a string".into()),
             };
-            Ok(Value::RuntimeString(RuntimeStringSource::NativeCall {
+            Ok(Value::RuntimeArray(RuntimeStringSource::NativeCall {
                 operation: 17,
                 arguments: vec![path],
             }))
+        }
+        Expression::Call { name, arguments } if name == "file.isdir" => {
+            if arguments.len() != 1 { return Err("file.isDir expects exactly one path".into()); }
+            let path = match evaluate(&arguments[0], variables, constants, functions, file_actions, in_function, return_value)? {
+                Value::String(path) => path,
+                _ => return Err("file.isDir path must be a string".into()),
+            };
+            Ok(Value::RuntimeBoolean(RuntimeBooleanSource::FileIsDir(path)))
+        }
+        Expression::Call { name, arguments } if name == "getkey" => {
+            if !arguments.is_empty() { return Err("getKey expects no arguments".into()); }
+            Ok(Value::RuntimeArray(RuntimeStringSource::NativeCall { operation: 18, arguments: Vec::new() }))
+        }
+        Expression::Call { name, arguments } if name == "cursor.hide" || name == "cursor.show" => {
+            if !arguments.is_empty() { return Err(format!("{name} expects no arguments")); }
+            Ok(Value::RuntimeString(RuntimeStringSource::NativeCall { operation: if name == "cursor.hide" { 20 } else { 21 }, arguments: Vec::new() }))
+        }
+        Expression::Call { name, arguments } if name == "hexstringtonumber" => {
+            if arguments.len() != 1 { return Err("hexStringToNumber expects exactly one string".into()); }
+            match evaluate(&arguments[0], variables, constants, functions, file_actions, in_function, return_value)? {
+                Value::String(value) => u64::from_str_radix(&value, 16).map(|number| Value::Number(number as f64)).map_err(|_| "hexStringToNumber expects hexadecimal text".into()),
+                Value::RuntimeString(source) => Ok(Value::RuntimeNumber(RuntimeNumberSource::ParseHexString(source))),
+                _ => Err("hexStringToNumber expects a string".into()),
+            }
+        }
+        Expression::Call { name, arguments } if name == "numbertohexstring" => {
+            if arguments.len() != 1 { return Err("numberToHexString expects exactly one number".into()); }
+            match evaluate(&arguments[0], variables, constants, functions, file_actions, in_function, return_value)? {
+                Value::Number(value) if value.is_finite() && value >= 0.0 && value.fract() == 0.0 && value <= u64::MAX as f64 => Ok(Value::String(format!("{:x}", value as u64))),
+                Value::RuntimeNumber(source) => Ok(Value::RuntimeString(RuntimeStringSource::NumberToHex(Box::new(source)))),
+                Value::Number(_) => Err("numberToHexString expects a non-negative whole number".into()),
+                _ => Err("numberToHexString expects a number".into()),
+            }
         }
         Expression::Call { name, arguments }
             if matches!(name.as_str(), "abs" | "round" | "floor" | "ceil" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "sqrt" | "pow" | "numbertostring" | "stringtonumber") =>
@@ -925,14 +1320,26 @@ fn evaluate(
             match name.as_str() {
                 "numbertostring" => match values.remove(0) {
                     Value::Number(value) => Ok(Value::String(value.to_string())),
+                    Value::RuntimeNumber(source) => Ok(Value::RuntimeString(RuntimeStringSource::NumberToString(Box::new(source)))),
                     _ => Err("numberToString expects a number".into()),
                 },
                 "stringtonumber" => match values.remove(0) {
                     Value::String(value) => value.parse::<f64>().map(Value::Number).map_err(|_| "stringToNumber argument must contain a valid number".into()),
+                    Value::RuntimeString(source) => Ok(Value::RuntimeNumber(RuntimeNumberSource::ParseString(source))),
                     _ => Err("stringToNumber expects a string".into()),
                 },
                 "pow" => match (&values[0], &values[1]) {
                     (Value::Number(base), Value::Number(exponent)) => Ok(Value::Number(base.powf(*exponent))),
+                    (Value::RuntimeNumber(_), _) | (_, Value::RuntimeNumber(_)) => {
+                        let operand = |value: Value| match value {
+                            Value::Number(value) => Ok(RuntimeNumberOperand::Static(value)),
+                            Value::RuntimeNumber(source) => Ok(RuntimeNumberOperand::Runtime(Box::new(source))),
+                            _ => Err("pow expects two numbers".to_owned()),
+                        };
+                        Ok(Value::RuntimeNumber(RuntimeNumberSource::Power {
+                            base: operand(values[0].clone())?, exponent: operand(values[1].clone())?,
+                        }))
+                    }
                     _ => Err("pow expects two numbers".into()),
                 },
                 operation => match values.remove(0) {
@@ -941,6 +1348,10 @@ fn evaluate(
                         "ceil" => value.ceil(), "sin" => value.sin(), "cos" => value.cos(),
                         "tan" => value.tan(), "asin" => value.asin(), "acos" => value.acos(),
                         "atan" => value.atan(), "sqrt" => value.sqrt(), _ => unreachable!(),
+                    })),
+                    Value::RuntimeNumber(source) => Ok(Value::RuntimeNumber(RuntimeNumberSource::UnaryMath {
+                        operation: match operation { "abs" => "fabs", other => other }.to_owned(),
+                        value: Box::new(source),
                     })),
                     _ => Err(format!("{name} expects a number")),
                 },
@@ -986,6 +1397,25 @@ fn evaluate(
             if arguments.is_empty() {
                 return Err("listInput expects at least one choice".into());
             }
+            if arguments.len() == 1 {
+                match evaluate(&arguments[0], variables, constants, functions, file_actions, in_function, return_value)? {
+                    Value::RuntimeArray(source) => return Ok(Value::RuntimeString(RuntimeStringSource::ListInput(Box::new(source)))),
+                    Value::RuntimeString(_) => return Err("listInput expects an array, not a string".into()),
+                    Value::Array(values) => {
+                        let mut choices = Vec::new();
+                        for value in values {
+                            match value {
+                                Value::String(value) if !value.is_empty() => choices.push(value),
+                                Value::String(_) => return Err("listInput choices cannot be empty".into()),
+                                _ => return Err("listInput array entries must be strings".into()),
+                            }
+                        }
+                        if choices.is_empty() { return Err("listInput expects at least one choice".into()); }
+                        return Ok(Value::RuntimeString(RuntimeStringSource::NativeCall { operation: 9, arguments: vec![choices.join("\u{1f}")] }));
+                    }
+                    _ => return Err("listInput expects an array or strings".into()),
+                }
+            }
             let mut choices = Vec::new();
             for argument in arguments {
                 match evaluate(argument, variables, constants, functions, file_actions, in_function, return_value)? {
@@ -994,9 +1424,7 @@ fn evaluate(
                     _ => return Err("listInput choices must be strings".into()),
                 }
             }
-            if choices.iter().any(|choice| choice.contains('\u{1f}')) {
-                return Err("listInput choices cannot contain the reserved unit-separator character".into());
-            }
+            if choices.iter().any(|choice| choice.contains('\u{1f}')) { return Err("listInput choices cannot contain the reserved unit-separator character".into()); }
             Ok(Value::RuntimeString(RuntimeStringSource::NativeCall { operation: 9, arguments: vec![choices.join("\u{1f}")] }))
         }
         Expression::Call { name, arguments } if matches!(name.as_str(), "rpls" | "replacescreen" | "rplacescreen") => {
@@ -1298,11 +1726,47 @@ fn evaluate(
                 name,
             )))
         }
-        Expression::Call { name, arguments } if name.contains('.') && variables.get(name.split('.').next().unwrap_or("")).is_some_and(|value| matches!(value, Value::Array(_))) => {
+        Expression::Call { name, arguments } if name.contains('.') && variables.get(&format!("\0private:{}", name.split('.').next().unwrap_or(""))).or_else(|| variables.get(&format!("\0fileprivate:{}", name.split('.').next().unwrap_or("")))).or_else(|| variables.get(name.split('.').next().unwrap_or(""))).is_some_and(|value| matches!(value, Value::Array(_) | Value::String(_))) => {
             let (receiver, method) = name.split_once('.').unwrap();
-            let mut values = match variables.get(receiver).cloned() {
-                Some(Value::Array(values)) => values,
-                _ => unreachable!(),
+            let receiver_value = variables.get(&format!("\0private:{receiver}")).or_else(|| variables.get(&format!("\0fileprivate:{receiver}"))).or_else(|| variables.get(receiver)).cloned().unwrap();
+            if let Value::String(value) = receiver_value {
+                let mut evaluated = Vec::with_capacity(arguments.len());
+                for argument in arguments { evaluated.push(evaluate(argument, variables, constants, functions, file_actions, in_function, return_value)?); }
+                return match method {
+                    "length" if evaluated.is_empty() => Ok(Value::Number(value.chars().count() as f64)),
+                    "slice" if (1..=2).contains(&evaluated.len()) => {
+                        if evaluated.iter().any(|item| matches!(item, Value::RuntimeNumber(_))) {
+                            let to_operand = |item: Value, label: &str| -> Result<RuntimeNumberOperand, String> {
+                                match item {
+                                    Value::Number(number) => Ok(RuntimeNumberOperand::Static(number)),
+                                    Value::RuntimeNumber(number) => Ok(RuntimeNumberOperand::Runtime(Box::new(number))),
+                                    _ => Err(format!("{label} must be a number")),
+                                }
+                            };
+                            let mut args = evaluated;
+                            let start = to_operand(args.remove(0), "string slice start")?;
+                            let end = if args.is_empty() { None } else { Some(to_operand(args.remove(0), "string slice end")?) };
+                            Ok(Value::RuntimeString(RuntimeStringSource::SliceDynamic { source: Box::new(RuntimeStringSource::Literal(value)), start, end }))
+                        } else {
+                            let start = array_position(&evaluated[0], value.chars().count(), "string slice start")?;
+                            let end = if evaluated.len() == 2 { array_position(&evaluated[1], value.chars().count(), "string slice end")? } else { value.chars().count() };
+                            let chars = value.chars().collect::<Vec<_>>();
+                            Ok(Value::String(chars[start.min(chars.len())..end.min(chars.len())].iter().collect()))
+                        }
+                    }
+                    "indexof" if evaluated.len() == 1 => match evaluated.remove(0) {
+                        Value::String(needle) => Ok(Value::Number(value.find(&needle).map(|byte| value[..byte].chars().count() as f64).unwrap_or(-1.0))),
+                        Value::RuntimeString(needle) => Ok(Value::RuntimeNumber(RuntimeNumberSource::StringIndexOf { source: Box::new(RuntimeStringSource::Literal(value)), value: StringOperand::Runtime(needle) })),
+                        _ => Err("string.indexOf expects a string".into()),
+                    },
+                    "tolowercase" if evaluated.is_empty() => Ok(Value::String(value.to_lowercase())),
+                    "touppercase" if evaluated.is_empty() => Ok(Value::String(value.to_uppercase())),
+                    _ => Err(format!("Unknown string method or invalid argument count: {name}")),
+                };
+            }
+            let mut values = match receiver_value {
+                Value::Array(values) => values,
+                _ => return Err(format!("'{receiver}' does not support method calls")),
             };
             if constants.contains(receiver) && matches!(method, "push" | "pop" | "shift" | "unshift" | "splice") {
                 return Err(format!("Cannot modify constant array '{receiver}'"));
@@ -1347,6 +1811,52 @@ fn evaluate(
             };
             variables.insert(receiver.to_owned(), Value::Array(values));
             Ok(result)
+        }
+        Expression::Call { name, arguments } if name.contains('.') && variables.get(&format!("\0private:{}", name.split('.').next().unwrap_or(""))).or_else(|| variables.get(&format!("\0fileprivate:{}", name.split('.').next().unwrap_or("")))).or_else(|| variables.get(name.split('.').next().unwrap_or(""))).is_some_and(|value| matches!(value, Value::RuntimeArray(_))) => {
+            let (receiver, method) = name.split_once('.').unwrap();
+            let source = match variables.get(&format!("\0private:{receiver}")).or_else(|| variables.get(&format!("\0fileprivate:{receiver}"))).or_else(|| variables.get(receiver)).cloned().unwrap() { Value::RuntimeArray(source) => source, _ => unreachable!() };
+            let mut evaluated = Vec::with_capacity(arguments.len());
+            for argument in arguments { evaluated.push(evaluate(argument, variables, constants, functions, file_actions, in_function, return_value)?); }
+            match method {
+                "length" if evaluated.is_empty() => Ok(Value::RuntimeNumber(RuntimeNumberSource::ArrayLength(Box::new(source)))),
+                "includes" if evaluated.len() == 1 => {
+                    let value = match evaluated.remove(0) { Value::String(value) => StringOperand::Static(value), Value::RuntimeString(source) => StringOperand::Runtime(source), _ => return Err("array.includes expects a string".into()) };
+                    Ok(Value::RuntimeBoolean(RuntimeBooleanSource::ArrayIncludes { source: Box::new(source), value }))
+                }
+                "indexof" if evaluated.len() == 1 => {
+                    let value = match evaluated.remove(0) { Value::String(value) => StringOperand::Static(value), Value::RuntimeString(source) => StringOperand::Runtime(source), _ => return Err("array.indexOf expects a string".into()) };
+                    Ok(Value::RuntimeNumber(RuntimeNumberSource::ArrayIndexOf { source: Box::new(source), value }))
+                }
+                _ => Err(format!("Unknown runtime array method or invalid argument count: {name}")),
+            }
+        }
+        Expression::Call { name, arguments } if name.contains('.') && variables.get(&format!("\0private:{}", name.split('.').next().unwrap_or(""))).or_else(|| variables.get(&format!("\0fileprivate:{}", name.split('.').next().unwrap_or("")))).or_else(|| variables.get(name.split('.').next().unwrap_or(""))).is_some_and(|value| matches!(value, Value::RuntimeString(_))) => {
+            let (receiver, method) = name.split_once('.').unwrap();
+            let source = match variables.get(&format!("\0private:{receiver}")).or_else(|| variables.get(&format!("\0fileprivate:{receiver}"))).or_else(|| variables.get(receiver)).cloned().unwrap() { Value::RuntimeString(source) => source, _ => unreachable!() };
+            let mut evaluated = Vec::with_capacity(arguments.len());
+            for argument in arguments { evaluated.push(evaluate(argument, variables, constants, functions, file_actions, in_function, return_value)?); }
+            match method {
+                "length" if evaluated.is_empty() => Ok(Value::RuntimeNumber(RuntimeNumberSource::StringLength(Box::new(source)))),
+                "slice" if (1..=2).contains(&evaluated.len()) => {
+                    let to_operand = |value: Value, label: &str| -> Result<RuntimeNumberOperand, String> {
+                        match value {
+                            Value::Number(number) => Ok(RuntimeNumberOperand::Static(number)),
+                            Value::RuntimeNumber(number) => Ok(RuntimeNumberOperand::Runtime(Box::new(number))),
+                            _ => Err(format!("{label} must be a number")),
+                        }
+                    };
+                    let start = to_operand(evaluated.remove(0), "string slice start")?;
+                    let end = if evaluated.is_empty() { None } else { Some(to_operand(evaluated.remove(0), "string slice end")?) };
+                    Ok(Value::RuntimeString(RuntimeStringSource::SliceDynamic { source: Box::new(source), start, end }))
+                }
+                "indexof" if evaluated.len() == 1 => {
+                    let value = match evaluated.remove(0) { Value::String(value) => StringOperand::Static(value), Value::RuntimeString(source) => StringOperand::Runtime(source), _ => return Err("string.indexOf expects a string".into()) };
+                    Ok(Value::RuntimeNumber(RuntimeNumberSource::StringIndexOf { source: Box::new(source), value }))
+                }
+                "tolowercase" if evaluated.is_empty() => Ok(Value::RuntimeString(RuntimeStringSource::CaseConvert { source: Box::new(source), uppercase: false })),
+                "touppercase" if evaluated.is_empty() => Ok(Value::RuntimeString(RuntimeStringSource::CaseConvert { source: Box::new(source), uppercase: true })),
+                _ => Err(format!("Unknown runtime string method or invalid argument count: {name}")),
+            }
         }
         Expression::Call { name, arguments } if functions.contains_key(name) => {
             let _call_guard = FunctionCallGuard::enter(name)?;
@@ -1413,9 +1923,10 @@ fn evaluate(
             match flow {
                 ExecutionFlow::Continue | ExecutionFlow::FunctionExit => {}
                 ExecutionFlow::Exit(code) => {
-                    return Err(format!(
-                        "Function '{name}' attempted to exit the application with code {code}"
-                    ));
+                    return Err(format!("Function '{name}' attempted to exit the application with code {code}"));
+                }
+                ExecutionFlow::ExitApp(code) => {
+                    APPLICATION_EXIT_CODE.with(|exit_code| exit_code.set(Some(code)));
                 }
                 ExecutionFlow::Break => return Err("break cannot cross a function boundary".into()),
                 ExecutionFlow::ContinueLoop => {
@@ -1461,16 +1972,49 @@ fn evaluate(
             )?;
             match op {
                 BinaryOp::And | BinaryOp::Or => match (left, right) {
-                    (Value::Boolean(a), Value::Boolean(b)) => {
-                        Ok(Value::Boolean(if matches!(op, BinaryOp::And) {
-                            a && b
+                    (Value::Boolean(a), Value::Boolean(b)) => Ok(Value::Boolean(if matches!(op, BinaryOp::And) { a && b } else { a || b })),
+                    (left, right) if matches!(left, Value::RuntimeBoolean(_)) || matches!(right, Value::RuntimeBoolean(_)) => {
+                        let to_source = |value: Value| match value {
+                            Value::Boolean(value) => Ok(RuntimeBooleanSource::Constant(value)),
+                            Value::RuntimeBoolean(source) => Ok(source),
+                            _ => Err("Boolean operators require true or false values".to_owned()),
+                        };
+                        let left = Box::new(to_source(left)?);
+                        let right = Box::new(to_source(right)?);
+                        Ok(Value::RuntimeBoolean(if matches!(op, BinaryOp::And) {
+                            RuntimeBooleanSource::And(left, right)
                         } else {
-                            a || b
+                            RuntimeBooleanSource::Or(left, right)
                         }))
                     }
                     _ => Err("Boolean operators require true or false values".into()),
                 },
                 BinaryOp::Equal | BinaryOp::NotEqual => {
+                    if matches!(left, Value::RuntimeNumber(_)) || matches!(right, Value::RuntimeNumber(_)) {
+                        let operand = |value: Value| match value {
+                            Value::Number(value) => Ok(RuntimeNumberOperand::Static(value)),
+                            Value::RuntimeNumber(source) => Ok(RuntimeNumberOperand::Runtime(Box::new(source))),
+                            _ => Err("Runtime numeric comparisons require two numbers".to_owned()),
+                        };
+                        return Ok(Value::RuntimeBoolean(RuntimeBooleanSource::NumberComparison {
+                            left: operand(left)?, operator: *op, right: operand(right)?,
+                        }));
+                    }
+                    if matches!(left, Value::RuntimeString(_)) || matches!(right, Value::RuntimeString(_)) {
+                        let left = match left {
+                            Value::RuntimeString(source) => StringOperand::Runtime(source),
+                            Value::String(value) => StringOperand::Static(value),
+                            _ => return Err("Runtime string comparisons require two strings".into()),
+                        };
+                        let right = match right {
+                            Value::RuntimeString(source) => StringOperand::Runtime(source),
+                            Value::String(value) => StringOperand::Static(value),
+                            _ => return Err("Runtime string comparisons require two strings".into()),
+                        };
+                        return Ok(Value::RuntimeBoolean(RuntimeBooleanSource::Comparison(RuntimeComparison {
+                            left, right, operator: *op,
+                        })));
+                    }
                     let equal = match (&left, &right) {
                         (Value::Number(a), Value::Number(b)) => a == b,
                         (Value::Boolean(a), Value::Boolean(b)) => a == b,
@@ -1478,34 +2022,45 @@ fn evaluate(
                         (Value::Array(a), Value::Array(b)) => a.len() == b.len() && a.iter().zip(b).all(|(left, right)| values_equal(left, right)),
                         (Value::Null, Value::Null) => true,
                         (Value::Null, _) | (_, Value::Null) => false,
-                        (Value::RuntimeString(_), _) | (_, Value::RuntimeString(_)) => {
-                            return Err("Runtime string comparisons are not supported yet".into());
-                        }
-                        (Value::ProcessHandle(_), _) | (_, Value::ProcessHandle(_)) => {
-                            return Err("Process handles cannot be compared".into());
-                        }
-_ => false,
+                        (Value::ProcessHandle(_), _) | (_, Value::ProcessHandle(_)) => return Err("Process handles cannot be compared".into()),
+                        _ => false,
                     };
-                    Ok(Value::Boolean(if matches!(op, BinaryOp::Equal) {
-                        equal
-                    } else {
-                        !equal
-                    }))
+                    Ok(Value::Boolean(if matches!(op, BinaryOp::Equal) { equal } else { !equal }))
                 }
                 BinaryOp::Greater
                 | BinaryOp::Less
                 | BinaryOp::GreaterEqual
                 | BinaryOp::LessEqual => {
+                    if matches!(left, Value::RuntimeNumber(_)) || matches!(right, Value::RuntimeNumber(_)) {
+                        let operand = |value: Value| match value {
+                            Value::Number(value) => Ok(RuntimeNumberOperand::Static(value)),
+                            Value::RuntimeNumber(source) => Ok(RuntimeNumberOperand::Runtime(Box::new(source))),
+                            _ => Err("Runtime numeric comparisons require two numbers".to_owned()),
+                        };
+                        return Ok(Value::RuntimeBoolean(RuntimeBooleanSource::NumberComparison {
+                            left: operand(left)?, operator: *op, right: operand(right)?,
+                        }));
+                    }
+                    if matches!(left, Value::RuntimeString(_)) || matches!(right, Value::RuntimeString(_)) {
+                        let left = match left {
+                            Value::RuntimeString(source) => StringOperand::Runtime(source),
+                            Value::String(value) => StringOperand::Static(value),
+                            _ => return Err("Runtime string comparisons require two strings".into()),
+                        };
+                        let right = match right {
+                            Value::RuntimeString(source) => StringOperand::Runtime(source),
+                            Value::String(value) => StringOperand::Static(value),
+                            _ => return Err("Runtime string comparisons require two strings".into()),
+                        };
+                        return Ok(Value::RuntimeBoolean(RuntimeBooleanSource::Comparison(RuntimeComparison {
+                            left, right, operator: *op,
+                        })));
+                    }
                     let ordering = match (&left, &right) {
                         (Value::Number(a), Value::Number(b)) => a.partial_cmp(b),
                         (Value::String(a), Value::String(b)) => Some(a.cmp(b)),
-                        _ => {
-                            return Err(
-                                "Comparison requires values of the same comparable type".into()
-                            );
-                        }
-                    }
-                    .ok_or("Cannot compare NaN values")?;
+                        _ => return Err("Comparison requires values of the same comparable type".into()),
+                    }.ok_or("Cannot compare NaN values")?;
                     use std::cmp::Ordering;
                     Ok(Value::Boolean(match op {
                         BinaryOp::Greater => ordering == Ordering::Greater,
@@ -1516,6 +2071,17 @@ _ => false,
                     }))
                 }
                 _ => match (left, right) {
+                    (left @ Value::RuntimeNumber(_), right @ (Value::RuntimeNumber(_) | Value::Number(_)))
+                    | (left @ Value::Number(_), right @ Value::RuntimeNumber(_)) => {
+                        let operand = |value: Value| match value {
+                            Value::Number(value) => RuntimeNumberOperand::Static(value),
+                            Value::RuntimeNumber(source) => RuntimeNumberOperand::Runtime(Box::new(source)),
+                            _ => unreachable!(),
+                        };
+                        Ok(Value::RuntimeNumber(RuntimeNumberSource::Binary {
+                            left: operand(left), operator: *op, right: operand(right),
+                        }))
+                    }
                     (Value::Number(a), Value::Number(b)) => {
                         let value = match op {
                             BinaryOp::Add => a + b,
@@ -1576,6 +2142,9 @@ fn format_value(value: &Value) -> String {
         Value::String(string) => string.clone(),
         Value::Array(values) => format!("[{}]", values.iter().map(format_value).collect::<Vec<_>>().join(", ")),
         Value::RuntimeString(_) => "<runtime string>".into(),
+        Value::RuntimeArray(_) => "<runtime array>".into(),
+        Value::RuntimeBoolean(_) => "<runtime boolean>".into(),
+        Value::RuntimeNumber(_) => "<runtime number>".into(),
         Value::ProcessHandle(_) => "<process handle>".into(),
         Value::NetworkHandle(_) => "<network handle>".into(),
     }
@@ -1584,9 +2153,43 @@ fn format_value(value: &Value) -> String {
 enum ExecutionFlow {
     Continue,
     Exit(i32),
+    ExitApp(i32),
     FunctionExit,
     Break,
     ContinueLoop,
+}
+
+fn collect_loop_mutations(statements: &[parser::Statement], names: &mut HashSet<String>) {
+    for statement in statements {
+        match statement {
+            parser::Statement::Assign { name, .. }
+            | parser::Statement::Increment { name, .. }
+            | parser::Statement::CompoundAssign { name, .. } => { names.insert(name.clone()); }
+            // A private declaration inside the loop body is created when that body
+            // executes; it is not a pre-existing loop-carried variable.
+            parser::Statement::PrivateAssign { .. } => {}
+            parser::Statement::If { then_branch, else_branch, .. } => {
+                collect_loop_mutations(then_branch, names);
+                collect_loop_mutations(else_branch, names);
+            }
+            parser::Statement::While { body, .. } => collect_loop_mutations(body, names),
+            _ => {}
+        }
+    }
+}
+
+fn collect_loop_private_declarations(statements: &[parser::Statement], names: &mut HashSet<String>) {
+    for statement in statements {
+        match statement {
+            parser::Statement::PrivateAssign { name, .. } => { names.insert(name.clone()); }
+            parser::Statement::If { then_branch, else_branch, .. } => {
+                collect_loop_private_declarations(then_branch, names);
+                collect_loop_private_declarations(else_branch, names);
+            }
+            parser::Statement::While { body, .. } => collect_loop_private_declarations(body, names),
+            _ => {}
+        }
+    }
 }
 
 fn execute_statements(
@@ -1602,7 +2205,7 @@ fn execute_statements(
         match statement {
             parser::Statement::Function { .. } | parser::Statement::FunctionAlias { .. } => {}
             parser::Statement::PrivateAssign { name, value } => {
-                let key = format!("\0private:{name}");
+                let key = if in_function { format!("\0private:{name}") } else { format!("\0fileprivate:{name}") };
                 if constants.contains(&key) {
                     return Err(format!("Cannot reassign private constant '{name}'"));
                 }
@@ -1626,7 +2229,8 @@ fn execute_statements(
             }
             parser::Statement::Increment { name, amount } => {
                 let private_key = format!("\0private:{name}");
-                let target = if variables.contains_key(&private_key) { &private_key } else { name };
+                let file_private_key = format!("\0fileprivate:{name}");
+                let target = if variables.contains_key(&private_key) { &private_key } else if variables.contains_key(&file_private_key) { &file_private_key } else { name };
                 if constants.contains(target) {
                     return Err(format!("Cannot modify constant '{name}'"));
                 }
@@ -1638,57 +2242,60 @@ fn execute_statements(
                     Value::Number(value) => {
                         variables.insert(target.clone(), Value::Number(value + amount));
                     }
-                    _ => {
-                        return Err(format!(
-                            "Increment/decrement requires numeric variable '{name}'"
-                        ));
+                    Value::RuntimeNumber(source) => {
+                        file_actions.push(CompiledAction::LoadRuntimeNumber {
+                            name: target.clone(),
+                            source: RuntimeNumberSource::Binary {
+                                left: RuntimeNumberOperand::Runtime(Box::new(source)),
+                                operator: parser::BinaryOp::Add,
+                                right: RuntimeNumberOperand::Static(*amount),
+                            },
+                        });
+                        variables.insert(target.clone(), Value::RuntimeNumber(RuntimeNumberSource::Variable(target.clone())));
                     }
+                    _ => return Err(format!("Increment/decrement requires numeric variable '{name}'")),
                 }
             }
             parser::Statement::CompoundAssign { name, op, value } => {
                 let private_key = format!("\0private:{name}");
-                let target = if variables.contains_key(&private_key) { &private_key } else { name };
-                if constants.contains(target) {
-                    return Err(format!("Cannot modify constant '{name}'"));
-                }
-                let left = variables
-                    .get(target)
-                    .cloned()
-                    .ok_or_else(|| format!("Undefined variable '{name}'"))?;
-                let right = evaluate(
-                    value,
-                    variables,
-                    constants,
-                    functions,
-                    file_actions,
-                    in_function,
-                    return_value,
-                )?;
-                let expression = parser::Expression::Binary {
-                    left: Box::new(match left {
-                        Value::Number(value) => parser::Expression::Number(value),
-                        _ => {
-                            return Err(format!(
-                                "Compound arithmetic requires numeric variable '{name}'"
-                            ));
-                        }
-                    }),
-                    op: *op,
-                    right: Box::new(match right {
-                        Value::Number(value) => parser::Expression::Number(value),
-                        _ => return Err("Compound arithmetic requires a numeric value".into()),
-                    }),
+                let file_private_key = format!("\0fileprivate:{name}");
+                let target = if variables.contains_key(&private_key) { &private_key } else if variables.contains_key(&file_private_key) { &file_private_key } else { name };
+                if constants.contains(target) { return Err(format!("Cannot modify constant '{name}'")); }
+                let left = variables.get(target).cloned().ok_or_else(|| format!("Undefined variable '{name}'"))?;
+                let right = evaluate(value, variables, constants, functions, file_actions, in_function, return_value)?;
+                let to_operand = |value: Value| -> Result<RuntimeNumberOperand, String> {
+                    match value {
+                        Value::Number(value) => Ok(RuntimeNumberOperand::Static(value)),
+                        Value::RuntimeNumber(source) => Ok(RuntimeNumberOperand::Runtime(Box::new(source))),
+                        _ => Err("Compound arithmetic requires numeric values".into()),
+                    }
                 };
-                let updated = evaluate(
-                    &expression,
-                    variables,
-                    constants,
-                    functions,
-                    file_actions,
-                    in_function,
-                    return_value,
-                )?;
-                variables.insert(target.clone(), updated);
+                match left {
+                    Value::Number(left) => match right {
+                        Value::Number(right) => {
+                            let expression = parser::Expression::Binary {
+                                left: Box::new(parser::Expression::Number(left)), op: *op,
+                                right: Box::new(parser::Expression::Number(right)),
+                            };
+                            let updated = evaluate(&expression, variables, constants, functions, file_actions, in_function, return_value)?;
+                            variables.insert(target.clone(), updated);
+                        }
+                        _ => return Err("Compound arithmetic requires numeric values".into()),
+                    },
+                    Value::RuntimeNumber(left) => {
+                        let right = to_operand(right)?;
+                        file_actions.push(CompiledAction::LoadRuntimeNumber {
+                            name: target.clone(),
+                            source: RuntimeNumberSource::Binary {
+                                left: RuntimeNumberOperand::Runtime(Box::new(left)),
+                                operator: *op,
+                                right,
+                            },
+                        });
+                        variables.insert(target.clone(), Value::RuntimeNumber(RuntimeNumberSource::Variable(target.clone())));
+                    }
+                    _ => return Err(format!("Compound arithmetic requires numeric variable '{name}'")),
+                }
             }
             parser::Statement::Assign {
                 name,
@@ -1696,7 +2303,8 @@ fn execute_statements(
                 constant,
             } => {
                 let private_key = format!("\0private:{name}");
-                let target = if variables.contains_key(&private_key) { &private_key } else { name };
+                let file_private_key = format!("\0fileprivate:{name}");
+                let target = if variables.contains_key(&private_key) { &private_key } else if variables.contains_key(&file_private_key) { &file_private_key } else { name };
                 if constants.contains(target) {
                     return Err(format!("Cannot reassign constant '{name}'"));
                 }
@@ -1791,32 +2399,43 @@ fn execute_statements(
                             port,
                         });
                         Value::NetworkHandle(name.clone())
-                    } else if function == "process.start" {
+                    } else if function == "process.wait" {
                         if arguments.len() != 1 {
-                            return Err("process.start expects exactly one executable path".into());
+                            return Err("process.wait expects exactly one process handle".into());
                         }
-                        match evaluate(
-                            &arguments[0],
-                            variables,
-                            constants,
-                            functions,
-                            file_actions,
-                            in_function,
-                            return_value,
+                        let process_variable = match evaluate(
+                            &arguments[0], variables, constants, functions, file_actions,
+                            in_function, return_value,
                         )? {
-                            Value::String(path) if !path.is_empty() => {
-                                file_actions.push(CompiledAction::ProcessStart {
-                                    variable: name.clone(),
-                                    path,
-                                });
-                            }
+                            Value::ProcessHandle(variable) => variable,
+                            _ => return Err("process.wait expects a handle returned by process.start".into()),
+                        };
+                        file_actions.push(CompiledAction::ProcessWait {
+                            variable: process_variable,
+                            result: Some(name.clone()),
+                        });
+                        Value::RuntimeNumber(RuntimeNumberSource::Variable(name.clone()))
+                    } else if function == "process.start" {
+                        if arguments.is_empty() {
+                            return Err("process.start expects an executable path".into());
+                        }
+                        let path = evaluate(&arguments[0], variables, constants, functions, file_actions, in_function, return_value)?;
+                        let mut process_arguments = Vec::with_capacity(arguments.len().saturating_sub(1));
+                        for argument in arguments.iter().skip(1) {
+                            process_arguments.push(match evaluate(argument, variables, constants, functions, file_actions, in_function, return_value)? {
+                                Value::String(value) => StringOperand::Static(value),
+                                Value::RuntimeString(source) => StringOperand::Runtime(source),
+                                _ => return Err("process.start arguments must be strings".into()),
+                            });
+                        }
+                        match path {
+                            Value::String(path) if !path.is_empty() => file_actions.push(CompiledAction::ProcessStart {
+                                variable: name.clone(), path, arguments: process_arguments,
+                            }),
                             Value::String(_) => return Err("process.start executable path cannot be empty".into()),
-                            Value::RuntimeString(source) => {
-                                file_actions.push(CompiledAction::ProcessStartRuntime {
-                                    variable: name.clone(),
-                                    source,
-                                });
-                            }
+                            Value::RuntimeString(source) => file_actions.push(CompiledAction::ProcessStartRuntime {
+                                variable: name.clone(), source, arguments: process_arguments,
+                            }),
                             _ => return Err("process.start executable path must be a string".into()),
                         }
                         Value::ProcessHandle(name.clone())
@@ -1842,12 +2461,21 @@ fn execute_statements(
                         return_value,
                     )?
                 };
+                if let Value::RuntimeArray(source) = value {
+                    file_actions.push(CompiledAction::LoadRuntimeString { name: name.clone(), source });
+                    value = Value::RuntimeArray(RuntimeStringSource::Variable(name.clone()));
+                }
                 if let Value::RuntimeString(source) = value {
-                    file_actions.push(CompiledAction::LoadRuntimeString {
-                        name: name.clone(),
-                        source,
-                    });
+                    file_actions.push(CompiledAction::LoadRuntimeString { name: name.clone(), source });
                     value = Value::RuntimeString(RuntimeStringSource::Variable(name.clone()));
+                }
+                if let Value::RuntimeNumber(source) = value {
+                    file_actions.push(CompiledAction::LoadRuntimeNumber { name: name.clone(), source });
+                    value = Value::RuntimeNumber(RuntimeNumberSource::Variable(name.clone()));
+                }
+                if let Value::RuntimeBoolean(source) = value {
+                    file_actions.push(CompiledAction::LoadRuntimeBoolean { name: name.clone(), source });
+                    value = Value::RuntimeBoolean(RuntimeBooleanSource::Variable(name.clone()));
                 }
                 variables.insert(target.clone(), value);
                 if *constant {
@@ -1856,6 +2484,22 @@ fn execute_statements(
             }
             parser::Statement::Expression(expression) => {
                 match expression {
+                    parser::Expression::Call { name, arguments } if name == "error" => {
+                        if arguments.len() != 1 { return Err("error expects exactly one message".into()); }
+                        let message = match evaluate(&arguments[0], variables, constants, functions, file_actions, in_function, return_value)? {
+                            Value::String(value) => StringOperand::Static(value),
+                            Value::RuntimeString(source) => StringOperand::Runtime(source),
+                            _ => return Err("error message must be a string".into()),
+                        };
+                        file_actions.push(CompiledAction::RaiseError { message });
+                    }
+                    parser::Expression::Call { name: _, arguments: _ } if matches!(expression, parser::Expression::Call { name, .. } if name == "cursor.hide" || name == "cursor.show") => {
+                        let visible = matches!(expression, parser::Expression::Call { name, .. } if name == "cursor.show");
+                        file_actions.push(CompiledAction::StreamWrite {
+                            stream: StreamKind::Stdout,
+                            contents: StringOperand::Static(if visible { "\x1b[?25h".into() } else { "\x1b[?25l".into() }),
+                        });
+                    }
                     parser::Expression::Call { name, arguments } if name == "net.udp.send" => {
                         if arguments.len() != 4 {
                             return Err("net.udp.send expects a socket handle, string, host, and destination port".into());
@@ -2014,7 +2658,7 @@ fn execute_statements(
                             }
                         };
                         if name == "process.wait" {
-                            file_actions.push(CompiledAction::ProcessWait { variable });
+                            file_actions.push(CompiledAction::ProcessWait { variable, result: None });
                         } else {
                             file_actions.push(CompiledAction::ProcessKill { variable });
                         }
@@ -2124,9 +2768,11 @@ fn execute_statements(
                     return_value,
                 )?;
                 match value {
-                    Value::RuntimeString(source) => {
+                    Value::RuntimeString(source) | Value::RuntimeArray(source) => {
                         file_actions.push(CompiledAction::PrintRuntimeString { source })
                     }
+                    Value::RuntimeBoolean(source) => file_actions.push(CompiledAction::PrintRuntimeBoolean { source }),
+                    Value::RuntimeNumber(source) => file_actions.push(CompiledAction::PrintRuntimeNumber { source }),
                     Value::String(contents) => {
                         file_actions.push(CompiledAction::Print { contents })
                     }
@@ -2254,45 +2900,70 @@ fn execute_statements(
                     destination,
                 });
             }
-            parser::Statement::Break => return Ok(ExecutionFlow::Break),
-            parser::Statement::Continue => return Ok(ExecutionFlow::ContinueLoop),
+            parser::Statement::Break => {
+                let id = ACTIVE_LOOP_IDS.with(|ids| ids.borrow().last().copied())
+                    .ok_or_else(|| "break can only be used inside a loop".to_string())?;
+                file_actions.push(CompiledAction::LoopBreak { id });
+            }
+            parser::Statement::Continue => {
+                let id = ACTIVE_LOOP_IDS.with(|ids| ids.borrow().last().copied())
+                    .ok_or_else(|| "continue can only be used inside a loop".to_string())?;
+                file_actions.push(CompiledAction::LoopContinue { id });
+            }
             parser::Statement::While { condition, body } => {
-                let mut iterations = 0usize;
-                loop {
-                    match evaluate(
-                        condition,
-                        variables,
-                        constants,
-                        functions,
-                        file_actions,
-                        in_function,
-                        return_value,
-                    )? {
-                        Value::Boolean(false) => break,
-                        Value::Boolean(true) => {}
-                        _ => return Err("A while condition must evaluate to true or false".into()),
-                    }
-                    iterations += 1;
-                    if iterations > 1_000_000 {
-                        return Err("Compile-time while loop exceeded 1,000,000 iterations".into());
-                    }
-                    match execute_statements(
-                        body,
-                        variables,
-                        constants,
-                        functions,
-                        file_actions,
-                        in_function,
-                        return_value,
-                    )? {
-                        ExecutionFlow::Continue => {}
-                        ExecutionFlow::ContinueLoop => continue,
-                        ExecutionFlow::Break => break,
-                        flow @ (ExecutionFlow::Exit(_) | ExecutionFlow::FunctionExit) => {
-                            return Ok(flow);
+                let mut mutated = HashSet::new();
+                collect_loop_mutations(body, &mut mutated);
+                let mut declared_private = HashSet::new();
+                collect_loop_private_declarations(body, &mut declared_private);
+                mutated.retain(|name| !declared_private.contains(name));
+                for name in mutated {
+                    let private_key = format!("\0private:{name}");
+                    let file_private_key = format!("\0fileprivate:{name}");
+                    let target = if variables.contains_key(&private_key) { private_key } else if variables.contains_key(&file_private_key) { file_private_key } else { name.clone() };
+                    let current = variables.get(&target).cloned()
+                        .ok_or_else(|| format!("Loop variable '{name}' must be initialized before the loop"))?;
+                    match current {
+                        Value::Number(value) => {
+                            file_actions.push(CompiledAction::LoadRuntimeNumber { name: target.clone(), source: RuntimeNumberSource::Constant(value) });
+                            variables.insert(target.clone(), Value::RuntimeNumber(RuntimeNumberSource::Variable(target)));
                         }
+                        Value::String(value) => {
+                            file_actions.push(CompiledAction::LoadRuntimeString { name: target.clone(), source: RuntimeStringSource::Literal(value) });
+                            variables.insert(target.clone(), Value::RuntimeString(RuntimeStringSource::Variable(target)));
+                        }
+                        Value::Boolean(value) => {
+                            file_actions.push(CompiledAction::LoadRuntimeBoolean { name: target.clone(), source: RuntimeBooleanSource::Constant(value) });
+                            variables.insert(target.clone(), Value::RuntimeBoolean(RuntimeBooleanSource::Variable(target)));
+                        }
+                        Value::RuntimeNumber(_) | Value::RuntimeString(_) | Value::RuntimeBoolean(_) | Value::RuntimeArray(_) => {}
+                        _ => return Err(format!("Loop variable '{name}' has an unsupported type")),
                     }
                 }
+                let condition = match evaluate(condition, variables, constants, functions, file_actions, in_function, return_value)? {
+                    Value::Boolean(value) => RuntimeBooleanSource::Constant(value),
+                    Value::RuntimeBoolean(source) => source,
+                    _ => return Err("A while condition must evaluate to true or false".into()),
+                };
+                let id = file_actions.len();
+                file_actions.push(CompiledAction::LoopBegin { id, condition });
+                ACTIVE_LOOP_IDS.with(|ids| ids.borrow_mut().push(id));
+                let flow = execute_statements(body, variables, constants, functions, file_actions, in_function, return_value);
+                ACTIVE_LOOP_IDS.with(|ids| { ids.borrow_mut().pop(); });
+                file_actions.push(CompiledAction::LoopEnd { id });
+                match flow? {
+                    ExecutionFlow::Continue => {}
+                    flow @ (ExecutionFlow::Exit(_) | ExecutionFlow::ExitApp(_) | ExecutionFlow::FunctionExit) => return Ok(flow),
+                    ExecutionFlow::Break | ExecutionFlow::ContinueLoop => return Err("Internal loop control flow was not lowered".into()),
+                }
+            }
+            parser::Statement::ExitApp(expression) => {
+                let code = match evaluate(expression, variables, constants, functions, file_actions, in_function, return_value)? {
+                    Value::Number(code) if code.fract() == 0.0 && code >= i32::MIN as f64 && code <= i32::MAX as f64 => code as i32,
+                    Value::Number(_) => return Err("Exit code must be a whole number within the 32-bit range".into()),
+                    _ => return Err("Exit code must be a number".into()),
+                };
+                if in_function { return Ok(ExecutionFlow::ExitApp(code)); }
+                return Ok(ExecutionFlow::Exit(code));
             }
             parser::Statement::Exit(expression) => {
                 if in_function {
@@ -2336,35 +3007,46 @@ fn execute_statements(
                 return_value,
             )? {
                 Value::Boolean(true) => {
-                    match execute_statements(
-                        then_branch,
-                        variables,
-                        constants,
-                        functions,
-                        file_actions,
-                        in_function,
-                        return_value,
-                    )? {
+                    match execute_statements(then_branch, variables, constants, functions, file_actions, in_function, return_value)? {
                         ExecutionFlow::Continue => {}
                         flow => return Ok(flow),
                     }
                 }
                 Value::Boolean(false) => {
-                    match execute_statements(
-                        else_branch,
-                        variables,
-                        constants,
-                        functions,
-                        file_actions,
-                        in_function,
-                        return_value,
-                    )? {
+                    match execute_statements(else_branch, variables, constants, functions, file_actions, in_function, return_value)? {
                         ExecutionFlow::Continue => {}
                         flow => return Ok(flow),
                     }
                 }
+                Value::RuntimeBoolean(condition) => {
+                    let id = file_actions.len();
+                    file_actions.push(CompiledAction::BranchIfFalse { id, condition });
+                    let mut then_variables = variables.clone();
+                    let mut then_constants = constants.clone();
+                    let mut then_return = return_value.clone();
+                    if !matches!(execute_statements(then_branch, &mut then_variables, &mut then_constants, functions, file_actions, in_function, &mut then_return)?, ExecutionFlow::Continue) {
+                        return Err("return and exit cannot be used inside a runtime-dependent if branch yet".into());
+                    }
+                    if then_variables.keys().any(|key| !variables.contains_key(key) && !key.starts_with("\0private:") && !key.starts_with("\0fileprivate:")) {
+                        return Err("Public variable declarations inside runtime-dependent if branches are not supported yet".into());
+                    }
+                    file_actions.push(CompiledAction::BranchElse { id });
+                    let mut else_variables = variables.clone();
+                    let mut else_constants = constants.clone();
+                    let mut else_return = return_value.clone();
+                    if !matches!(execute_statements(else_branch, &mut else_variables, &mut else_constants, functions, file_actions, in_function, &mut else_return)?, ExecutionFlow::Continue) {
+                        return Err("return and exit cannot be used inside a runtime-dependent if branch yet".into());
+                    }
+                    if else_variables.keys().any(|key| !variables.contains_key(key) && !key.starts_with("\0private:") && !key.starts_with("\0fileprivate:")) {
+                        return Err("Public variable declarations inside runtime-dependent if branches are not supported yet".into());
+                    }
+                    file_actions.push(CompiledAction::BranchEnd { id });
+                }
                 _ => return Err("An if condition must evaluate to true or false".into()),
             },
+        }
+        if let Some(code) = APPLICATION_EXIT_CODE.with(|exit_code| exit_code.get()) {
+            return Ok(ExecutionFlow::Exit(code));
         }
     }
     Ok(ExecutionFlow::Continue)
@@ -2378,8 +3060,10 @@ fn interpolate(
     file_actions: &mut Vec<CompiledAction>,
     in_function: bool,
     return_value: &mut Option<Value>,
-) -> Result<String, String> {
+) -> Result<Value, String> {
     let mut output = String::new();
+    let mut parts = Vec::new();
+    let mut has_runtime = false;
     let mut remaining = text;
     while let Some(open) = remaining.find('(') {
         output.push_str(&remaining[..open]);
@@ -2438,8 +3122,34 @@ if ch == '"' {
             Value::Null => output.push_str("null"),
             Value::String(value) => output.push_str(&value),
             Value::Array(values) => output.push_str(&format_value(&Value::Array(values))),
-            Value::RuntimeString(_) => {
-                return Err("Runtime strings cannot be interpolated yet".into());
+            Value::RuntimeString(source) | Value::RuntimeArray(source) => {
+                if !output.is_empty() {
+                    parts.push(RuntimeStringPart::Static(std::mem::take(&mut output)));
+                }
+                parts.push(RuntimeStringPart::Dynamic(source));
+                has_runtime = true;
+            }
+            Value::RuntimeNumber(source) => {
+                if !output.is_empty() { parts.push(RuntimeStringPart::Static(std::mem::take(&mut output))); }
+                parts.push(RuntimeStringPart::Dynamic(RuntimeStringSource::NumberToString(Box::new(source))));
+                has_runtime = true;
+            }
+            Value::RuntimeBoolean(RuntimeBooleanSource::Comparison(comparison)) => {
+                if !output.is_empty() {
+                    parts.push(RuntimeStringPart::Static(std::mem::take(&mut output)));
+                }
+                parts.push(RuntimeStringPart::Dynamic(RuntimeStringSource::Boolean(Box::new(comparison))));
+                has_runtime = true;
+            }
+            Value::RuntimeBoolean(RuntimeBooleanSource::Constant(value)) => output.push_str(if value { "true" } else { "false" }),
+            Value::RuntimeBoolean(RuntimeBooleanSource::And(_, _) | RuntimeBooleanSource::Or(_, _)) => return Err("Runtime boolean operators cannot be interpolated yet".into()),
+            Value::RuntimeBoolean(RuntimeBooleanSource::NumberComparison { .. } | RuntimeBooleanSource::ArrayIncludes { .. } | RuntimeBooleanSource::FileIsDir(_)) => return Err("This runtime boolean expression cannot be interpolated yet".into()),
+            Value::RuntimeBoolean(RuntimeBooleanSource::Variable(name)) => {
+                if !output.is_empty() {
+                    parts.push(RuntimeStringPart::Static(std::mem::take(&mut output)));
+                }
+                parts.push(RuntimeStringPart::Dynamic(RuntimeStringSource::BooleanVariable(name)));
+                has_runtime = true;
             }
             Value::ProcessHandle(_) => return Err("Process handles cannot be interpolated".into()),
             Value::NetworkHandle(_) => return Err("Network handles cannot be interpolated".into()),
@@ -2447,7 +3157,12 @@ if ch == '"' {
         remaining = &after_open[close + 1..];
     }
     output.push_str(remaining);
-    Ok(output)
+    if has_runtime {
+        if !output.is_empty() { parts.push(RuntimeStringPart::Static(output)); }
+        Ok(Value::RuntimeString(RuntimeStringSource::Concat(parts)))
+    } else {
+        Ok(Value::String(output))
+    }
 }
 
 struct RuntimeImports {
@@ -2466,6 +3181,8 @@ struct RuntimeImports {
     secure_random: FuncId,
 }
 
+static RUNTIME_STRING_DATA_ID: AtomicUsize = AtomicUsize::new(0);
+
 fn declare_runtime_string(
     module: &mut ObjectModule,
     builder: &mut FunctionBuilder,
@@ -2476,7 +3193,7 @@ fn declare_runtime_string(
 ) -> Result<IrValue, String> {
     let data_id = module
         .declare_data(
-            &format!("ceescript_runtime_{label}_{index}"),
+            &format!("ceescript_runtime_{label}_{index}_{}", RUNTIME_STRING_DATA_ID.fetch_add(1, Ordering::Relaxed)),
             Linkage::Local,
             false,
             false,
@@ -2517,14 +3234,15 @@ fn emit_runtime_string_source(
     imports: &RuntimeImports,
     argc: IrValue,
     argv: IrValue,
-    runtime_strings: &HashMap<String, IrValue>,
+    runtime_strings: &HashMap<String, StackSlot>,
+    runtime_numbers: &HashMap<String, StackSlot>,
     network_handles: &HashMap<String, IrValue>,
 ) -> Result<(IrValue, bool), String> {
     match source {
+        RuntimeStringSource::Literal(value) => Ok((declare_runtime_string(module, builder, pointer_type, "literal_string", index, value)?, false)),
         RuntimeStringSource::Variable(name) => runtime_strings
             .get(name)
-            .copied()
-            .map(|address| (address, false))
+            .map(|slot| (builder.ins().stack_load(pointer_type, pointer_type, *slot, 0), false))
             .ok_or_else(|| format!("Runtime string '{name}' was used before it was initialized")),
         RuntimeStringSource::NativeCall {
             operation,
@@ -2563,6 +3281,207 @@ fn emit_runtime_string_source(
             emit_return_if(builder, failed);
             Ok((address, true))
         }
+        RuntimeStringSource::Concat(parts) => {
+            let mut buffers = Vec::with_capacity(parts.len());
+            let mut total_length = builder.ins().iconst(pointer_type, 0);
+            for (part_index, part) in parts.iter().enumerate() {
+                let (address, should_free) = match part {
+                    RuntimeStringPart::Static(value) => (
+                        declare_runtime_string(module, builder, pointer_type, "concat", index * 1000 + part_index, value)?,
+                        false,
+                    ),
+                    RuntimeStringPart::Dynamic(source) => emit_runtime_string_source(
+                        source, index * 1000 + part_index, module, builder, pointer_type,
+                        long_type, imports, argc, argv, runtime_strings, runtime_numbers, network_handles,
+                    )?,
+                };
+                let strlen_ref = module.declare_func_in_func(imports.strlen, builder.func);
+                let length_call = builder.ins().call(strlen_ref, &[address]);
+                let length = builder.inst_results(length_call)[0];
+                total_length = builder.ins().iadd(total_length, length);
+                buffers.push((address, length, should_free));
+            }
+            let allocation_size = builder.ins().iadd_imm_u(total_length, 1);
+            let one = builder.ins().iconst(pointer_type, 1);
+            let calloc_ref = module.declare_func_in_func(imports.calloc, builder.func);
+            let allocation = builder.ins().call(calloc_ref, &[one, allocation_size]);
+            let output = builder.inst_results(allocation)[0];
+            let null_pointer = builder.ins().iconst(pointer_type, 0);
+            let failed = builder.ins().icmp(IntCC::Equal, output, null_pointer);
+            emit_return_if(builder, failed);
+            let memcpy_ref = module.declare_func_in_func(imports.memcpy, builder.func);
+            let mut offset = builder.ins().iconst(pointer_type, 0);
+            for (address, length, should_free) in buffers {
+                let destination = builder.ins().iadd(output, offset);
+                builder.ins().call(memcpy_ref, &[destination, address, length]);
+                offset = builder.ins().iadd(offset, length);
+                if should_free {
+                    let mut free_signature = module.make_signature();
+                    free_signature.params.push(AbiParam::new(pointer_type));
+                    let free = module.declare_function("free", Linkage::Import, &free_signature)
+                        .map_err(|e| e.to_string())?;
+                    let free_ref = module.declare_func_in_func(free, builder.func);
+                    builder.ins().call(free_ref, &[address]);
+                }
+            }
+            Ok((output, true))
+        }
+        RuntimeStringSource::BooleanVariable(name) => runtime_strings.get(name)
+            .map(|slot| (builder.ins().stack_load(pointer_type, pointer_type, *slot, 0), false))
+            .ok_or_else(|| format!("Runtime boolean '{name}' was used before it was initialized")),
+        RuntimeStringSource::ListInput(source) => {
+            let (choices, should_free) = emit_runtime_string_source(source, index, module, builder, pointer_type, long_type, imports, argc, argv, runtime_strings, runtime_numbers, network_handles)?;
+            let mut signature = module.make_signature();
+            signature.params.push(AbiParam::new(pointer_type));
+            signature.returns.push(AbiParam::new(pointer_type));
+            let function = module.declare_function("cs_list_input", Linkage::Import, &signature).map_err(|e| e.to_string())?;
+            let function_ref = module.declare_func_in_func(function, builder.func);
+            let call = builder.ins().call(function_ref, &[choices]);
+            if should_free {
+                let mut free_signature = module.make_signature(); free_signature.params.push(AbiParam::new(pointer_type));
+                let free = module.declare_function("free", Linkage::Import, &free_signature).map_err(|e| e.to_string())?;
+                let free_ref = module.declare_func_in_func(free, builder.func); builder.ins().call(free_ref, &[choices]);
+            }
+            let address = builder.inst_results(call)[0];
+            let null = builder.ins().iconst(pointer_type, 0);
+            let failed = builder.ins().icmp(IntCC::Equal, address, null);
+            emit_return_if(builder, failed);
+            Ok((address, true))
+        }
+        RuntimeStringSource::CharacterAt { source, index: character } | RuntimeStringSource::ArrayItem { source, index: character } => {
+            let is_array = matches!(source.as_ref(), RuntimeStringSource::NativeCall { operation: 17 | 18, .. });
+            let (input, should_free) = emit_runtime_string_source(source, index, module, builder, pointer_type, long_type, imports, argc, argv, runtime_strings, runtime_numbers, network_handles)?;
+            let mut signature = module.make_signature();
+            signature.params.push(AbiParam::new(pointer_type)); signature.params.push(AbiParam::new(pointer_type));
+            signature.returns.push(AbiParam::new(pointer_type));
+            let function = module.declare_function(if is_array { "cs_array_get" } else { "cs_utf8_character_at" }, Linkage::Import, &signature).map_err(|e| e.to_string())?;
+            let function_ref = module.declare_func_in_func(function, builder.func);
+            let character = builder.ins().iconst(pointer_type, *character as i64);
+            let call = builder.ins().call(function_ref, &[input, character]);
+            if should_free {
+                let mut free_signature = module.make_signature(); free_signature.params.push(AbiParam::new(pointer_type));
+                let free = module.declare_function("free", Linkage::Import, &free_signature).map_err(|e| e.to_string())?;
+                let free_ref = module.declare_func_in_func(free, builder.func); builder.ins().call(free_ref, &[input]);
+            }
+            let address = builder.inst_results(call)[0];
+            let null = builder.ins().iconst(pointer_type, 0);
+            let failed = builder.ins().icmp(IntCC::Equal, address, null);
+            emit_return_if(builder, failed);
+            Ok((address, true))
+        }
+        RuntimeStringSource::Slice { source, start, end } => {
+            let (input, should_free) = emit_runtime_string_source(source, index, module, builder, pointer_type, long_type, imports, argc, argv, runtime_strings, runtime_numbers, network_handles)?;
+            let mut signature = module.make_signature();
+            signature.params.push(AbiParam::new(pointer_type)); signature.params.push(AbiParam::new(pointer_type)); signature.params.push(AbiParam::new(pointer_type));
+            signature.returns.push(AbiParam::new(pointer_type));
+            let function = module.declare_function("cs_utf8_substring", Linkage::Import, &signature).map_err(|e| e.to_string())?;
+            let function_ref = module.declare_func_in_func(function, builder.func);
+            let start_value = builder.ins().iconst(pointer_type, *start as i64);
+            let end_value = builder.ins().iconst(pointer_type, end.unwrap_or(usize::MAX) as i64);
+            let call = builder.ins().call(function_ref, &[input, start_value, end_value]);
+            if should_free {
+                let mut free_signature = module.make_signature(); free_signature.params.push(AbiParam::new(pointer_type));
+                let free = module.declare_function("free", Linkage::Import, &free_signature).map_err(|e| e.to_string())?;
+                let free_ref = module.declare_func_in_func(free, builder.func); builder.ins().call(free_ref, &[input]);
+            }
+            let address = builder.inst_results(call)[0];
+            let null = builder.ins().iconst(pointer_type, 0);
+            let failed = builder.ins().icmp(IntCC::Equal, address, null);
+            emit_return_if(builder, failed);
+            Ok((address, true))
+        }
+        RuntimeStringSource::SliceDynamic { source, start, end } => {
+            let (input, should_free) = emit_runtime_string_source(source, index, module, builder, pointer_type, long_type, imports, argc, argv, runtime_strings, runtime_numbers, network_handles)?;
+            let start_value = match start {
+                RuntimeNumberOperand::Static(value) => builder.ins().f64const(*value),
+                RuntimeNumberOperand::Runtime(value) => emit_runtime_number(value, index, module, builder, pointer_type, long_type, imports, argc, argv, runtime_strings, runtime_numbers, network_handles)?,
+            };
+            let end_value = match end {
+                Some(RuntimeNumberOperand::Static(value)) => builder.ins().f64const(*value),
+                Some(RuntimeNumberOperand::Runtime(value)) => emit_runtime_number(value, index, module, builder, pointer_type, long_type, imports, argc, argv, runtime_strings, runtime_numbers, network_handles)?,
+                None => builder.ins().f64const(f64::NAN),
+            };
+            let mut signature = module.make_signature();
+            signature.params.push(AbiParam::new(pointer_type));
+            signature.params.push(AbiParam::new(types::F64));
+            signature.params.push(AbiParam::new(types::F64));
+            signature.returns.push(AbiParam::new(pointer_type));
+            let function = module.declare_function("cs_utf8_substring_dynamic", Linkage::Import, &signature).map_err(|e| e.to_string())?;
+            let function_ref = module.declare_func_in_func(function, builder.func);
+            let call = builder.ins().call(function_ref, &[input, start_value, end_value]);
+            if should_free {
+                let mut free_signature = module.make_signature(); free_signature.params.push(AbiParam::new(pointer_type));
+                let free = module.declare_function("free", Linkage::Import, &free_signature).map_err(|e| e.to_string())?;
+                let free_ref = module.declare_func_in_func(free, builder.func); builder.ins().call(free_ref, &[input]);
+            }
+            let address = builder.inst_results(call)[0];
+            let null = builder.ins().iconst(pointer_type, 0);
+            let failed = builder.ins().icmp(IntCC::Equal, address, null);
+            emit_return_if(builder, failed);
+            Ok((address, true))
+        }
+        RuntimeStringSource::CaseConvert { source, uppercase } => {
+            let (input, should_free) = emit_runtime_string_source(source, index, module, builder, pointer_type, long_type, imports, argc, argv, runtime_strings, runtime_numbers, network_handles)?;
+            let mut signature = module.make_signature();
+            signature.params.push(AbiParam::new(pointer_type));
+            signature.params.push(AbiParam::new(types::I32));
+            signature.returns.push(AbiParam::new(pointer_type));
+            let function = module.declare_function("cs_utf8_case_convert", Linkage::Import, &signature).map_err(|e| e.to_string())?;
+            let function_ref = module.declare_func_in_func(function, builder.func);
+            let mode = builder.ins().iconst(types::I32, if *uppercase { 1 } else { 0 });
+            let call = builder.ins().call(function_ref, &[input, mode]);
+            if should_free {
+                let mut free_signature = module.make_signature(); free_signature.params.push(AbiParam::new(pointer_type));
+                let free = module.declare_function("free", Linkage::Import, &free_signature).map_err(|e| e.to_string())?;
+                let free_ref = module.declare_func_in_func(free, builder.func); builder.ins().call(free_ref, &[input]);
+            }
+            let address = builder.inst_results(call)[0];
+            let null = builder.ins().iconst(pointer_type, 0);
+            let failed = builder.ins().icmp(IntCC::Equal, address, null);
+            emit_return_if(builder, failed);
+            Ok((address, true))
+        }
+        RuntimeStringSource::NumberToHex(source) => {
+            let value = emit_runtime_number(source, index, module, builder, pointer_type, long_type, imports, argc, argv, runtime_strings, runtime_numbers, network_handles)?;
+            let mut signature = module.make_signature();
+            signature.params.push(AbiParam::new(types::F64));
+            signature.returns.push(AbiParam::new(pointer_type));
+            let function = module.declare_function("cs_number_to_hex", Linkage::Import, &signature).map_err(|e| e.to_string())?;
+            let function_ref = module.declare_func_in_func(function, builder.func);
+            let call = builder.ins().call(function_ref, &[value]);
+            let address = builder.inst_results(call)[0];
+            let null = builder.ins().iconst(pointer_type, 0);
+            let failed = builder.ins().icmp(IntCC::Equal, address, null);
+            emit_return_if(builder, failed);
+            Ok((address, true))
+        }
+        RuntimeStringSource::NumberToString(source) => {
+            let value = emit_runtime_number(
+                source, index, module, builder, pointer_type, long_type, imports, argc, argv,
+                runtime_strings, runtime_numbers, network_handles,
+            )?;
+            let mut signature = module.make_signature();
+            signature.params.push(AbiParam::new(types::F64));
+            signature.returns.push(AbiParam::new(pointer_type));
+            let function = module.declare_function("cs_number_to_string", Linkage::Import, &signature)
+                .map_err(|e| e.to_string())?;
+            let function_ref = module.declare_func_in_func(function, builder.func);
+            let call = builder.ins().call(function_ref, &[value]);
+            let address = builder.inst_results(call)[0];
+            let null_pointer = builder.ins().iconst(pointer_type, 0);
+            let failed = builder.ins().icmp(IntCC::Equal, address, null_pointer);
+            emit_return_if(builder, failed);
+            Ok((address, true))
+        }
+        RuntimeStringSource::Boolean(comparison) => {
+            let value = emit_runtime_comparison(
+                comparison, index, module, builder, pointer_type, long_type, imports,
+                argc, argv, runtime_strings, runtime_numbers, network_handles,
+            )?;
+            let true_address = declare_runtime_string(module, builder, pointer_type, "boolean_true", index, "true")?;
+            let false_address = declare_runtime_string(module, builder, pointer_type, "boolean_false", index, "false")?;
+            Ok((builder.ins().select(value, true_address, false_address), false))
+        }
         RuntimeStringSource::SecureRandom(byte_count) => {
             let random_ref = module.declare_func_in_func(imports.secure_random, builder.func);
             let byte_count = builder.ins().iconst(types::I32, *byte_count as i64);
@@ -2576,12 +3495,12 @@ fn emit_runtime_string_source(
         RuntimeStringSource::SecureRandomFrom(count_source) => {
             let (count_address, count_should_free) = match count_source.as_ref() {
                 RuntimeStringSource::Variable(name) => (
-                    *runtime_strings.get(name).ok_or_else(|| format!("Runtime string '{name}' was used before it was initialized"))?,
+                    builder.ins().stack_load(pointer_type, pointer_type, *runtime_strings.get(name).ok_or_else(|| format!("Runtime string '{name}' was used before it was initialized"))?, 0),
                     false,
                 ),
                 other => emit_runtime_string_source(
                     other, index + 100000, module, builder, pointer_type, long_type,
-                    imports, argc, argv, runtime_strings, network_handles,
+                    imports, argc, argv, runtime_strings, runtime_numbers, network_handles,
                 )?,
             };
             let mut signature = module.make_signature();
@@ -2757,6 +3676,359 @@ fn emit_runtime_string_source(
     }
 }
 
+fn emit_process_argument_array(
+    arguments: &[StringOperand],
+    index: usize,
+    module: &mut ObjectModule,
+    builder: &mut FunctionBuilder,
+    pointer_type: Type,
+    long_type: Type,
+    imports: &RuntimeImports,
+    argc: IrValue,
+    argv: IrValue,
+    runtime_strings: &HashMap<String, StackSlot>,
+    runtime_numbers: &HashMap<String, StackSlot>,
+    network_handles: &HashMap<String, IrValue>,
+) -> Result<(IrValue, Vec<IrValue>), String> {
+    let pointer_bytes = if pointer_type == types::I64 { 8 } else { 4 };
+    let allocation_size = builder.ins().iconst(pointer_type, (arguments.len().max(1) * pointer_bytes) as i64);
+    let one = builder.ins().iconst(pointer_type, 1);
+    let calloc_ref = module.declare_func_in_func(imports.calloc, builder.func);
+    let allocation = builder.ins().call(calloc_ref, &[one, allocation_size]);
+    let array = builder.inst_results(allocation)[0];
+    let null_pointer = builder.ins().iconst(pointer_type, 0);
+    let failed = builder.ins().icmp(IntCC::Equal, array, null_pointer);
+    emit_return_if(builder, failed);
+    let mut owned = Vec::new();
+    for (argument_index, argument) in arguments.iter().enumerate() {
+        let (address, should_free) = match argument {
+            StringOperand::Static(value) => (
+                declare_runtime_string(module, builder, pointer_type, "process_argument", index * 1000 + argument_index, value)?,
+                false,
+            ),
+            StringOperand::Runtime(source) => emit_runtime_string_source(
+                source, index * 1000 + argument_index, module, builder, pointer_type, long_type,
+                imports, argc, argv, runtime_strings, runtime_numbers, network_handles,
+            )?,
+        };
+        if should_free { owned.push(address); }
+        let offset = builder.ins().iconst(pointer_type, (argument_index * pointer_bytes) as i64);
+        let destination = builder.ins().iadd(array, offset);
+        builder.ins().store(MemFlagsData::new(), address, destination, 0);
+    }
+    Ok((array, owned))
+}
+
+fn emit_runtime_number(
+    source: &RuntimeNumberSource,
+    index: usize,
+    module: &mut ObjectModule,
+    builder: &mut FunctionBuilder,
+    pointer_type: Type,
+    long_type: Type,
+    imports: &RuntimeImports,
+    argc: IrValue,
+    argv: IrValue,
+    runtime_strings: &HashMap<String, StackSlot>,
+    runtime_numbers: &HashMap<String, StackSlot>,
+    network_handles: &HashMap<String, IrValue>,
+) -> Result<IrValue, String> {
+    match source {
+        RuntimeNumberSource::Variable(name) => runtime_numbers.get(name)
+            .map(|slot| builder.ins().stack_load(pointer_type, types::F64, *slot, 0))
+            .ok_or_else(|| format!("Runtime number '{name}' was used before it was initialized")),
+        RuntimeNumberSource::Constant(value) => Ok(builder.ins().f64const(*value)),
+        RuntimeNumberSource::ParseString(source) => {
+            let (address, should_free) = emit_runtime_string_source(
+                source, index, module, builder, pointer_type, long_type, imports, argc, argv,
+                runtime_strings, runtime_numbers, network_handles,
+            )?;
+            let mut signature = module.make_signature();
+            signature.params.push(AbiParam::new(pointer_type));
+            signature.returns.push(AbiParam::new(types::F64));
+            let function = module.declare_function("cs_string_to_number", Linkage::Import, &signature)
+                .map_err(|e| e.to_string())?;
+            let function_ref = module.declare_func_in_func(function, builder.func);
+            let call = builder.ins().call(function_ref, &[address]);
+            let value = builder.inst_results(call)[0];
+            if should_free {
+                let mut free_signature = module.make_signature();
+                free_signature.params.push(AbiParam::new(pointer_type));
+                let free = module.declare_function("free", Linkage::Import, &free_signature)
+                    .map_err(|e| e.to_string())?;
+                let free_ref = module.declare_func_in_func(free, builder.func);
+                builder.ins().call(free_ref, &[address]);
+            }
+            let invalid = builder.ins().fcmp(FloatCC::Unordered, value, value);
+            emit_return_if(builder, invalid);
+            Ok(value)
+        }
+        RuntimeNumberSource::ParseHexString(source) => {
+            let (address, should_free) = emit_runtime_string_source(source, index, module, builder, pointer_type, long_type, imports, argc, argv, runtime_strings, runtime_numbers, network_handles)?;
+            let mut signature = module.make_signature();
+            signature.params.push(AbiParam::new(pointer_type));
+            signature.returns.push(AbiParam::new(types::F64));
+            let function = module.declare_function("cs_hex_to_number", Linkage::Import, &signature).map_err(|e| e.to_string())?;
+            let function_ref = module.declare_func_in_func(function, builder.func);
+            let call = builder.ins().call(function_ref, &[address]);
+            if should_free {
+                let mut free_signature = module.make_signature(); free_signature.params.push(AbiParam::new(pointer_type));
+                let free = module.declare_function("free", Linkage::Import, &free_signature).map_err(|e| e.to_string())?;
+                let free_ref = module.declare_func_in_func(free, builder.func); builder.ins().call(free_ref, &[address]);
+            }
+            let value = builder.inst_results(call)[0];
+            let invalid = builder.ins().fcmp(FloatCC::Unordered, value, value);
+            emit_return_if(builder, invalid);
+            Ok(value)
+        }
+        RuntimeNumberSource::UnaryMath { operation, value } => {
+            let value = emit_runtime_number(value, index, module, builder, pointer_type, long_type,
+                imports, argc, argv, runtime_strings, runtime_numbers, network_handles)?;
+            let mut signature = module.make_signature();
+            signature.params.push(AbiParam::new(types::F64));
+            signature.returns.push(AbiParam::new(types::F64));
+            let function = module.declare_function(operation, Linkage::Import, &signature)
+                .map_err(|e| e.to_string())?;
+            let function_ref = module.declare_func_in_func(function, builder.func);
+            let call = builder.ins().call(function_ref, &[value]);
+            Ok(builder.inst_results(call)[0])
+        }
+        RuntimeNumberSource::Power { base, exponent } => {
+            let emit_operand = |operand: &RuntimeNumberOperand, index: usize,
+                                module: &mut ObjectModule, builder: &mut FunctionBuilder|
+             -> Result<IrValue, String> {
+                match operand {
+                    RuntimeNumberOperand::Static(value) => Ok(builder.ins().f64const(*value)),
+                    RuntimeNumberOperand::Runtime(source) => emit_runtime_number(
+                        source, index, module, builder, pointer_type, long_type, imports, argc,
+                        argv, runtime_strings, runtime_numbers, network_handles,
+                    ),
+                }
+            };
+            let base = emit_operand(base, index * 2, module, builder)?;
+            let exponent = emit_operand(exponent, index * 2 + 1, module, builder)?;
+            let mut signature = module.make_signature();
+            signature.params.push(AbiParam::new(types::F64));
+            signature.params.push(AbiParam::new(types::F64));
+            signature.returns.push(AbiParam::new(types::F64));
+            let function = module.declare_function("pow", Linkage::Import, &signature)
+                .map_err(|e| e.to_string())?;
+            let function_ref = module.declare_func_in_func(function, builder.func);
+            let call = builder.ins().call(function_ref, &[base, exponent]);
+            Ok(builder.inst_results(call)[0])
+        }
+        RuntimeNumberSource::StringIndexOf { source, value } => {
+            let (text, free_text) = emit_runtime_string_source(source,index,module,builder,pointer_type,long_type,imports,argc,argv,runtime_strings,runtime_numbers,network_handles)?;
+            let (needle, free_needle) = match value { StringOperand::Static(text) => (declare_runtime_string(module,builder,pointer_type,"string_indexof",index,text)?,false), StringOperand::Runtime(source) => emit_runtime_string_source(source,index+1,module,builder,pointer_type,long_type,imports,argc,argv,runtime_strings,runtime_numbers,network_handles)? };
+            let mut signature=module.make_signature(); signature.params.push(AbiParam::new(pointer_type)); signature.params.push(AbiParam::new(pointer_type)); signature.returns.push(AbiParam::new(types::I64));
+            let function=module.declare_function("cs_utf8_index_of",Linkage::Import,&signature).map_err(|e|e.to_string())?; let fr=module.declare_func_in_func(function,builder.func); let call=builder.ins().call(fr,&[text,needle]);
+            let free=module.declare_function("free",Linkage::Import,&{let mut s=module.make_signature();s.params.push(AbiParam::new(pointer_type));s}).map_err(|e|e.to_string())?; let free_ref=module.declare_func_in_func(free,builder.func); if free_text {builder.ins().call(free_ref,&[text]);} if free_needle {builder.ins().call(free_ref,&[needle]);}
+            let result=builder.inst_results(call)[0]; Ok(builder.ins().fcvt_from_sint(types::F64,result))
+        }
+        RuntimeNumberSource::StringLength(source) | RuntimeNumberSource::ArrayLength(source) => {
+            let is_array = matches!(source.as_ref(), RuntimeStringSource::NativeCall { operation: 17 | 18, .. });
+            let (address, should_free) = emit_runtime_string_source(source, index, module, builder, pointer_type, long_type, imports, argc, argv, runtime_strings, runtime_numbers, network_handles)?;
+            let mut signature = module.make_signature(); signature.params.push(AbiParam::new(pointer_type)); signature.returns.push(AbiParam::new(types::I64));
+            let function = module.declare_function(if is_array { "cs_array_length" } else { "cs_utf8_length" }, Linkage::Import, &signature).map_err(|e| e.to_string())?;
+            let function_ref = module.declare_func_in_func(function, builder.func); let call = builder.ins().call(function_ref, &[address]);
+            if should_free { let mut fs = module.make_signature(); fs.params.push(AbiParam::new(pointer_type)); let free=module.declare_function("free",Linkage::Import,&fs).map_err(|e|e.to_string())?; let fr=module.declare_func_in_func(free,builder.func); builder.ins().call(fr,&[address]); }
+            let result = builder.inst_results(call)[0];
+            Ok(builder.ins().fcvt_from_sint(types::F64, result))
+        }
+        RuntimeNumberSource::ArrayIndexOf { source, value } => {
+            let (array, free_array) = emit_runtime_string_source(source, index, module, builder, pointer_type, long_type, imports, argc, argv, runtime_strings, runtime_numbers, network_handles)?;
+            let (needle, free_needle) = match value { StringOperand::Static(text) => (declare_runtime_string(module,builder,pointer_type,"array_search",index,text)?,false), StringOperand::Runtime(source) => emit_runtime_string_source(source,index+1,module,builder,pointer_type,long_type,imports,argc,argv,runtime_strings,runtime_numbers,network_handles)? };
+            let mut signature = module.make_signature(); signature.params.push(AbiParam::new(pointer_type)); signature.params.push(AbiParam::new(pointer_type)); signature.returns.push(AbiParam::new(types::I64));
+            let function=module.declare_function("cs_array_index_of",Linkage::Import,&signature).map_err(|e|e.to_string())?; let fr=module.declare_func_in_func(function,builder.func); let call=builder.ins().call(fr,&[array,needle]);
+            let free = module.declare_function("free", Linkage::Import, &{ let mut s=module.make_signature(); s.params.push(AbiParam::new(pointer_type)); s }).map_err(|e|e.to_string())?;
+            let free_ref=module.declare_func_in_func(free,builder.func); if free_array {builder.ins().call(free_ref,&[array]);} if free_needle {builder.ins().call(free_ref,&[needle]);}
+            let result = builder.inst_results(call)[0];
+            Ok(builder.ins().fcvt_from_sint(types::F64,result))
+        }
+        RuntimeNumberSource::Binary { left, operator, right } => {
+            let emit_operand = |operand: &RuntimeNumberOperand, index: usize,
+                                module: &mut ObjectModule, builder: &mut FunctionBuilder|
+             -> Result<IrValue, String> {
+                match operand {
+                    RuntimeNumberOperand::Static(value) => Ok(builder.ins().f64const(*value)),
+                    RuntimeNumberOperand::Runtime(source) => emit_runtime_number(
+                        source, index, module, builder, pointer_type, long_type, imports, argc,
+                        argv, runtime_strings, runtime_numbers, network_handles,
+                    ),
+                }
+            };
+            let left = emit_operand(left, index * 2, module, builder)?;
+            let right = emit_operand(right, index * 2 + 1, module, builder)?;
+            match operator {
+                parser::BinaryOp::Add => Ok(builder.ins().fadd(left, right)),
+                parser::BinaryOp::Subtract => Ok(builder.ins().fsub(left, right)),
+                parser::BinaryOp::Multiply => Ok(builder.ins().fmul(left, right)),
+                parser::BinaryOp::Divide => Ok(builder.ins().fdiv(left, right)),
+                parser::BinaryOp::Remainder => {
+                    let mut signature = module.make_signature();
+                    signature.params.push(AbiParam::new(types::F64));
+                    signature.params.push(AbiParam::new(types::F64));
+                    signature.returns.push(AbiParam::new(types::F64));
+                    let function = module.declare_function("fmod", Linkage::Import, &signature)
+                        .map_err(|e| e.to_string())?;
+                    let function_ref = module.declare_func_in_func(function, builder.func);
+                    let call = builder.ins().call(function_ref, &[left, right]);
+                    Ok(builder.inst_results(call)[0])
+                }
+                _ => Err("This runtime numeric operator is not supported".into()),
+            }
+        }
+    }
+}
+
+fn emit_runtime_comparison(
+    comparison: &RuntimeComparison,
+    index: usize,
+    module: &mut ObjectModule,
+    builder: &mut FunctionBuilder,
+    pointer_type: Type,
+    long_type: Type,
+    imports: &RuntimeImports,
+    argc: IrValue,
+    argv: IrValue,
+    runtime_strings: &HashMap<String, StackSlot>,
+    runtime_numbers: &HashMap<String, StackSlot>,
+    network_handles: &HashMap<String, IrValue>,
+) -> Result<IrValue, String> {
+    let mut owned = Vec::new();
+    let mut emit_operand = |operand: &StringOperand, operand_index: usize,
+                            module: &mut ObjectModule, builder: &mut FunctionBuilder|
+     -> Result<IrValue, String> {
+        match operand {
+            StringOperand::Static(value) => declare_runtime_string(
+                module, builder, pointer_type, "comparison", index * 2 + operand_index, value,
+            ),
+            StringOperand::Runtime(source) => {
+                let (address, should_free) = emit_runtime_string_source(
+                    source, index * 2 + operand_index, module, builder, pointer_type,
+                    long_type, imports, argc, argv, runtime_strings, runtime_numbers, network_handles,
+                )?;
+                if should_free { owned.push(address); }
+                Ok(address)
+            }
+        }
+    };
+    let left = emit_operand(&comparison.left, 0, module, builder)?;
+    let right = emit_operand(&comparison.right, 1, module, builder)?;
+    let mut signature = module.make_signature();
+    signature.params.push(AbiParam::new(pointer_type));
+    signature.params.push(AbiParam::new(pointer_type));
+    signature.returns.push(AbiParam::new(types::I32));
+    let strcmp = module.declare_function("strcmp", Linkage::Import, &signature)
+        .map_err(|e| e.to_string())?;
+    let strcmp_ref = module.declare_func_in_func(strcmp, builder.func);
+    let call = builder.ins().call(strcmp_ref, &[left, right]);
+    let result = builder.inst_results(call)[0];
+    for address in owned {
+        let mut free_signature = module.make_signature();
+        free_signature.params.push(AbiParam::new(pointer_type));
+        let free = module.declare_function("free", Linkage::Import, &free_signature)
+            .map_err(|e| e.to_string())?;
+        let free_ref = module.declare_func_in_func(free, builder.func);
+        builder.ins().call(free_ref, &[address]);
+    }
+    let zero = builder.ins().iconst(types::I32, 0);
+    Ok(builder.ins().icmp(match comparison.operator {
+        parser::BinaryOp::Equal => IntCC::Equal,
+        parser::BinaryOp::NotEqual => IntCC::NotEqual,
+        parser::BinaryOp::Greater => IntCC::SignedGreaterThan,
+        parser::BinaryOp::Less => IntCC::SignedLessThan,
+        parser::BinaryOp::GreaterEqual => IntCC::SignedGreaterThanOrEqual,
+        parser::BinaryOp::LessEqual => IntCC::SignedLessThanOrEqual,
+        _ => return Err("Invalid runtime string comparison operator".into()),
+    }, result, zero))
+}
+
+fn emit_runtime_boolean(
+    source: &RuntimeBooleanSource,
+    index: usize,
+    module: &mut ObjectModule,
+    builder: &mut FunctionBuilder,
+    pointer_type: Type,
+    long_type: Type,
+    imports: &RuntimeImports,
+    argc: IrValue,
+    argv: IrValue,
+    runtime_strings: &HashMap<String, StackSlot>,
+    runtime_booleans: &HashMap<String, StackSlot>,
+    runtime_numbers: &HashMap<String, StackSlot>,
+    network_handles: &HashMap<String, IrValue>,
+) -> Result<IrValue, String> {
+    match source {
+        RuntimeBooleanSource::Constant(value) => {
+            let integer = builder.ins().iconst(types::I8, i64::from(*value));
+            let zero = builder.ins().iconst(types::I8, 0);
+            Ok(builder.ins().icmp(IntCC::NotEqual, integer, zero))
+        }
+        RuntimeBooleanSource::And(left, right) | RuntimeBooleanSource::Or(left, right) => {
+            let left = emit_runtime_boolean(left, index * 2, module, builder, pointer_type, long_type, imports, argc, argv, runtime_strings, runtime_booleans, runtime_numbers, network_handles)?;
+            let right = emit_runtime_boolean(right, index * 2 + 1, module, builder, pointer_type, long_type, imports, argc, argv, runtime_strings, runtime_booleans, runtime_numbers, network_handles)?;
+            let (when_true, when_false) = if matches!(source, RuntimeBooleanSource::And(_, _)) {
+                (right, {
+                    let zero = builder.ins().iconst(types::I8, 0);
+                    builder.ins().icmp(IntCC::NotEqual, zero, zero)
+                })
+            } else {
+                let one = builder.ins().iconst(types::I8, 1);
+                let zero = builder.ins().iconst(types::I8, 0);
+                (builder.ins().icmp(IntCC::NotEqual, one, zero), right)
+            };
+            Ok(builder.ins().select(left, when_true, when_false))
+        }
+        RuntimeBooleanSource::Comparison(comparison) => emit_runtime_comparison(
+            comparison, index, module, builder, pointer_type, long_type, imports, argc, argv,
+            runtime_strings, runtime_numbers, network_handles,
+        ),
+        RuntimeBooleanSource::NumberComparison { left, operator, right } => {
+            let emit_operand = |operand: &RuntimeNumberOperand, index: usize,
+                                module: &mut ObjectModule, builder: &mut FunctionBuilder|
+             -> Result<IrValue, String> {
+                match operand {
+                    RuntimeNumberOperand::Static(value) => Ok(builder.ins().f64const(*value)),
+                    RuntimeNumberOperand::Runtime(source) => emit_runtime_number(
+                        source, index, module, builder, pointer_type, long_type, imports, argc,
+                        argv, runtime_strings, runtime_numbers, network_handles,
+                    ),
+                }
+            };
+            let left = emit_operand(left, index * 2, module, builder)?;
+            let right = emit_operand(right, index * 2 + 1, module, builder)?;
+            Ok(builder.ins().fcmp(match operator {
+                parser::BinaryOp::Equal => FloatCC::Equal,
+                parser::BinaryOp::NotEqual => FloatCC::NotEqual,
+                parser::BinaryOp::Greater => FloatCC::GreaterThan,
+                parser::BinaryOp::Less => FloatCC::LessThan,
+                parser::BinaryOp::GreaterEqual => FloatCC::GreaterThanOrEqual,
+                parser::BinaryOp::LessEqual => FloatCC::LessThanOrEqual,
+                _ => return Err("Invalid runtime numeric comparison operator".into()),
+            }, left, right))
+        }
+        RuntimeBooleanSource::ArrayIncludes { source, value } => {
+            let (array, free_array) = emit_runtime_string_source(source,index,module,builder,pointer_type,long_type,imports,argc,argv,runtime_strings,runtime_numbers,network_handles)?;
+            let (needle, free_needle) = match value { StringOperand::Static(text) => (declare_runtime_string(module,builder,pointer_type,"array_contains",index,text)?,false), StringOperand::Runtime(source) => emit_runtime_string_source(source,index+1,module,builder,pointer_type,long_type,imports,argc,argv,runtime_strings,runtime_numbers,network_handles)? };
+            let mut signature=module.make_signature(); signature.params.push(AbiParam::new(pointer_type)); signature.params.push(AbiParam::new(pointer_type)); signature.returns.push(AbiParam::new(types::I32));
+            let function=module.declare_function("cs_array_contains",Linkage::Import,&signature).map_err(|e|e.to_string())?; let fr=module.declare_func_in_func(function,builder.func); let call=builder.ins().call(fr,&[array,needle]);
+            let free = module.declare_function("free", Linkage::Import, &{ let mut s=module.make_signature(); s.params.push(AbiParam::new(pointer_type)); s }).map_err(|e|e.to_string())?;
+            let free_ref=module.declare_func_in_func(free,builder.func); if free_array {builder.ins().call(free_ref,&[array]);} if free_needle {builder.ins().call(free_ref,&[needle]);}
+            let result=builder.inst_results(call)[0]; let zero=builder.ins().iconst(types::I32,0); Ok(builder.ins().icmp(IntCC::NotEqual,result,zero))
+        }
+        RuntimeBooleanSource::FileIsDir(path) => {
+            let path=declare_runtime_string(module,builder,pointer_type,"is_dir",index,path)?;
+            let mut signature=module.make_signature(); signature.params.push(AbiParam::new(pointer_type)); signature.returns.push(AbiParam::new(types::I32));
+            let function=module.declare_function("cs_file_is_dir",Linkage::Import,&signature).map_err(|e|e.to_string())?; let fr=module.declare_func_in_func(function,builder.func); let call=builder.ins().call(fr,&[path]);
+            let result=builder.inst_results(call)[0]; let zero=builder.ins().iconst(types::I32,0); Ok(builder.ins().icmp(IntCC::NotEqual,result,zero))
+        }
+        RuntimeBooleanSource::Variable(name) => runtime_booleans.get(name)
+            .map(|slot| { let value = builder.ins().stack_load(pointer_type, types::I8, *slot, 0); let zero = builder.ins().iconst(types::I8, 0); builder.ins().icmp(IntCC::NotEqual, value, zero) })
+            .ok_or_else(|| format!("Runtime boolean '{name}' was used before it was initialized")),
+    }
+}
+
 fn emit_object(program: &parser::Program, path: &Path, opt_level: &str) -> Result<(), String> {
     let mut flag_builder = settings::builder();
     let position_independent = if cfg!(target_os = "macos") { "true" } else { "false" };
@@ -2915,6 +4187,11 @@ let ftell_id = module
         .declare_function("cs_stderr_write", Linkage::Import, &stream_write_signature)
         .map_err(|e| e.to_string())?;
 
+    let mut exit_signature = module.make_signature();
+    exit_signature.params.push(AbiParam::new(types::I32));
+    let exit_id = module.declare_function("exit", Linkage::Import, &exit_signature)
+        .map_err(|e| e.to_string())?;
+
     let mut free_signature = module.make_signature();
     free_signature.params.push(AbiParam::new(pointer_type));
     let free_id = module
@@ -2970,20 +4247,14 @@ let ftell_id = module
         .declare_function("unsetenv", Linkage::Import, &env_remove_signature)
         .map_err(|e| e.to_string())?;
 
-    let mut process_start_signature = module.make_signature();
-    process_start_signature
-        .params
-        .push(AbiParam::new(pointer_type));
-    process_start_signature
-        .returns
-        .push(AbiParam::new(pointer_type));
-    let process_start_id = module
-        .declare_function(
-            "cs_process_start",
-            Linkage::Import,
-            &process_start_signature,
-        )
-        .map_err(|e| e.to_string())?;
+    let mut process_start_args_signature = module.make_signature();
+    process_start_args_signature.params.push(AbiParam::new(pointer_type));
+    process_start_args_signature.params.push(AbiParam::new(pointer_type));
+    process_start_args_signature.params.push(AbiParam::new(types::I32));
+    process_start_args_signature.returns.push(AbiParam::new(pointer_type));
+    let process_start_args_id = module.declare_function(
+        "cs_process_start_with_args", Linkage::Import, &process_start_args_signature,
+    ).map_err(|e| e.to_string())?;
 
     let mut process_handle_signature = module.make_signature();
     process_handle_signature
@@ -3130,6 +4401,7 @@ let ftell_id = module
         let mut file_actions = Vec::new();
         let functions = collect_functions(&program.statements, &variables)?;
         let mut top_level_return = None;
+        APPLICATION_EXIT_CODE.with(|exit_code| exit_code.set(None));
         let exit_code = match execute_statements(
             &program.statements,
             &mut variables,
@@ -3140,7 +4412,7 @@ let ftell_id = module
             &mut top_level_return,
         )? {
             ExecutionFlow::Continue => 0,
-            ExecutionFlow::Exit(code) => code,
+            ExecutionFlow::Exit(code) | ExecutionFlow::ExitApp(code) => code,
             ExecutionFlow::FunctionExit => {
                 return Err("Function control flow escaped its function".into());
             }
@@ -3149,9 +4421,20 @@ let ftell_id = module
                 return Err("continue can only be used inside a loop".into());
             }
         };
-        let mut runtime_strings = HashMap::<String, IrValue>::new();
+        let mut runtime_strings = HashMap::<String, StackSlot>::new();
+        let mut runtime_booleans = HashMap::<String, StackSlot>::new();
+        let mut runtime_numbers = HashMap::<String, StackSlot>::new();
         let mut process_handles = HashMap::<String, IrValue>::new();
         let mut network_handles = HashMap::<String, IrValue>::new();
+        let mut runtime_branch_blocks = HashMap::<usize, (Block, Block, Block)>::new();
+        let mut runtime_loop_blocks = HashMap::<usize, (Block, Block, Block)>::new();
+        for action in &file_actions {
+            match action {
+                CompiledAction::BranchIfFalse { id, .. } => { runtime_branch_blocks.insert(*id, (builder.create_block(), builder.create_block(), builder.create_block())); }
+                CompiledAction::LoopBegin { id, .. } => { runtime_loop_blocks.insert(*id, (builder.create_block(), builder.create_block(), builder.create_block())); }
+                _ => {}
+            }
+        }
         for (index, action) in file_actions.iter().enumerate() {
             let declare_string = |label: &str,
                                   value: &str,
@@ -3187,11 +4470,11 @@ let ftell_id = module
                     let (address, should_free) = if let RuntimeStringSource::Variable(name) = source
                     {
                         (
-                            *runtime_strings.get(name).ok_or_else(|| {
+                            builder.ins().stack_load(pointer_type, pointer_type, *runtime_strings.get(name).ok_or_else(|| {
                                 format!(
                                     "Runtime string '{name}' was used before it was initialized"
                                 )
-                            })?,
+                            })?, 0),
                             false,
                         )
                     } else {
@@ -3221,6 +4504,7 @@ let ftell_id = module
                             argc,
                             argv,
                             &runtime_strings,
+                            &runtime_numbers,
                             &network_handles,
                         )?
                     };
@@ -3230,6 +4514,160 @@ let ftell_id = module
                         let free_ref = module.declare_func_in_func(free_id, builder.func);
                         builder.ins().call(free_ref, &[address]);
                     }
+                    None
+                }
+                CompiledAction::LoadRuntimeNumber { name, source } => {
+                    let imports = RuntimeImports {
+                        fopen: fopen_id, fclose: fclose_id, getenv: getenv_id, fseek: fseek_id,
+                        ftell: ftell_id, calloc: calloc_id, fread: fread_id, strlen: strlen_id,
+                        memcpy: memcpy_id, stdin_read: stdin_read_id, tcp_receive: tcp_receive_id,
+                        udp_receive: udp_receive_id, secure_random: secure_random_id,
+                    };
+                    let value = emit_runtime_number(
+                        source, index, &mut module, &mut builder, pointer_type, long_type,
+                        &imports, argc, argv, &runtime_strings, &runtime_numbers, &network_handles,
+                    )?;
+                    let slot = *runtime_numbers.entry(name.clone()).or_insert_with(|| builder.create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot, 8, 3)));
+                    builder.ins().stack_store(pointer_type, value, slot, 0);
+                    None
+                }
+                CompiledAction::PrintRuntimeNumber { source } => {
+                    let imports = RuntimeImports {
+                        fopen: fopen_id, fclose: fclose_id, getenv: getenv_id, fseek: fseek_id,
+                        ftell: ftell_id, calloc: calloc_id, fread: fread_id, strlen: strlen_id,
+                        memcpy: memcpy_id, stdin_read: stdin_read_id, tcp_receive: tcp_receive_id,
+                        udp_receive: udp_receive_id, secure_random: secure_random_id,
+                    };
+                    let value = emit_runtime_number(
+                        source, index, &mut module, &mut builder, pointer_type, long_type,
+                        &imports, argc, argv, &runtime_strings, &runtime_numbers, &network_handles,
+                    )?;
+                    let mut signature = module.make_signature();
+                    signature.params.push(AbiParam::new(types::F64));
+                    signature.returns.push(AbiParam::new(pointer_type));
+                    let function = module.declare_function("cs_number_to_string", Linkage::Import, &signature)
+                        .map_err(|e| e.to_string())?;
+                    let function_ref = module.declare_func_in_func(function, builder.func);
+                    let call = builder.ins().call(function_ref, &[value]);
+                    let address = builder.inst_results(call)[0];
+                    let null_pointer = builder.ins().iconst(pointer_type, 0);
+                    let failed = builder.ins().icmp(IntCC::Equal, address, null_pointer);
+                    emit_return_if(&mut builder, failed);
+                    let print_ref = module.declare_func_in_func(print_id, builder.func);
+                    builder.ins().call(print_ref, &[address]);
+                    let free_ref = module.declare_func_in_func(free_id, builder.func);
+                    builder.ins().call(free_ref, &[address]);
+                    None
+                }
+                CompiledAction::LoadRuntimeBoolean { name, source } => {
+                    let imports = RuntimeImports {
+                        fopen: fopen_id, fclose: fclose_id, getenv: getenv_id, fseek: fseek_id,
+                        ftell: ftell_id, calloc: calloc_id, fread: fread_id, strlen: strlen_id,
+                        memcpy: memcpy_id, stdin_read: stdin_read_id, tcp_receive: tcp_receive_id,
+                        udp_receive: udp_receive_id, secure_random: secure_random_id,
+                    };
+                    let value = emit_runtime_boolean(
+                        source, index, &mut module, &mut builder, pointer_type, long_type,
+                        &imports, argc, argv, &runtime_strings, &runtime_booleans, &runtime_numbers, &network_handles,
+                    )?;
+                    let slot = *runtime_booleans.entry(name.clone()).or_insert_with(|| builder.create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot, 1, 0)));
+                    let one = builder.ins().iconst(types::I8, 1);
+                    let zero = builder.ins().iconst(types::I8, 0);
+                    let stored = builder.ins().select(value, one, zero);
+                    builder.ins().stack_store(pointer_type, stored, slot, 0);
+                    let true_address = declare_string("boolean_true", "true", &mut module, &mut builder)?;
+                    let false_address = declare_string("boolean_false", "false", &mut module, &mut builder)?;
+                    let text_address = builder.ins().select(value, true_address, false_address);
+                    let text_slot = *runtime_strings.entry(name.clone()).or_insert_with(|| builder.create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot, pointer_type.bytes(), pointer_type.bytes().trailing_zeros() as u8)));
+                    builder.ins().stack_store(pointer_type, text_address, text_slot, 0);
+                    None
+                }
+                CompiledAction::PrintRuntimeBoolean { source } => {
+                    let imports = RuntimeImports {
+                        fopen: fopen_id, fclose: fclose_id, getenv: getenv_id, fseek: fseek_id,
+                        ftell: ftell_id, calloc: calloc_id, fread: fread_id, strlen: strlen_id,
+                        memcpy: memcpy_id, stdin_read: stdin_read_id, tcp_receive: tcp_receive_id,
+                        udp_receive: udp_receive_id, secure_random: secure_random_id,
+                    };
+                    let value = emit_runtime_boolean(
+                        source, index, &mut module, &mut builder, pointer_type, long_type,
+                        &imports, argc, argv, &runtime_strings, &runtime_booleans, &runtime_numbers, &network_handles,
+                    )?;
+                    let true_address = declare_string("boolean_true", "true", &mut module, &mut builder)?;
+                    let false_address = declare_string("boolean_false", "false", &mut module, &mut builder)?;
+                    let text_address = builder.ins().select(value, true_address, false_address);
+                    let print_ref = module.declare_func_in_func(print_id, builder.func);
+                    builder.ins().call(print_ref, &[text_address]);
+                    None
+                }
+                CompiledAction::LoopBegin { id, condition } => {
+                    let imports = RuntimeImports {
+                        fopen: fopen_id, fclose: fclose_id, getenv: getenv_id, fseek: fseek_id,
+                        ftell: ftell_id, calloc: calloc_id, fread: fread_id, strlen: strlen_id,
+                        memcpy: memcpy_id, stdin_read: stdin_read_id, tcp_receive: tcp_receive_id,
+                        udp_receive: udp_receive_id, secure_random: secure_random_id,
+                    };
+                    let (header, body, exit) = runtime_loop_blocks[id];
+                    builder.ins().jump(header, &[]);
+                    builder.switch_to_block(header);
+                    let value = emit_runtime_boolean(condition, index, &mut module, &mut builder,
+                        pointer_type, long_type, &imports, argc, argv, &runtime_strings,
+                        &runtime_booleans, &runtime_numbers, &network_handles)?;
+                    builder.ins().brif(value, body, &[], exit, &[]);
+                    builder.switch_to_block(body);
+                    None
+                }
+                CompiledAction::LoopEnd { id } => {
+                    let (header, body, exit) = runtime_loop_blocks[id];
+                    builder.ins().jump(header, &[]);
+                    builder.switch_to_block(exit);
+                    builder.seal_block(header);
+                    builder.seal_block(body);
+                    builder.seal_block(exit);
+                    None
+                }
+                CompiledAction::LoopBreak { id } => {
+                    let (_, _, exit) = runtime_loop_blocks[id];
+                    builder.ins().jump(exit, &[]);
+                    let unreachable = builder.create_block();
+                    builder.switch_to_block(unreachable);
+                    builder.seal_block(unreachable);
+                    None
+                }
+                CompiledAction::LoopContinue { id } => {
+                    let (header, _, _) = runtime_loop_blocks[id];
+                    builder.ins().jump(header, &[]);
+                    let unreachable = builder.create_block();
+                    builder.switch_to_block(unreachable);
+                    builder.seal_block(unreachable);
+                    None
+                }
+                CompiledAction::BranchIfFalse { id, condition } => {
+                    let imports = RuntimeImports {
+                        fopen: fopen_id, fclose: fclose_id, getenv: getenv_id, fseek: fseek_id,
+                        ftell: ftell_id, calloc: calloc_id, fread: fread_id, strlen: strlen_id,
+                        memcpy: memcpy_id, stdin_read: stdin_read_id, tcp_receive: tcp_receive_id,
+                        udp_receive: udp_receive_id, secure_random: secure_random_id,
+                    };
+                    let value = emit_runtime_boolean(
+                        condition, index, &mut module, &mut builder, pointer_type, long_type,
+                        &imports, argc, argv, &runtime_strings, &runtime_booleans, &runtime_numbers, &network_handles,
+                    )?;
+                    let (then_block, else_block, _) = runtime_branch_blocks[id];
+                    builder.ins().brif(value, then_block, &[], else_block, &[]);
+                    builder.switch_to_block(then_block);
+                    None
+                }
+                CompiledAction::BranchElse { id } => {
+                    let (_, else_block, end_block) = runtime_branch_blocks[id];
+                    builder.ins().jump(end_block, &[]);
+                    builder.switch_to_block(else_block);
+                    None
+                }
+                CompiledAction::BranchEnd { id } => {
+                    let (_, _, end_block) = runtime_branch_blocks[id];
+                    builder.ins().jump(end_block, &[]);
+                    builder.switch_to_block(end_block);
                     None
                 }
                 CompiledAction::LoadRuntimeString { name, source } => {
@@ -3259,9 +4697,31 @@ let ftell_id = module
                         argc,
                         argv,
                         &runtime_strings,
+                        &runtime_numbers,
                         &network_handles,
                     )?;
-                    runtime_strings.insert(name.clone(), address);
+                    let slot = *runtime_strings.entry(name.clone()).or_insert_with(|| builder.create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot, pointer_type.bytes(), pointer_type.bytes().trailing_zeros() as u8)));
+                    builder.ins().stack_store(pointer_type, address, slot, 0);
+                    None
+                }
+                CompiledAction::RaiseError { message } => {
+                    let (address, should_free) = match message {
+                        StringOperand::Static(value) => (declare_string("error_message", value, &mut module, &mut builder)?, false),
+                        StringOperand::Runtime(RuntimeStringSource::Variable(name)) => (
+                            builder.ins().stack_load(pointer_type, pointer_type, *runtime_strings.get(name).ok_or_else(|| format!("Runtime string '{name}' was used before it was initialized"))?, 0), false),
+                        StringOperand::Runtime(source) => {
+                            let imports = RuntimeImports { fopen: fopen_id, fclose: fclose_id, getenv: getenv_id, fseek: fseek_id, ftell: ftell_id, calloc: calloc_id, fread: fread_id, strlen: strlen_id, memcpy: memcpy_id, stdin_read: stdin_read_id, tcp_receive: tcp_receive_id, udp_receive: udp_receive_id, secure_random: secure_random_id };
+                            emit_runtime_string_source(source, index, &mut module, &mut builder, pointer_type, long_type, &imports, argc, argv, &runtime_strings, &runtime_numbers, &network_handles)?
+                        }
+                    };
+                    let write_ref = module.declare_func_in_func(stderr_write_id, builder.func);
+                    builder.ins().call(write_ref, &[address]);
+                    if should_free { let free_ref = module.declare_func_in_func(free_id, builder.func); builder.ins().call(free_ref, &[address]); }
+                    let newline = declare_string("error_newline", "\n", &mut module, &mut builder)?;
+                    builder.ins().call(write_ref, &[newline]);
+                    let exit_ref = module.declare_func_in_func(exit_id, builder.func);
+                    let code = builder.ins().iconst(types::I32, 1);
+                    builder.ins().call(exit_ref, &[code]);
                     None
                 }
                 CompiledAction::StreamWrite { stream, contents } => {
@@ -3271,11 +4731,11 @@ let ftell_id = module
                             false,
                         ),
                         StringOperand::Runtime(RuntimeStringSource::Variable(name)) => (
-                            *runtime_strings.get(name).ok_or_else(|| {
+                            builder.ins().stack_load(pointer_type, pointer_type, *runtime_strings.get(name).ok_or_else(|| {
                                 format!(
                                     "Runtime string '{name}' was used before it was initialized"
                                 )
-                            })?,
+                            })?, 0),
                             false,
                         ),
                         StringOperand::Runtime(source) => {
@@ -3305,6 +4765,7 @@ let ftell_id = module
                                 argc,
                                 argv,
                                 &runtime_strings,
+                                &runtime_numbers,
                                 &network_handles,
                             )?
                         }
@@ -3384,11 +4845,11 @@ StreamKind::Stderr => stderr_write_id,
                     let (contents_address, should_free) =
                         if let RuntimeStringSource::Variable(name) = source {
                             (
-                                *runtime_strings.get(name).ok_or_else(|| {
+                                builder.ins().stack_load(pointer_type, pointer_type, *runtime_strings.get(name).ok_or_else(|| {
                                     format!(
                                         "Runtime string '{name}' was used before it was initialized"
                                     )
-                                })?,
+                                })?, 0),
                                 false,
                             )
                         } else {
@@ -3418,6 +4879,7 @@ StreamKind::Stderr => stderr_write_id,
                                 argc,
                                 argv,
                                 &runtime_strings,
+                                &runtime_numbers,
                                 &network_handles,
                             )?
                         };
@@ -3570,11 +5032,11 @@ StreamKind::Stderr => stderr_write_id,
                             false,
                         ),
                         StringOperand::Runtime(RuntimeStringSource::Variable(name)) => (
-                            *runtime_strings.get(name).ok_or_else(|| {
+                            builder.ins().stack_load(pointer_type, pointer_type, *runtime_strings.get(name).ok_or_else(|| {
                                 format!(
                                     "Runtime string '{name}' was used before it was initialized"
                                 )
-                            })?,
+                            })?, 0),
                             false,
                         ),
                         StringOperand::Runtime(source) => {
@@ -3604,6 +5066,7 @@ StreamKind::Stderr => stderr_write_id,
                                 argc,
                                 argv,
                                 &runtime_strings,
+                                &runtime_numbers,
                                 &network_handles,
                             )?
                         }
@@ -3643,11 +5106,11 @@ StreamKind::Stderr => stderr_write_id,
                             false,
                         ),
                         StringOperand::Runtime(RuntimeStringSource::Variable(name)) => (
-                            *runtime_strings.get(name).ok_or_else(|| {
+                            builder.ins().stack_load(pointer_type, pointer_type, *runtime_strings.get(name).ok_or_else(|| {
                                 format!(
                                     "Runtime string '{name}' was used before it was initialized"
                                 )
-                            })?,
+                            })?, 0),
                             false,
                         ),
                         StringOperand::Runtime(source) => {
@@ -3677,6 +5140,7 @@ StreamKind::Stderr => stderr_write_id,
                                 argc,
                                 argv,
                                 &runtime_strings,
+                                &runtime_numbers,
                                 &network_handles,
                             )?
                         }
@@ -3696,41 +5160,59 @@ StreamKind::Stderr => stderr_write_id,
                     let close_ref = module.declare_func_in_func(tcp_close_id, builder.func);
                     Some(builder.ins().call(close_ref, &[handle]))
                 }
-                CompiledAction::ProcessStart { variable, path } => {
-                    let path_address =
-                        declare_string("process_path", path, &mut module, &mut builder)?;
-                    let start_ref = module.declare_func_in_func(process_start_id, builder.func);
-                    let start_call = builder.ins().call(start_ref, &[path_address]);
-                    let handle = builder.inst_results(start_call)[0];
-                    let failed = builder.ins().icmp_imm_s(IntCC::Equal, handle, -1);
-                    emit_return_if(&mut builder, failed);
-                    process_handles.insert(variable.clone(), handle);
-                    None
-                }
-                CompiledAction::ProcessStartRuntime { variable, source } => {
+                CompiledAction::ProcessStart { variable, path, arguments } => {
+                    let path_address = declare_string("process_path", path, &mut module, &mut builder)?;
                     let imports = RuntimeImports {
                         fopen: fopen_id, fclose: fclose_id, getenv: getenv_id, fseek: fseek_id,
                         ftell: ftell_id, calloc: calloc_id, fread: fread_id, strlen: strlen_id,
                         memcpy: memcpy_id, stdin_read: stdin_read_id, tcp_receive: tcp_receive_id,
                         udp_receive: udp_receive_id, secure_random: secure_random_id,
                     };
-                    let (path_address, should_free) = emit_runtime_string_source(
-                        source, index, &mut module, &mut builder, pointer_type, long_type,
-                        &imports, argc, argv, &runtime_strings, &network_handles,
+                    let (arguments_address, argument_buffers) = emit_process_argument_array(
+                        arguments, index, &mut module, &mut builder, pointer_type, long_type,
+                        &imports, argc, argv, &runtime_strings, &runtime_numbers, &network_handles,
                     )?;
-                    let start_ref = module.declare_func_in_func(process_start_id, builder.func);
-                    let start_call = builder.ins().call(start_ref, &[path_address]);
-                    if should_free {
-                        let free_ref = module.declare_func_in_func(free_id, builder.func);
-                        builder.ins().call(free_ref, &[path_address]);
-                    }
+                    let count = builder.ins().iconst(types::I32, arguments.len() as i64);
+                    let start_ref = module.declare_func_in_func(process_start_args_id, builder.func);
+                    let start_call = builder.ins().call(start_ref, &[path_address, arguments_address, count]);
+                    let free_ref = module.declare_func_in_func(free_id, builder.func);
+                    builder.ins().call(free_ref, &[arguments_address]);
+                    for address in argument_buffers { builder.ins().call(free_ref, &[address]); }
                     let handle = builder.inst_results(start_call)[0];
                     let failed = builder.ins().icmp_imm_s(IntCC::Equal, handle, -1);
                     emit_return_if(&mut builder, failed);
                     process_handles.insert(variable.clone(), handle);
                     None
                 }
-                CompiledAction::ProcessWait { variable } => {
+                CompiledAction::ProcessStartRuntime { variable, source, arguments } => {
+                    let imports = RuntimeImports {
+                        fopen: fopen_id, fclose: fclose_id, getenv: getenv_id, fseek: fseek_id,
+                        ftell: ftell_id, calloc: calloc_id, fread: fread_id, strlen: strlen_id,
+                        memcpy: memcpy_id, stdin_read: stdin_read_id, tcp_receive: tcp_receive_id,
+                        udp_receive: udp_receive_id, secure_random: secure_random_id,
+                    };
+                    let (path_address, path_should_free) = emit_runtime_string_source(
+                        source, index, &mut module, &mut builder, pointer_type, long_type,
+                        &imports, argc, argv, &runtime_strings, &runtime_numbers, &network_handles,
+                    )?;
+                    let (arguments_address, argument_buffers) = emit_process_argument_array(
+                        arguments, index + 1, &mut module, &mut builder, pointer_type, long_type,
+                        &imports, argc, argv, &runtime_strings, &runtime_numbers, &network_handles,
+                    )?;
+                    let count = builder.ins().iconst(types::I32, arguments.len() as i64);
+                    let start_ref = module.declare_func_in_func(process_start_args_id, builder.func);
+                    let start_call = builder.ins().call(start_ref, &[path_address, arguments_address, count]);
+                    let free_ref = module.declare_func_in_func(free_id, builder.func);
+                    builder.ins().call(free_ref, &[arguments_address]);
+                    for address in argument_buffers { builder.ins().call(free_ref, &[address]); }
+                    if path_should_free { builder.ins().call(free_ref, &[path_address]); }
+                    let handle = builder.inst_results(start_call)[0];
+                    let failed = builder.ins().icmp_imm_s(IntCC::Equal, handle, -1);
+                    emit_return_if(&mut builder, failed);
+                    process_handles.insert(variable.clone(), handle);
+                    None
+                }
+                CompiledAction::ProcessWait { variable, result } => {
                     let handle = *process_handles.get(variable).ok_or_else(|| {
                         format!("Process handle '{variable}' was used before it was started")
                     })?;
@@ -3739,6 +5221,11 @@ StreamKind::Stderr => stderr_write_id,
                     let wait_result = builder.inst_results(wait_call)[0];
                     let failed = builder.ins().icmp_imm_s(IntCC::Equal, wait_result, -1);
                     emit_return_if(&mut builder, failed);
+                    if let Some(name) = result {
+                        let value = builder.ins().fcvt_from_sint(types::F64, wait_result);
+                        let slot = *runtime_numbers.entry(name.clone()).or_insert_with(|| builder.create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot, 8, 3)));
+                        builder.ins().stack_store(pointer_type, value, slot, 0);
+                    }
                     None
                 }
                 CompiledAction::ProcessKill { variable } => {
@@ -3766,6 +5253,11 @@ StreamKind::Stderr => stderr_write_id,
             }
         }
 
+        for (_, (then_block, else_block, end_block)) in runtime_branch_blocks {
+            builder.seal_block(then_block);
+            builder.seal_block(else_block);
+            builder.seal_block(end_block);
+        }
         let result = builder.ins().iconst(types::I32, exit_code as i64);
         builder.ins().return_(&[result]);
         builder.finalize(frontend_config);
@@ -3775,7 +5267,7 @@ StreamKind::Stderr => stderr_write_id,
     context.func = function;
     module
         .define_function(main_id, &mut context)
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| format!("{e:?}"))?;
     module.clear_context(&mut context);
     let product = module.finish();
     fs::write(path, product.emit().map_err(|e| e.to_string())?)
@@ -3821,7 +5313,9 @@ fn link_object(
         command.arg(runtime);
     }
     #[cfg(target_os = "windows")]
-    command.args(["-lws2_32", "-lbcrypt", "-lbthprops"]);
+    command.args(["-lws2_32", "-lbcrypt", "-lbthprops", "-luser32"]);
+    #[cfg(not(target_os = "windows"))]
+    command.arg("-lm");
     let result = command
         .arg("-o")
         .arg(output)
@@ -3875,6 +5369,7 @@ fn usage() -> String {
         "Options:\n",
         "  -o, --output <path>          Set executable output path\n",
         "  -ol, --opt-level <0|1|2|3>  Set optimization level (default: 2)\n",
+        "  --reload                    Re-download remote imports instead of using the cache\n",
         "  --an, --app-name <name>     Set application name\n",
         "  --av, --app-version <version> Set application version metadata\n",
         "  --ad, --app-description <text> Set application description metadata\n",

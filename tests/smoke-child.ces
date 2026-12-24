@@ -1,0 +1,4 @@
+first = args.get(0);
+second = args.get(1);
+print first;
+print second;

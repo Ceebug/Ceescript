@@ -189,6 +189,20 @@ print "<st>Deprecated</st> <b>Current</b>";
 
 The tags are converted to ANSI escape sequences when text is written to the terminal. They work with `print`, `stdout.write`, and `stderr.write`. Closing a tag disables only its corresponding style rather than resetting every active style. Compiled applications register a terminal cleanup handler that restores terminal styling on normal process termination when the output stream is an interactive terminal.
 
+### String methods, indexing, and slicing
+
+Strings support Unicode character indexing with `text[index]`, `text.length()` or `text.length`, `text.slice(start, end)`, and `text.indexOf(substring)`. Indexes count Unicode code points rather than UTF-8 bytes. The slice end is exclusive; omitting it returns the remainder of the string. `indexOf` returns the first matching character index, or `-1` when the substring is absent. These operations work on string literals, ordinary strings, and runtime strings returned by functions such as `file.read`, `args.get`, and `input`. Methods can be called directly on string literals.
+
+```ces
+text = "Ceescript λ";
+print text.length();
+print text[0];
+print text.slice(1, 5);
+contents = file.read("message.txt");
+print contents[0];
+print contents.slice(2);
+```
+
 ## 6. Output and terminal display
 
 ### 6.1 Print
@@ -235,10 +249,14 @@ With no argument, the function returns both dimensions (x and y). Pass `x` to ob
 
 ### 6.5 List selection input
 
-`listInput` displays a selectable list. It has no title. The user navigates with the arrow keys. The selected entry is highlighted by swapping its foreground and background colours.
+`listInput` displays a selectable list. It has no title. The user navigates with the arrow keys. The selected entry is highlighted by swapping its foreground and background colours. Pass either variadic string choices or one array of strings, including an array returned by `file.list` or `getKey`.
 
 ```ces
-choice = listInput("Start", "Settings", "Quit");
+choice = listInput("Start" "Settings" "Quit");
+choices = ["Start", "Settings", "Quit"];
+choice = listInput(choices);
+files = file.list(".");
+selectedFile = listInput(files);
 ```
 
 A list entry can have a human-readable display name associated with its value:
@@ -248,6 +266,29 @@ listvaluehumanname = name,
 ```
 
 The selected value is returned. The display name is what the user sees in the list.
+
+### 6.7 Non-blocking key detection
+
+`getKey()` returns a runtime array of normalized lowercase key names. It does not wait for input. On Windows, it reports keys currently held while the Ceescript console window is foregrounded and ignores keys while another window is active. On POSIX terminals, standard terminal input does not provide key-up events, so it reports keypresses available at the time of the call instead of a true held-key state. Supported names include `up`, `down`, `left`, `right`, `enter`, `esc`, `space`, `backspace`, `tab`, `shift`, `ctrl`, `alt`, and lowercase letters.
+
+```ces
+keys = getKey();
+if keys.includes("w") or keys.includes("up") {
+    print "Moving forward";
+}
+```
+
+The POSIX implementation temporarily enables non-blocking raw terminal input and restores the original terminal settings when the program exits. Windows input events are drained during runtime cleanup so keys do not remain queued for the shell.
+
+### 6.8 Cursor visibility
+
+`cursor.hide()` hides the terminal cursor and `cursor.show()` makes it visible again. Compiled programs automatically show the cursor and reset terminal colours on every normal exit, including explicit `exit` / `exitapp`, end-of-file, and runtime failures.
+
+```ces
+cursor.hide();
+print "Working...";
+cursor.show();
+```
 
 ### 6.6 Prompted input
 
@@ -498,26 +539,54 @@ sayHello;
 
 The alias refers to the original function. Imported functions are not renamed by an import declaration; define an alias separately if another name is needed.
 
+### 10.6 Private functions
+
+Declare a private function with any of these interchangeable keywords: `privatefunction`, `privatefunc`, `privatefn`, `pfunction`, `pfunc`, or `pfn`.
+
+```ces
+pfn internalName value {
+    return value + 1;
+    exit;
+}
+
+fn publicName value {
+    return internalName(value);
+    exit;
+}
+```
+
+A private function can be called anywhere in the `.ces` file where it is declared, including from public functions in that file. It is not exported by an import and cannot be called by importing files. Different files can declare private functions with the same name without colliding. Private functions in the embedded standard library are available to other functions in `libs.ces`, but are not exposed to user programs.
+
 ## 11. Imports and multiple files
 
-Use `from` to import a function or variable from a file. Paths are resolved from the project root.
+A source file can import declarations from another `.ces` file with `from "path" import name;` or `from "path" import *;`. Imports are expanded at compile time. Local paths are resolved relative to the importing file. A remote module may use an absolute HTTP or HTTPS URL; relative imports inside that module are resolved against its URL.
 
 ```ces
-from "lib/math.ces" import add;
-from "lib/constants.ces" import maxPlayers;
+from "libraries/math.ces" import add;
+from "https://ceebug.github.io/ceescriptlibs/something.ces" import *;
+
+print add(2, 3);
 ```
 
-Use `*` to import all importable functions and variables from a file:
+Remote modules are downloaded over HTTP/HTTPS and cached in the user's Ceescript cache directory. Cached modules are used for later builds, including offline builds. Pass `--reload` to bypass the cache and download remote modules again:
 
-```ces
-from "lib/tools.ces" import *;
+```powershell
+csc app.ces --reload
 ```
 
-An imported function or variable keeps its original name. Import statements do not rename imported names.
+A failed request or non-200 HTTP response stops compilation and reports the failing URL and status in the compiler's red error output. Remote imports can recursively import other modules; relative imports use the importing module's base URL. Repeated imports of the same module in one compilation are only expanded once.
 
-If an imported name conflicts with a name in the importing file, the conflict is raised through the importing file's `onError` handler.
+The compiler also embeds the repository-root `libs.ces` file into the `csc` executable at build time and loads it before every user entry file. No external library file is needed when compiling or running a standalone `csc` executable. Add shared standard-library functions to `libs.ces` and rebuild `csc` for them to become part of the embedded library.
 
-Root-level `pvar` variables are private to their source file and are not imported. Public/private and constant/mutable access rules remain those of the original declaration.
+The standard prelude provides these public functions:
+
+- `hexToNumber(text)` and its alias `hexToInt(text)`: convert hexadecimal text to a number.
+- `numberToHex(number)` and its alias `intToHex(number)`: convert a non-negative whole number to lowercase hexadecimal text.
+- `randomInt(minimum, maximum)` and its alias `randomNumber(minimum, maximum)`: return a cryptographically generated integer in the inclusive range.
+- `toLowerCase(text)` and its alias `toLower(text)`: convert text to lowercase.
+- `toUpperCase(text)` and its alias `toUpper(text)`: convert text to uppercase.
+
+The prelude also exposes the `libraryName` and `libraryVersion` constants. Its root-level private variables and private helper functions are available only to code in `libs.ces`.
 
 ## 12. Arrays
 
@@ -607,11 +676,14 @@ The path is resolved relative to the compiled program's current working director
 
 ### 15.2 List directory entries
 
-`file.list(path)` returns the names of the entries directly inside a directory as a newline-separated string. It includes files and subdirectories, does not recurse into subdirectories, omits the `.` and `..` navigation entries, and does not guarantee an ordering. The directory is read when the compiled program runs. An empty directory returns an empty string; a missing or unreadable directory causes the compiled program to exit with code `1`.
+`file.list(path)` returns a runtime array of the names of entries directly inside a directory. It includes files and subdirectories, does not recurse into subdirectories, omits the `.` and `..` navigation entries, and does not guarantee an ordering. The directory is read when the compiled program runs. An empty directory returns an empty array; a missing or unreadable directory causes the compiled program to exit with code `1`. Runtime arrays support `length()`, `includes(value)`, `indexOf(value)`, and indexing.
 
 ```ces
 entries = file.list(".");
-print entries;
+print entries.length();
+print entries.includes("README.md");
+print entries.indexOf("README.md");
+print entries[0];
 ```
 
 The path follows the same working-directory and absolute-path rules as the other filesystem operations.
@@ -769,18 +841,19 @@ filename = args.get(0);
 print filename;
 ```
 
-Runtime strings returned by `file.read`, `env.get`, `args.get`, `stdin.read`, `input`, and `listInput` can be printed or used as the contents passed to `file.write`. Runtime-string interpolation, equality comparisons, and conversion with `stringToNumber` are not supported yet. A runtime string can also be used as the executable path passed to `process.start`. Text is represented as UTF-8; the runtime does not yet expose length-aware binary strings, so embedded NUL bytes are not supported by these string operations.
+Runtime strings returned by `file.read`, `env.get`, `args.get`, `stdin.read`, `input`, and `listInput` can be printed or used as the contents passed to `file.write`. Runtime-string interpolation, equality and ordering comparisons, and conversion with `stringToNumber` are supported. Runtime numeric values can be used in arithmetic, mathematical built-ins, comparisons, and `numberToString`. Text is represented as UTF-8; the runtime does not yet expose length-aware binary strings, so embedded NUL bytes are not supported by these string operations.
 
 ### 18.4 Process management
 
-`process.start(path)` launches an executable directly, without invoking a command shell, and returns a process handle. Assign the handle to a variable, then pass it to `process.wait(handle)` to wait for the child to exit or `process.kill(handle)` to request termination.
+`process.start(path, arguments...)` launches an executable directly, without invoking a command shell, and returns a process handle. The optional arguments are passed as separate arguments without shell interpretation. Assign the handle to a variable, then pass it to `process.wait(handle)` to wait for the child to exit or `process.kill(handle)` to request termination.
 
 ```ces
-child = process.start("//usr//bin//tool");
-process.wait(child);
+child = process.start("//usr//bin//tool", "--mode", "safe operation");
+exitCode = process.wait(child);
+print exitCode;
 ```
 
-The executable path may be a literal string or a runtime string such as the value returned by `args.get`. Additional child-process arguments and returning the child's exit code from `process.wait` are not implemented yet. `process.wait` blocks the current thread. `process.kill` uses the operating system's process-termination facility. A process handle can only be passed to `process.wait` or `process.kill`.
+The executable path and arguments may be literal strings or runtime strings. `process.wait` returns the child's exit code as a number and blocks the current thread. It ends the parent program with code `1` only if waiting itself fails; a non-zero child exit code is returned normally. `process.kill` uses the operating system's process-termination facility. A process handle can only be passed to `process.wait` or `process.kill`.
 
 ### 18.5 Console streams
 

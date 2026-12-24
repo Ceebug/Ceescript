@@ -74,3 +74,6 @@ begin
     AddToUserPath(ExpandConstant('{app}'));
   end;
 end;
+
+[Messages]
+SetupWindowTitle=Setup - CSC {#AppVersion}

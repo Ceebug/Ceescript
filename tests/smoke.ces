@@ -1,0 +1,40 @@
+print "SMOKE:language";
+if "ceescript" = "ceescript" {
+    print "SMOKE:string-comparison";
+}
+label = "smoke value";
+print "SMOKE:interpolation:(label)";
+
+argument = args.get(1);
+number = stringToNumber(argument);
+total = number + 13;
+print "SMOKE:number:(argument):(total)";
+if total = 25 {
+    print "SMOKE:number-comparison";
+}
+
+file.write("smoke-data.txt" "smoke fixture" overwrite);
+entries = file.list(".");
+if entries.includes("smoke-data.txt") {
+    print "SMOKE:file-list";
+}
+
+env.set("CEE_SMOKE_MODE" "enabled");
+mode = env.get("CEE_SMOKE_MODE");
+if mode = "enabled" {
+    print "SMOKE:environment";
+}
+
+child = process.start(args.get(0), "argument with spaces", "unicode λ");
+process.wait(child);
+print "SMOKE:process";
+
+answer = input("Input: ");
+print "SMOKE:input:(answer)";
+choice = listInput("first" "second");
+print "SMOKE:list-input:(choice)";
+
+stderr.write("SMOKE:stderr\n");
+warn("SMOKE:warning");
+info("SMOKE:information");
+print "SMOKE:complete";

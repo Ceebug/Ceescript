@@ -82,6 +82,158 @@ invocation();
     fs::remove_dir_all(directory).unwrap();
 }
 
+
+#[test]
+fn private_function_keywords_are_file_scoped_and_not_exported() {
+    let directory = temporary_directory("private-functions");
+    fs::create_dir_all(directory.join("modules")).unwrap();
+    fs::write(directory.join("modules/first.ces"), r#"
+privatefunction secret { return "first"; exit; }
+fn firstPublic { return secret(); exit; }
+"#).unwrap();
+    fs::write(directory.join("modules/second.ces"), r#"
+pfn secret { return "second"; exit; }
+fn secondPublic { return secret(); exit; }
+"#).unwrap();
+    let source = r#"
+privatefunc privateFuncOne { return "one"; exit; }
+privatefn privateFnOne { return "two"; exit; }
+pfunction pFunctionOne { return "three"; exit; }
+pfunc pFuncOne { return "four"; exit; }
+pfn pFnOne { return "five"; exit; }
+fn callsPrivateFunctions {
+    print privateFuncOne();
+    print privateFnOne();
+    print pFunctionOne();
+    print pFuncOne();
+    print pFnOne();
+    exit;
+}
+from "modules/first.ces" import firstPublic;
+from "modules/second.ces" import secondPublic;
+callsPrivateFunctions();
+print firstPublic();
+print secondPublic();
+"#;
+    let executable = compile(&directory, source);
+    let output = Command::new(&executable).current_dir(&directory).output().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(stdout_text(&output), "one\ntwo\nthree\nfour\nfive\nfirst\nsecond\n");
+
+    let denied = compile_with_flags(&directory, r#"from "modules/first.ces" import secret; print secret();"#, &[]).1;
+    assert!(!denied.status.success(), "private function was exported");
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn private_variables_can_be_declared_inside_runtime_dependent_if_branches() {
+    let directory = temporary_directory("private-runtime-if");
+    let executable = compile(&directory, r#"
+fn show value {
+    if value > 0 {
+        pvar branchLocal = "inside";
+        print branchLocal;
+    } else {
+        pvar otherLocal = "else";
+        print otherLocal;
+    }
+    exit;
+}
+show(1);
+show(0);
+"#);
+    let output = Command::new(&executable).output().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(stdout_text(&output), "inside\nelse\n");
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn static_string_slice_accepts_runtime_numeric_indices() {
+    let directory = temporary_directory("static-string-runtime-slice");
+    let executable = compile(&directory, r#"
+index = 1;
+print "abcdef".slice(index, index + 3);
+index++;
+print "abcdef".slice(index, index + 3);
+"#);
+    let output = Command::new(&executable).output().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(stdout_text(&output), "bcd\ncde\n");
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn string_methods_work_on_literals_static_and_runtime_strings() {
+    let directory = temporary_directory("string-methods");
+    let executable = compile(&directory, r#"
+print "0123456789abcdef".indexOf("c");
+print "0123456789abcdef".length;
+print "0123456789abcdef".length();
+print "0123456789abcdef".slice(10, 13);
+runtimeText = args.get(0);
+needle = args.get(1);
+print runtimeText.length;
+print runtimeText.length();
+print runtimeText.slice(1, 3);
+runtimeStart = stringToNumber(args.get(2));
+runtimeEnd = stringToNumber(args.get(3));
+print runtimeText.slice(runtimeStart, runtimeEnd);
+print runtimeText.slice(runtimeStart);
+print runtimeText.indexOf(needle);
+print runtimeText.indexOf("🙂");
+"#);
+    let output = Command::new(&executable).args(["Aλ🙂Z", "λ", "1", "3"]).output().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(stdout_text(&output), "12\n16\n16\nabc\n4\n4\nλ🙂\nλ🙂\nλ🙂Z\n1\n2\n");
+    fs::remove_dir_all(directory).unwrap();
+}
+
+
+#[test]
+fn embedded_standard_library_exports_functions_aliases_and_constants_only() {
+    let directory = temporary_directory("embedded-standard-library");
+    let executable = compile(&directory, r##"
+print hexToNumber("2a");
+print hexToNumber("FF");
+print hexToNumber("#2a");
+print hexToNumber("0x2a");
+print numberToHex(255);
+print numberToHex(0);
+print intToHex(42);
+print hexToInt("10");
+print toLowerCase("MiXeD");
+print toUpperCase("MiXeD");
+print toLower("ABC");
+print toUpper("abc");
+print libraryName;
+print libraryVersion;
+runtimeText = args.get(0);
+print toLowerCase(runtimeText);
+print toUpperCase(runtimeText);
+print hexToNumber(args.get(1));
+runtimeNumber = stringToNumber(args.get(2));
+print numberToHex(runtimeNumber);
+randomValue = randomInt(stringToNumber(args.get(3)), stringToNumber(args.get(4)));
+if randomValue < 10 or randomValue > 20 {
+    print "random-out-of-range";
+} else {
+    print "random-in-range";
+}
+randomAlias = randomNumber(1, 1);
+print randomAlias;
+"##);
+    let output = Command::new(&executable).args(["MiXeD", "deadbeef", "4095", "10", "20"]).output().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(stdout_text(&output), "42\n255\n42\n42\nff\n0\n2a\n16\nmixed\nMIXED\nabc\nABC\nCeescript Standard Library\n1.0.0\nmixed\nMIXED\n3735928559\nfff\nrandom-in-range\n1\n");
+
+    let private_hidden = compile_with_flags(&directory, "print __hexDigits;", &[]).1;
+    assert!(!private_hidden.status.success(), "libs.ces private root variable leaked");
+    let private_function_hidden = compile_with_flags(&directory, "print __hexDigitValue(\"a\");", &[]).1;
+    assert!(!private_function_hidden.status.success(), "libs.ces private function leaked");
+    fs::remove_dir_all(directory).unwrap();
+}
+
 #[test]
 fn runtime_file_read_and_returned_strings_work_after_compilation() {
     let directory = temporary_directory("runtime-read");
@@ -114,6 +266,158 @@ fn runtime_file_read_and_returned_strings_work_after_compilation() {
 }
 
 #[test]
+fn string_to_number_accepts_runtime_strings_and_supports_arithmetic() {
+    let directory = temporary_directory("runtime-string-to-number");
+    let executable = compile(&directory, r#"
+parsed = stringToNumber(args.get(0));
+print parsed;
+formatted = numberToString(parsed);
+print formatted;
+print "Parsed: (parsed)";
+result = parsed * 2 + 1;
+print result;
+print abs(parsed - 15);
+print floor(parsed / 5);
+print pow(parsed, 2);
+print parsed % 5;
+if result = 25 {
+    print "numeric comparison passed";
+} else {
+    print "numeric comparison failed";
+}
+"#);
+    let result = Command::new(&executable).arg("12").output().unwrap();
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    assert_eq!(stdout_text(&result), "12\n12\nParsed: 12\n25\n3\n2\n144\n2\nnumeric comparison passed\n");
+
+    let invalid = Command::new(&executable).arg("not-a-number").output().unwrap();
+    assert_eq!(invalid.status.code(), Some(1));
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn runtime_strings_can_be_interpolated_and_written() {
+    let directory = temporary_directory("runtime-string-interpolation");
+    fs::write(directory.join("value.txt"), "from disk").unwrap();
+    let executable = compile(&directory, r#"
+value = file.read("value.txt");
+message = "Value: (value)!";
+print message;
+file.write("copy.txt" "Prefix (value) suffix" overwrite);
+"#);
+    let result = Command::new(&executable).current_dir(&directory).output().unwrap();
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    assert_eq!(stdout_text(&result), "Value: from disk!\n");
+    assert_eq!(fs::read_to_string(directory.join("copy.txt")).unwrap(), "Prefix from disk suffix");
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn comprehensive_installed_compiler_smoke_program_runs_end_to_end() {
+    let directory = temporary_directory("comprehensive-smoke");
+    let child_directory = directory.join("child");
+    fs::create_dir_all(&child_directory).unwrap();
+    let child_source = fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/smoke-child.ces")
+    ).unwrap();
+    let child = compile(&child_directory, &child_source);
+    let smoke_source = fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/smoke.ces")
+    ).unwrap();
+    let executable = compile(&directory, &smoke_source);
+    let mut process = Command::new(&executable)
+        .arg(&child)
+        .arg("12")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    process.stdin.take().unwrap().write_all(b"hello from stdin\n2\n").unwrap();
+    let result = process.wait_with_output().unwrap();
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    let stdout = String::from_utf8_lossy(&result.stdout);
+    let stderr = String::from_utf8_lossy(&result.stderr);
+    for marker in [
+        "SMOKE:language\n", "SMOKE:string-comparison\n", "SMOKE:interpolation:smoke value\n",
+        "SMOKE:number:12:25\n", "SMOKE:number-comparison\n", "SMOKE:file-list\n",
+        "SMOKE:environment\n", "SMOKE:process\n", "SMOKE:input:hello from stdin\n",
+        "SMOKE:list-input:second\n", "SMOKE:complete\n",
+    ] {
+        assert!(stdout.contains(marker), "missing {marker:?} in smoke output:\n{stdout}");
+    }
+    assert!(stdout.contains("argument with spaces\nunicode λ\n"), "child arguments were not passed correctly:\n{stdout}");
+    assert!(stderr.contains("SMOKE:stderr"), "stderr smoke marker missing: {stderr}");
+    assert!(stderr.contains("Warning: SMOKE:warning"), "warning API did not run: {stderr}");
+    assert!(stderr.contains("Info: SMOKE:information"), "information API did not run: {stderr}");
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn runtime_string_comparisons_support_equality_and_ordering() {
+    let directory = temporary_directory("runtime-string-comparisons");
+    fs::write(directory.join("value.txt"), "cedar").unwrap();
+    let executable = compile(&directory, r#"
+value = file.read("value.txt");
+print value = "cedar";
+print value != "oak";
+print value > "birch";
+print value < "dogwood";
+print value >= "cedar";
+print value <= "cedar";
+other = args.get(0);
+print value = other;
+"#);
+    let result = Command::new(&executable)
+        .current_dir(&directory)
+        .arg("cedar")
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    assert_eq!(stdout_text(&result), "true\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\n");
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn runtime_boolean_comparisons_can_be_interpolated() {
+    let directory = temporary_directory("runtime-boolean-interpolation");
+    fs::write(directory.join("value.txt"), "cedar").unwrap();
+    let executable = compile(&directory, r#"
+matched = file.read("value.txt") = "cedar";
+print "Matches: (matched)";
+"#);
+    let result = Command::new(&executable).current_dir(&directory).output().unwrap();
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    assert_eq!(stdout_text(&result), "Matches: true\n");
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn runtime_string_comparisons_drive_if_branches() {
+    let directory = temporary_directory("runtime-string-if");
+    fs::write(directory.join("value.txt"), "cedar").unwrap();
+    let executable = compile(&directory, r#"
+value = file.read("value.txt");
+same = value = "cedar";
+combined = same and value != "oak";
+if combined {
+    print "matched";
+} else {
+    print "not matched";
+}
+if value != "cedar" {
+    print "incorrect";
+} else {
+    print "correct";
+}
+"#);
+    let result = Command::new(&executable).current_dir(&directory).output().unwrap();
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    assert_eq!(stdout_text(&result), "matched\ncorrect\n");
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
 fn file_list_returns_immediate_directory_entry_names() {
     let directory = temporary_directory("file-list");
     fs::write(directory.join("alpha.txt"), "alpha").unwrap();
@@ -124,7 +428,7 @@ fn file_list_returns_immediate_directory_entry_names() {
     let executable = compile(&directory, "entries = file.list(\".\"); print entries;");
     let result = Command::new(&executable).current_dir(&directory).output().unwrap();
     assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
-    let mut entries: Vec<_> = stdout_text(&result).lines().map(str::to_owned).collect();
+    let mut entries: Vec<_> = stdout_text(&result).trim_end_matches('\n').split('\x1f').map(str::to_owned).collect();
     entries.sort();
     let executable_name = if cfg!(windows) { "program.exe" } else { "program" };
     let mut expected = vec!["alpha.txt", "nested-folder", "program.ces", "zeta space.txt", "é.txt"];
@@ -145,6 +449,161 @@ fn file_list_returns_immediate_directory_entry_names() {
 
     fs::remove_dir_all(directory).unwrap();
     fs::remove_dir_all(empty).unwrap();
+}
+
+#[test]
+fn file_is_dir_and_runtime_directory_arrays_support_array_methods() {
+    let directory = temporary_directory("file-is-dir-array-methods");
+    fs::create_dir(directory.join("nested")).unwrap();
+    fs::write(directory.join("alpha.txt"), "alpha").unwrap();
+    let executable = compile(&directory, r#"
+print file.isDir("nested");
+print file.isDir("alpha.txt");
+print file.isDir("missing");
+entries = file.list(".");
+print entries.length();
+print entries.includes("alpha.txt");
+print entries.indexOf("alpha.txt");
+print entries[0];
+choice = listInput(entries);
+print "selected:(choice)";
+"#);
+    let mut child = Command::new(&executable).current_dir(&directory).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+    child.stdin.take().unwrap().write_all(b"1\n").unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let stdout = stdout_text(&output);
+    assert!(stdout.starts_with("true\nfalse\nfalse\n"), "{stdout}");
+    assert!(stdout.contains("true\n"), "{stdout}");
+    assert!(stdout.contains("selected:"), "{stdout}");
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn strings_support_unicode_length_slice_and_character_indexing() {
+    let directory = temporary_directory("string-index-slice");
+    let executable = compile(&directory, r#"
+staticText = "Aλ🙂Z";
+print staticText.length();
+print staticText[1];
+print staticText.slice(1, 3);
+runtimeText = args.get(0);
+print runtimeText.length();
+print runtimeText[1];
+print runtimeText.slice(1, 3);
+"#);
+    let output = Command::new(&executable).arg("Aλ🙂Z").output().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(stdout_text(&output), "4\nλ\nλ🙂\n4\nλ\nλ🙂\n");
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn get_key_returns_an_empty_runtime_array_without_a_terminal() {
+    let directory = temporary_directory("get-key-non-terminal");
+    let executable = compile(&directory, r#"
+keys = getKey();
+print keys.length();
+print keys.includes("w");
+print keys.indexOf("up");
+"#);
+    let output = Command::new(&executable).output().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(stdout_text(&output), "0\nfalse\n-1\n");
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn cursor_visibility_calls_compile_and_execute_without_a_terminal() {
+    let directory = temporary_directory("cursor-visibility");
+    let executable = compile(&directory, "cursor.hide(); cursor.show(); print \"cursor ok\";");
+    let output = Command::new(&executable).output().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(stdout_text(&output), "\x1b[?25l\x1b[?25hcursor ok\n");
+    fs::remove_dir_all(directory).unwrap();
+}
+
+fn compile_with_flags(directory: &Path, source: &str, flags: &[&str]) -> (PathBuf, Output) {
+    let source_path = directory.join("program.ces");
+    let output_path = directory.join(if cfg!(windows) { "program.exe" } else { "program" });
+    fs::write(&source_path, source).unwrap();
+    let result = Command::new(env!("CARGO_BIN_EXE_csc"))
+        .arg(&source_path).args(flags).arg("-o").arg(&output_path).output().unwrap();
+    (output_path, result)
+}
+
+fn serve_http_responses(responses: Vec<(u16, String)>) -> (String, thread::JoinHandle<()>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let worker = thread::spawn(move || {
+        for (status, body) in responses {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = [0u8; 4096];
+            let _ = stream.read(&mut request);
+            let reason = if status == 200 { "OK" } else { "Not Found" };
+            write!(stream, "HTTP/1.1 {status} {reason}\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.as_bytes().len()).unwrap();
+        }
+    });
+    (format!("http://{address}"), worker)
+}
+
+#[test]
+fn local_imports_resolve_relative_paths_and_global_library_is_automatic() {
+    let directory = temporary_directory("local-imports");
+    fs::create_dir(directory.join("modules")).unwrap();
+    fs::write(directory.join("modules/nested.ces"), r#"fn nestedValue { return "local import"; exit; }"#).unwrap();
+    fs::write(directory.join("modules/main.ces"), r#"from "nested.ces" import nestedValue; fn importedValue { return nestedValue(); exit; }"#).unwrap();
+    let executable = compile(&directory, r#"from "modules/main.ces" import importedValue; print importedValue(); print isEmpty("");"#);
+    let output = Command::new(executable).current_dir(&directory).output().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(stdout_text(&output), "local import\ntrue\n");
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn remote_imports_cache_offline_resolve_relative_urls_and_reload() {
+    let directory = temporary_directory("remote-imports");
+    let first_main = r#"from "nested.ces" import *; fn remoteValue { return nestedValue(); exit; }"#.to_owned();
+    let first_nested = r#"fn nestedValue { return "cached version"; exit; }"#.to_owned();
+    let updated_main = r#"fn remoteValue { return "reloaded version"; exit; }"#.to_owned();
+    let (base, server) = serve_http_responses(vec![(200, first_main), (200, first_nested), (200, updated_main)]);
+    let remote_url = format!("{base}/modules/main.ces");
+    let source = format!(r#"from "{remote_url}" import *; print remoteValue();"#);
+    let (executable, compiled) = compile_with_flags(&directory, &source, &[]);
+    assert!(compiled.status.success(), "{}", String::from_utf8_lossy(&compiled.stderr));
+    let first_run = Command::new(&executable).output().unwrap();
+    assert_eq!(stdout_text(&first_run), "cached version\n");
+
+    let offline_directory = temporary_directory("remote-imports-offline");
+    let (offline_executable, offline_compiled) = compile_with_flags(&offline_directory, &source, &[]);
+    assert!(offline_compiled.status.success(), "cached import failed offline: {}", String::from_utf8_lossy(&offline_compiled.stderr));
+    let offline_run = Command::new(&offline_executable).output().unwrap();
+    assert_eq!(stdout_text(&offline_run), "cached version\n");
+
+    let reload_directory = temporary_directory("remote-imports-reload");
+    let (reload_executable, reload_compiled) = compile_with_flags(&reload_directory, &source, &["--reload"]);
+    assert!(reload_compiled.status.success(), "reload failed: {}", String::from_utf8_lossy(&reload_compiled.stderr));
+    server.join().unwrap();
+    let reloaded_run = Command::new(&reload_executable).output().unwrap();
+    assert_eq!(stdout_text(&reloaded_run), "reloaded version\n");
+
+    fs::remove_dir_all(directory).unwrap();
+    fs::remove_dir_all(offline_directory).unwrap();
+    fs::remove_dir_all(reload_directory).unwrap();
+}
+
+#[test]
+fn remote_import_http_errors_include_the_url_and_status() {
+    let directory = temporary_directory("remote-import-404");
+    let (base, server) = serve_http_responses(vec![(404, "missing".into())]);
+    let source = format!(r#"from "{base}/missing.ces" import *; print "never";"#);
+    let (_, result) = compile_with_flags(&directory, &source, &[]);
+    server.join().unwrap();
+    assert!(!result.status.success());
+    let error = String::from_utf8_lossy(&result.stderr);
+    assert!(error.contains("HTTP status 404"), "{error}");
+    assert!(error.contains("missing.ces"), "{error}");
+    fs::remove_dir_all(directory).unwrap();
 }
 
 #[test]
@@ -226,6 +685,60 @@ print value;
         stdout_text(&result),
         "15\nHello, there!\nHello, Ceebug!\nreturn keeps running\n42\n"
     );
+    fs::remove_dir_all(directory).unwrap();
+}
+
+
+#[test]
+fn documented_operators_conditionals_and_math_functions_execute() {
+    let directory = temporary_directory("documented-language-operators");
+    let executable = compile(&directory, r#"
+score = 10;
+score += 5;
+score -= 2;
+score++;
+score--;
+print score;
+if score => 12 & true {
+    print "greater-equal-alias-and";
+} elif score = 11 {
+    print "wrong-elif";
+} else if score =< 12 | false {
+    print "less-equal-alias-or";
+} else {
+    print "wrong-else";
+}
+print abs(-12);
+print round(3.5);
+print floor(3.9);
+print ceil(3.1);
+print sin(0);
+print cos(0);
+print tan(0);
+print asin(0);
+print acos(1);
+print atan(0);
+print sqrt(16);
+print pow(2, 3);
+"#);
+    let output = Command::new(&executable).output().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(stdout_text(&output), "13\ngreater-equal-alias-and\n12\n4\n3\n4\n0\n1\n0\n0\n0\n0\n4\n8\n");
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn documented_exit_and_exitapp_codes_are_honoured() {
+    let directory = temporary_directory("documented-exit-codes");
+    let exit_executable = compile(&directory, "print \"before\"; exit 3; print \"after\";");
+    let exit_output = Command::new(&exit_executable).output().unwrap();
+    assert_eq!(exit_output.status.code(), Some(3));
+    assert_eq!(stdout_text(&exit_output), "before\n");
+
+    let app_executable = compile(&directory, "fn stopApplication { exitapp 7; } stopApplication(); print \"unreachable\";");
+    let app_output = Command::new(&app_executable).output().unwrap();
+    assert_eq!(app_output.status.code(), Some(7));
+    assert_eq!(stdout_text(&app_output), "");
     fs::remove_dir_all(directory).unwrap();
 }
 
@@ -339,6 +852,42 @@ fn missing_runtime_file_and_argument_fail_when_program_runs() {
     let missing_argument = compile(&directory, "print args.get(0);");
     let result = Command::new(&missing_argument).output().unwrap();
     assert_eq!(result.status.code(), Some(1));
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn process_start_passes_arguments_without_shell_interpretation() {
+    let directory = temporary_directory("runtime-process-arguments");
+    let child_source = r#"
+first = args.get(0);
+second = args.get(1);
+print first;
+print second;
+"#;
+    let child_directory = directory.join("child");
+    fs::create_dir_all(&child_directory).unwrap();
+    let child = compile(&child_directory, child_source);
+    let parent_directory = directory.join("parent");
+    fs::create_dir_all(&parent_directory).unwrap();
+    let parent = compile(&parent_directory, r#"
+child = process.start(args.get(0), "argument with spaces", "unicode λ");
+status = process.wait(child);
+print status;
+"#);
+    let result = Command::new(&parent).arg(&child).output().unwrap();
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    assert_eq!(stdout_text(&result), "argument with spaces\nunicode λ\n0\n");
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn process_wait_returns_the_child_exit_code() {
+    let directory = temporary_directory("runtime-process-exit-code");
+    let executable = compile(&directory, "child = process.start(\"//usr//bin//false\"); status = process.wait(child); print status;");
+    let result = Command::new(&executable).output().unwrap();
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    assert_eq!(stdout_text(&result), "1\n");
     fs::remove_dir_all(directory).unwrap();
 }
 

@@ -103,23 +103,45 @@ jobs:
         uses: actions/checkout@v4
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
-      - name: Install LLVM MinGW on Windows
+      - name: Configure Windows C toolchain
         shell: pwsh
         run: |
-          $hostArch = if ($env:RUNNER_ARCH -eq 'ARM64') { 'aarch64' } else { 'x86_64' }
-          $release = Invoke-RestMethod -Uri 'https://api.github.com/repos/mstorsjo/llvm-mingw/releases/latest'
-          $assetName = "llvm-mingw-$($release.tag_name)-ucrt-$hostArch.zip"
-          $asset = $release.assets | Where-Object { $_.name -eq $assetName } | Select-Object -First 1
-          if (-not $asset) { throw "LLVM-MinGW release asset '$assetName' was not found." }
-          $archive = Join-Path $env:RUNNER_TEMP $assetName
-          $installRoot = Join-Path $env:RUNNER_TEMP 'llvm-mingw'
-          Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $archive
-          Expand-Archive -Path $archive -DestinationPath $installRoot -Force
-          $clang = Get-ChildItem -Path $installRoot -Filter clang.exe -File -Recurse |
-            Where-Object { $_.Directory.Name -eq 'bin' } |
-            Select-Object -First 1
-          if (-not $clang) { throw 'LLVM-MinGW clang.exe was not found in the extracted release.' }
-          $clang.Directory.FullName | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          if ($env:RUNNER_ARCH -eq 'ARM64') {
+            # ring's aarch64-pc-windows-msvc build needs the Visual Studio
+            # Clang distribution so it can find the matching MSVC/Windows SDK
+            # headers. LLVM-MinGW's standalone clang has no MSVC sysroot.
+            $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+            if (-not (Test-Path $vswhere)) { throw 'Visual Studio vswhere.exe was not found.' }
+            $vsPath = & $vswhere -latest -products '*' `
+              -requires Microsoft.VisualStudio.Component.VC.Llvm.Clang `
+                        Microsoft.VisualStudio.Component.VC.Tools.ARM64 `
+              -property installationPath
+            if (-not $vsPath) { throw 'Visual Studio with Clang and ARM64 C++ tools was not found.' }
+            $clangBin = Join-Path $vsPath 'VC\Tools\Llvm\bin'
+            $clang = Join-Path $clangBin 'clang.exe'
+            if (-not (Test-Path $clang)) { throw "Visual Studio Clang was not found at '$clang'." }
+            $clangBin | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+            & $clang --version
+            $headerCheck = Join-Path $env:RUNNER_TEMP 'check-arm64-msvc-headers.c'
+            '#include <assert.h>' | Set-Content -Path $headerCheck -Encoding ascii
+            & $clang --target=aarch64-pc-windows-msvc -fsyntax-only $headerCheck
+            if ($LASTEXITCODE -ne 0) { throw 'Visual Studio Clang cannot find the Windows ARM64 C headers.' }
+          }
+          else {
+            $release = Invoke-RestMethod -Uri 'https://api.github.com/repos/mstorsjo/llvm-mingw/releases/latest'
+            $assetName = "llvm-mingw-$($release.tag_name)-ucrt-x86_64.zip"
+            $asset = $release.assets | Where-Object { $_.name -eq $assetName } | Select-Object -First 1
+            if (-not $asset) { throw "LLVM-MinGW release asset '$assetName' was not found." }
+            $archive = Join-Path $env:RUNNER_TEMP $assetName
+            $installRoot = Join-Path $env:RUNNER_TEMP 'llvm-mingw'
+            Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $archive
+            Expand-Archive -Path $archive -DestinationPath $installRoot -Force
+            $clang = Get-ChildItem -Path $installRoot -Filter clang.exe -File -Recurse |
+              Where-Object { $_.Directory.Name -eq 'bin' } |
+              Select-Object -First 1
+            if (-not $clang) { throw 'LLVM-MinGW clang.exe was not found in the extracted release.' }
+            $clang.Directory.FullName | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          }
       - name: Cache Rust dependencies
         uses: Swatinem/rust-cache@v2
         with:

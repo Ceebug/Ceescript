@@ -4546,7 +4546,10 @@ let ftell_id = module
         let functions = collect_functions(&program.statements, &variables)?;
         let mut top_level_return = None;
         APPLICATION_EXIT_CODE.with(|exit_code| exit_code.set(None));
-        let exit_code = match execute_statements(
+        // Lower mutable top-level scalar assignments into runtime actions.
+        let exit_code = {
+            let _runtime_program = RuntimeBranchGuard::enter();
+            match execute_statements(
             &program.statements,
             &mut variables,
             &mut constants,
@@ -4564,7 +4567,8 @@ let ftell_id = module
             ExecutionFlow::ContinueLoop => {
                 return Err("continue can only be used inside a loop".into());
             }
-        };
+            }
+        };        };
         let mut runtime_strings = HashMap::<String, StackSlot>::new();
         let mut runtime_booleans = HashMap::<String, StackSlot>::new();
         let mut runtime_numbers = HashMap::<String, StackSlot>::new();

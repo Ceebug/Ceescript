@@ -867,6 +867,43 @@ enum Value {
     NetworkHandle(String),
 }
 
+fn value_to_runtime_json(value: &Value) -> Result<String, String> {
+    fn escape_string(value: &str) -> String {
+        let mut output = String::with_capacity(value.len() + 2);
+        output.push('"');
+        for character in value.chars() {
+            match character {
+                '"' => output.push_str("\\\""),
+                '\\' => output.push_str("\\\\"),
+                '\n' => output.push_str("\\n"),
+                '\r' => output.push_str("\\r"),
+                '\t' => output.push_str("\\t"),
+                character if character <= '\\u{001f}' => {
+                    output.push_str(&format!("\\u{:04x}", character as u32));
+                }
+                character => output.push(character),
+            }
+        }
+        output.push('"');
+        output
+    }
+
+    match value {
+        Value::Null => Ok("null".to_owned()),
+        Value::Boolean(value) => Ok(value.to_string()),
+        Value::Number(value) if value.is_finite() => Ok(value.to_string()),
+        Value::Number(_) => Err("Runtime arrays cannot contain non-finite numbers".into()),
+        Value::String(value) => Ok(escape_string(value)),
+        Value::Array(values) => {
+            let items = values.iter()
+                .map(value_to_runtime_json)
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(format!("[{}]", items.join(",")))
+        }
+        _ => Err("Runtime arrays cannot contain handles or unresolved runtime values".into()),
+    }
+}
+
 #[derive(Clone)]
 enum StreamKind {
     Stdout,
@@ -2545,6 +2582,14 @@ fn execute_statements(
                                 source: RuntimeBooleanSource::Constant(value),
                             });
                             Value::RuntimeBoolean(RuntimeBooleanSource::Variable(target.clone()))
+                        }
+                        Value::Array(values) => {
+                            let json = value_to_runtime_json(&Value::Array(values))?;
+                            file_actions.push(CompiledAction::LoadRuntimeString {
+                                name: target.clone(),
+                                source: RuntimeStringSource::Literal(json),
+                            });
+                            Value::RuntimeArray(RuntimeStringSource::Variable(target.clone()))
                         }
                         other => other,
                     };

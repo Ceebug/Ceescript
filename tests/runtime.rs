@@ -808,6 +808,26 @@ print choose(args.get(0));
 }
 
 #[test]
+fn recursive_user_functions_execute_with_runtime_arguments() {
+    let directory = temporary_directory("runtime-recursive-function-arguments");
+    let executable = compile(&directory, r#"
+fn factorial n {
+    if n <= 1 {
+        return 1;
+    } else {
+        return n * factorial(n - 1);
+    }
+    exit;
+}
+print factorial(stringToNumber(args.get(0)));
+"#);
+    let output = Command::new(&executable).arg("6").output().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(stdout_text(&output), "720\n");
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
 fn user_functions_can_call_themselves_recursively() {
     let directory = temporary_directory("runtime-function-recursion");
     let executable = compile(

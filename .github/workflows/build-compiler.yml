@@ -224,21 +224,21 @@ jobs:
         run: |
           set -euo pipefail
           tar -czf compiler-payload.tar.gz -C payload csc-linux-x86_64 csc-linux-arm64
-          cat installers/linux/installer.sh compiler-payload.tar.gz > Ceescript-Installer-Linux.sh
-          chmod +x Ceescript-Installer-Linux.sh
-          test -s Ceescript-Installer-Linux.sh
+          cat installers/linux/installer.sh compiler-payload.tar.gz > CSC-Installer-Linux.sh
+          chmod +x CSC-Installer-Linux.sh
+          test -s CSC-Installer-Linux.sh
       - name: Upload Linux installer
         uses: actions/upload-artifact@v7
         with:
-          name: Ceescript-Installer-Linux
-          path: Ceescript-Installer-Linux.sh
+          name: CSC-Installer-Linux
+          path: CSC-Installer-Linux.sh
           if-no-files-found: error
           archive: false
       - name: Attach Linux installer to GitHub release
         if: github.event_name == 'release'
         uses: softprops/action-gh-release@v2
         with:
-          files: Ceescript-Installer-Linux.sh
+          files: CSC-Installer-Linux.sh
 
   test-linux-installer:
     name: Test Linux installer
@@ -249,15 +249,15 @@ jobs:
       - name: Download Linux installer
         uses: actions/download-artifact@v8
         with:
-          name: Ceescript-Installer-Linux.sh
+          name: CSC-Installer-Linux.sh
       - name: Install and verify Ceescript and Clang
         shell: bash
         run: |
           set -euo pipefail
           apt-get update
           apt-get install -y ca-certificates tar gzip
-          chmod +x Ceescript-Installer-Linux.sh
-          ./Ceescript-Installer-Linux.sh
+          chmod +x CSC-Installer-Linux.sh
+          ./CSC-Installer-Linux.sh
           export PATH="$HOME/.local/bin:$PATH"
           csc --version
           clang --version
@@ -298,21 +298,21 @@ jobs:
           if (-not (Test-Path $compiler)) { throw 'Inno Setup compiler was not found.' }
           & $compiler "/DAppVersion=`"$version`"" "installers/windows/setup.iss"
           if ($LASTEXITCODE -ne 0) { throw 'Inno Setup failed to build the installer.' }
-          if (-not (Test-Path installers/windows/Ceescript-Installer-Windows.exe)) {
+          if (-not (Test-Path installers/windows/CSC-Installer-Windows.exe)) {
             throw 'The Windows installer artifact was not created.'
           }
       - name: Upload Windows installer
         uses: actions/upload-artifact@v7
         with:
-          name: Ceescript-Installer-Windows
-          path: installers/windows/Ceescript-Installer-Windows.exe
+          name: CSC-Installer-Windows
+          path: installers/windows/CSC-Installer-Windows.exe
           if-no-files-found: error
           archive: false
       - name: Attach Windows installer to GitHub release
         if: github.event_name == 'release'
         uses: softprops/action-gh-release@v2
         with:
-          files: installers/windows/Ceescript-Installer-Windows.exe
+          files: installers/windows/CSC-Installer-Windows.exe
 
   test-windows-installer:
     name: Test Windows installer
@@ -322,11 +322,11 @@ jobs:
       - name: Download Windows installer
         uses: actions/download-artifact@v8
         with:
-          name: Ceescript-Installer-Windows.exe
+          name: CSC-Installer-Windows.exe
       - name: Install and verify Ceescript and Clang
         shell: pwsh
         run: |
-          $installer = Join-Path $PWD 'Ceescript-Installer-Windows.exe'
+          $installer = Join-Path $PWD 'CSC-Installer-Windows.exe'
           $process = Start-Process -FilePath $installer -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-' -Wait -PassThru
           if ($process.ExitCode -ne 0) { throw "The installer exited with code $($process.ExitCode)." }
           $installDirectory = Join-Path $env:LOCALAPPDATA 'Programs\Ceescript'
@@ -367,20 +367,20 @@ jobs:
           cp payload/arm64/csc-macos-arm64 pkgroot/usr/local/lib/ceescript/csc-arm64
           cp payload/x86_64/csc-macos-x86_64 pkgroot/usr/local/lib/ceescript/csc-x86_64
           chmod +x installers/macos/postinstall
-          pkgbuild --root pkgroot --scripts installers/macos --identifier dev.ceebug.csc --version "$version" --install-location / Ceescript-Installer-macOS.pkg
-          test -s Ceescript-Installer-macOS.pkg
+          pkgbuild --root pkgroot --scripts installers/macos --identifier dev.ceebug.csc --version "$version" --install-location / CSC-Installer-macOS.pkg
+          test -s CSC-Installer-macOS.pkg
       - name: Upload macOS installer
         uses: actions/upload-artifact@v7
         with:
-          name: Ceescript-Installer-macOS
-          path: Ceescript-Installer-macOS.pkg
+          name: CSC-Installer-macOS
+          path: CSC-Installer-macOS.pkg
           if-no-files-found: error
           archive: false
       - name: Attach macOS installer to GitHub release
         if: github.event_name == 'release'
         uses: softprops/action-gh-release@v2
         with:
-          files: Ceescript-Installer-macOS.pkg
+          files: CSC-Installer-macOS.pkg
 
   test-macos-installer:
     name: Test macOS installer
@@ -390,11 +390,11 @@ jobs:
       - name: Download macOS installer
         uses: actions/download-artifact@v8
         with:
-          name: Ceescript-Installer-macOS.pkg
+          name: CSC-Installer-macOS.pkg
       - name: Install and verify Ceescript and Clang
         shell: bash
         run: |
           set -euo pipefail
-          sudo installer -pkg Ceescript-Installer-macOS.pkg -target /
+          sudo installer -pkg CSC-Installer-macOS.pkg -target /
           /usr/local/bin/csc --version
           /usr/bin/clang --version

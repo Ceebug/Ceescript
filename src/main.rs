@@ -38,7 +38,7 @@ fn run() -> Result<(), String> {
         println!("{}", usage());
         return Ok(());
     }
-    if args.peek().is_some_and(|arg| arg == "--version") {
+    if args.peek().is_some_and(|arg| (arg == "--version" || arg == "--v")) {
         println!("CSC {}", env!("CARGO_PKG_VERSION"));
         return Ok(());
     }
@@ -99,7 +99,7 @@ fn run() -> Result<(), String> {
                     args.next().ok_or("Expected a path after --icon")?,
                 ))
             }
-            "--version" => {
+            "--version" | "--v" => {
                 println!("CSC {}", env!("CARGO_PKG_VERSION"));
                 return Ok(());
             }
@@ -3784,7 +3784,7 @@ fn usage() -> String {
         "  --app-description <text>     Set application description metadata\n",
         "  --app-author <name>          Set application author metadata\n",
         "  --icon <path>                Set application icon\n",
-        "  --version                    Show the compiler version\n",
+        "  -v, --version                 Show the compiler version\n",
         "  -h, --help                   Show this help\n",
         "Linux creates a .desktop entry; Windows embeds .ico and version resources; macOS creates a .app bundle with an .icns icon.\n",
         "Build the compiler for this host OS with: cargo build --release\n"

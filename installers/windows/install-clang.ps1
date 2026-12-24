@@ -2,8 +2,17 @@ $ErrorActionPreference = "Stop"
 
 $clang = Get-Command clang -ErrorAction SilentlyContinue
 $llvmRc = Get-Command llvm-rc -ErrorAction SilentlyContinue
-if ($clang -and $llvmRc) {
-    & clang --version
+$clangWorks = $false
+$llvmRcWorks = $false
+if ($clang) {
+    & clang --version *> $null
+    $clangWorks = ($LASTEXITCODE -eq 0)
+}
+if ($llvmRc) {
+    & llvm-rc --version *> $null
+    $llvmRcWorks = ($LASTEXITCODE -eq 0)
+}
+if ($clangWorks -and $llvmRcWorks) {
     exit 0
 }
 

@@ -1,5 +1,4 @@
 # Ceescript - Default libs (These ones are ones that can be coded in ceescript but are nice to have, unlike ones that are like interacting with the os, which are part of the compiler to implement.) #
-# Ceescript Default Hex & Random Library #
 
 # Takes a hex value and returns it as an int #
 fn hexToNumber hex {

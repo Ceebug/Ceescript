@@ -34,8 +34,12 @@ fn main() {
 
 fn run() -> Result<(), String> {
     let mut args = env::args().skip(1).peekable();
+    if args.peek().is_none() {
+        println!("{}", usage());
+        return Ok(());
+    }
     if args.peek().is_some_and(|arg| arg == "--version") {
-        println!("csc {}", env!("CARGO_PKG_VERSION"));
+        println!("CSC {}", env!("CARGO_PKG_VERSION"));
         return Ok(());
     }
 
@@ -96,7 +100,7 @@ fn run() -> Result<(), String> {
                 ))
             }
             "--version" => {
-                println!("csc {}", env!("CARGO_PKG_VERSION"));
+                println!("CSC {}", env!("CARGO_PKG_VERSION"));
                 return Ok(());
             }
             "--help" | "-h" => {
@@ -3770,7 +3774,7 @@ fn link_object(
 
 fn usage() -> String {
     concat!(
-        "Ceescript compiler (csc)\n",
+        "Ceescript compiler\n",
         "Usage: csc <source.ces> [options]\n",
         "Options:\n",
         "  -o, --output <path>          Set executable output path\n",

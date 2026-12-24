@@ -163,7 +163,7 @@ fn run() -> Result<(), String> {
     {
         let _ = (input, output, opt_level, metadata);
         return Err(
-            "Compiling CSC applications for Windows ARM64 is not supported yet.".into(),
+            "Compiling Ceescript applications for Windows ARM64 is not supported yet.".into(),
         );
     }
 

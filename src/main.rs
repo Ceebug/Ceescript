@@ -1933,6 +1933,10 @@ fn evaluate(
                     return_value,
                 )?);
             }
+
+            // Lower function operations into runtime actions. A unique frame namespace
+            // protects returned values and caller slots when functions are nested.
+            let frame_id = RUNTIME_FUNCTION_FRAME_ID.fetch_add(1, Ordering::Relaxed);
             let previous_private_variables = variables.iter()
                 .filter(|(key, _)| key.starts_with("\0private:"))
                 .map(|(key, value)| (key.clone(), value.clone()))
@@ -1941,34 +1945,87 @@ fn evaluate(
                 .filter(|key| key.starts_with("\0private:"))
                 .cloned()
                 .collect::<Vec<_>>();
-            variables.retain(|key, _| !key.starts_with("\0private:"));
-            constants.retain(|key| !key.starts_with("\0private:"));
-            let mut previous_parameters = Vec::new();
-            for (index, parameter) in function.parameters.iter().enumerate() {
-                previous_parameters.push((
-                    parameter.clone(),
-                    variables.remove(parameter),
-                    constants.remove(parameter),
-                ));
-                variables.insert(
-                    parameter.clone(),
-                    values.get(index).cloned().unwrap_or(Value::Null),
-                );
+
+            let mut saved_private_slots = Vec::new();
+            for (key, value) in &previous_private_variables {
+                if matches!(value, Value::RuntimeString(_) | Value::RuntimeNumber(_) | Value::RuntimeBoolean(_)) {
+                    let temporary = format!("\0function_frame:{frame_id}:private:{key}");
+                    store_runtime_value(value.clone(), &temporary, file_actions)?;
+                    saved_private_slots.push((key.clone(), temporary, value.clone()));
+                }
             }
-            let mut function_return = None;
-            let flow_result = execute_statements(
-                &function.body,
-                variables,
-                constants,
-                functions,
-                file_actions,
-                true,
-                &mut function_return,
-            );
+
             variables.retain(|key, _| !key.starts_with("\0private:"));
-            for (key, value) in previous_private_variables { variables.insert(key, value); }
             constants.retain(|key| !key.starts_with("\0private:"));
-            for key in previous_private_constants { constants.insert(key); }
+
+            let mut previous_parameters = Vec::new();
+            let mut saved_parameter_slots = Vec::new();
+            for (index, parameter) in function.parameters.iter().enumerate() {
+                let previous = variables.remove(parameter);
+                let was_constant = constants.remove(parameter);
+                if let Some(value) = previous.as_ref() {
+                    if matches!(value, Value::RuntimeString(_) | Value::RuntimeNumber(_) | Value::RuntimeBoolean(_)) {
+                        let temporary = format!("\0function_frame:{frame_id}:parameter:{index}");
+                        store_runtime_value(value.clone(), &temporary, file_actions)?;
+                        saved_parameter_slots.push((parameter.clone(), temporary, value.clone()));
+                    }
+                }
+                previous_parameters.push((parameter.clone(), previous, was_constant));
+
+                let argument = values.get(index).cloned().unwrap_or(Value::Null);
+                let parameter_value = match argument {
+                    Value::String(_) | Value::RuntimeString(_)
+                    | Value::Number(_) | Value::RuntimeNumber(_)
+                    | Value::Boolean(_) | Value::RuntimeBoolean(_) => {
+                        store_runtime_value(argument, parameter, file_actions)?
+                    }
+                    other => other,
+                };
+                variables.insert(parameter.clone(), parameter_value);
+            }
+
+            let mut function_return = None;
+            let flow_result = {
+                let _runtime_body = RuntimeBranchGuard::enter();
+                execute_statements(
+                    &function.body,
+                    variables,
+                    constants,
+                    functions,
+                    file_actions,
+                    true,
+                    &mut function_return,
+                )
+            };
+
+            // Materialize a runtime return value before restoring the caller's slots.
+            let function_return = match function_return {
+                Some(value @ (Value::RuntimeString(_) | Value::RuntimeNumber(_) | Value::RuntimeBoolean(_))) => {
+                    let return_slot = format!("\0function_frame:{frame_id}:return");
+                    Some(store_runtime_value(value, &return_slot, file_actions)?)
+                }
+                other => other,
+            };
+
+            variables.retain(|key, _| !key.starts_with("\0private:"));
+            for (key, value) in previous_private_variables {
+                variables.insert(key, value);
+            }
+            constants.retain(|key| !key.starts_with("\0private:"));
+            for key in previous_private_constants {
+                constants.insert(key);
+            }
+
+            for (key, temporary, original) in saved_private_slots {
+                let restored = match original {
+                    Value::RuntimeString(_) => Value::RuntimeString(RuntimeStringSource::Variable(temporary)),
+                    Value::RuntimeNumber(_) => Value::RuntimeNumber(RuntimeNumberSource::Variable(temporary)),
+                    Value::RuntimeBoolean(_) => Value::RuntimeBoolean(RuntimeBooleanSource::Variable(temporary)),
+                    _ => unreachable!(),
+                };
+                store_runtime_value(restored, &key, file_actions)?;
+            }
+
             let flow = flow_result?;
             for (parameter, previous, was_constant) in previous_parameters {
                 variables.remove(&parameter);
@@ -1977,9 +2034,19 @@ fn evaluate(
                     variables.insert(parameter.clone(), value);
                 }
                 if was_constant {
-                    constants.insert(parameter);
+                    constants.insert(parameter.clone());
                 }
             }
+            for (parameter, temporary, original) in saved_parameter_slots {
+                let restored = match original {
+                    Value::RuntimeString(_) => Value::RuntimeString(RuntimeStringSource::Variable(temporary)),
+                    Value::RuntimeNumber(_) => Value::RuntimeNumber(RuntimeNumberSource::Variable(temporary)),
+                    Value::RuntimeBoolean(_) => Value::RuntimeBoolean(RuntimeBooleanSource::Variable(temporary)),
+                    _ => unreachable!(),
+                };
+                store_runtime_value(restored, &parameter, file_actions)?;
+            }
+
             match flow {
                 ExecutionFlow::Continue | ExecutionFlow::FunctionExit => {}
                 ExecutionFlow::Exit(code) => {
@@ -1990,7 +2057,7 @@ fn evaluate(
                 }
                 ExecutionFlow::Break => return Err("break cannot cross a function boundary".into()),
                 ExecutionFlow::ContinueLoop => {
-                    return Err("continue cannot cross a function boundary".into());
+                    return Err("continue cannot cross a function boundary".into()),
                 }
             }
             Ok(function_return.unwrap_or(Value::Number(0.0)))
@@ -3381,6 +3448,7 @@ struct RuntimeImports {
 }
 
 static RUNTIME_STRING_DATA_ID: AtomicUsize = AtomicUsize::new(0);
+static RUNTIME_FUNCTION_FRAME_ID: AtomicUsize = AtomicUsize::new(0);
 
 fn declare_runtime_string(
     module: &mut ObjectModule,

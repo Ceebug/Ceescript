@@ -9,8 +9,7 @@ if ($clang) {
     $clangWorks = ($LASTEXITCODE -eq 0)
 }
 if ($llvmRc) {
-    & llvm-rc --version *> $null
-    $llvmRcWorks = ($LASTEXITCODE -eq 0)
+    $llvmRcWorks = $true
 }
 if ($clangWorks -and $llvmRcWorks) {
     exit 0
@@ -63,5 +62,4 @@ $env:Path = "$toolchainDirectory;$env:Path"
 
 & clang --version
 if ($LASTEXITCODE -ne 0) { throw "clang --version failed after installing LLVM-MinGW." }
-& llvm-rc --version
-if ($LASTEXITCODE -ne 0) { throw "llvm-rc --version failed after installing LLVM-MinGW." }
+

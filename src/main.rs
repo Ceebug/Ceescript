@@ -3784,10 +3784,8 @@ fn usage() -> String {
         "  --app-description <text>     Set application description metadata\n",
         "  --app-author <name>          Set application author metadata\n",
         "  --icon <path>                Set application icon\n",
-        "  -v, --version                 Show the compiler version\n",
-        "  -h, --help                   Show this help\n",
-        "Linux creates a .desktop entry; Windows embeds .ico and version resources; macOS creates a .app bundle with an .icns icon.\n",
-        "Build the compiler for this host OS with: cargo build --release\n"
+        "  --v, --version                Show the compiler version\n",
+        "  -h, --help                   Show this help\n"
     )
     .to_owned()
 }

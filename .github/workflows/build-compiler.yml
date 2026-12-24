@@ -210,12 +210,12 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v4
       - name: Download Linux x86_64 compiler
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@v8
         with:
           name: csc-linux-x86_64
           path: payload
       - name: Download Linux ARM64 compiler
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@v8
         with:
           name: csc-linux-arm64
           path: payload
@@ -247,7 +247,7 @@ jobs:
     container: ubuntu:24.04
     steps:
       - name: Download Linux installer
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@v8
         with:
           name: Ceescript-Installer-Linux
       - name: Install and verify Ceescript and Clang
@@ -272,12 +272,12 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v4
       - name: Download Windows x86_64 compiler
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@v8
         with:
           name: csc-windows-x86_64
           path: installers/windows
       - name: Download Windows ARM64 compiler
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@v8
         with:
           name: csc-windows-arm64
           path: installers/windows/arm64
@@ -320,7 +320,7 @@ jobs:
     runs-on: windows-latest
     steps:
       - name: Download Windows installer
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@v8
         with:
           name: Ceescript-Installer-Windows
       - name: Install and verify Ceescript and Clang
@@ -349,12 +349,12 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v4
       - name: Download macOS ARM64 compiler
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@v8
         with:
           name: csc-macos-arm64
           path: payload/arm64
       - name: Download macOS x86_64 compiler
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@v8
         with:
           name: csc-macos-x86_64
           path: payload/x86_64
@@ -388,7 +388,7 @@ jobs:
     runs-on: macos-latest
     steps:
       - name: Download macOS installer
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@v8
         with:
           name: Ceescript-Installer-macOS
       - name: Install and verify Ceescript and Clang

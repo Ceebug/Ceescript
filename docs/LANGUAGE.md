@@ -559,7 +559,7 @@ A private function can be called anywhere in the `.ces` file where it is declare
 
 ## 11. Imports and multiple files
 
-A source file can import declarations from another `.ces` file with `from "path" import name;` or `from "path" import *;`. Imports are expanded at compile time. Local paths are resolved relative to the importing file. A remote module may use an absolute HTTP or HTTPS URL; relative imports inside that module are resolved against its URL.
+A source file can import declarations from another `.ces` file with `from "path" import name;` or `from "path" import *;`. An import is expanded as though the imported source had been added to the importing file at the import location; it is not an isolated module invocation. Consequently, public declarations participate in the combined file scope. Private variables (`pvar` / `privatevar`) and private functions keep the scope of the file that declares them: code originating in that file, including its own functions, can access them, but the importing file cannot access them directly. Imports are resolved at compile time. Local paths are resolved relative to the importing file. A remote module may use an absolute HTTP or HTTPS URL; relative imports inside that module are resolved against its URL.
 
 ```ces
 from "libraries/math.ces" import add;

@@ -1095,7 +1095,23 @@ fn collect_functions(
 thread_local! {
     static ACTIVE_LOOP_IDS: std::cell::RefCell<Vec<usize>> = const { std::cell::RefCell::new(Vec::new()) };
     static USER_FUNCTION_CALL_DEPTH: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static RUNTIME_BRANCH_DEPTH: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static APPLICATION_EXIT_CODE: std::cell::Cell<Option<i32>> = const { std::cell::Cell::new(None) };
+}
+
+struct RuntimeBranchGuard;
+
+impl RuntimeBranchGuard {
+    fn enter() -> Self {
+        RUNTIME_BRANCH_DEPTH.with(|depth| depth.set(depth.get() + 1));
+        Self
+    }
+}
+
+impl Drop for RuntimeBranchGuard {
+    fn drop(&mut self) {
+        RUNTIME_BRANCH_DEPTH.with(|depth| depth.set(depth.get().saturating_sub(1)));
+    }
 }
 
 struct FunctionCallGuard;
@@ -2461,21 +2477,47 @@ fn execute_statements(
                         return_value,
                     )?
                 };
+                if RUNTIME_BRANCH_DEPTH.with(|depth| depth.get() > 0) && !*constant {
+                    value = match value {
+                        Value::String(value) => {
+                            file_actions.push(CompiledAction::LoadRuntimeString {
+                                name: target.clone(),
+                                source: RuntimeStringSource::Literal(value),
+                            });
+                            Value::RuntimeString(RuntimeStringSource::Variable(target.clone()))
+                        }
+                        Value::Number(value) => {
+                            file_actions.push(CompiledAction::LoadRuntimeNumber {
+                                name: target.clone(),
+                                source: RuntimeNumberSource::Constant(value),
+                            });
+                            Value::RuntimeNumber(RuntimeNumberSource::Variable(target.clone()))
+                        }
+                        Value::Boolean(value) => {
+                            file_actions.push(CompiledAction::LoadRuntimeBoolean {
+                                name: target.clone(),
+                                source: RuntimeBooleanSource::Constant(value),
+                            });
+                            Value::RuntimeBoolean(RuntimeBooleanSource::Variable(target.clone()))
+                        }
+                        other => other,
+                    };
+                }
                 if let Value::RuntimeArray(source) = value {
-                    file_actions.push(CompiledAction::LoadRuntimeString { name: name.clone(), source });
-                    value = Value::RuntimeArray(RuntimeStringSource::Variable(name.clone()));
+                    file_actions.push(CompiledAction::LoadRuntimeString { name: target.clone(), source });
+                    value = Value::RuntimeArray(RuntimeStringSource::Variable(target.clone()));
                 }
                 if let Value::RuntimeString(source) = value {
-                    file_actions.push(CompiledAction::LoadRuntimeString { name: name.clone(), source });
-                    value = Value::RuntimeString(RuntimeStringSource::Variable(name.clone()));
+                    file_actions.push(CompiledAction::LoadRuntimeString { name: target.clone(), source });
+                    value = Value::RuntimeString(RuntimeStringSource::Variable(target.clone()));
                 }
                 if let Value::RuntimeNumber(source) = value {
-                    file_actions.push(CompiledAction::LoadRuntimeNumber { name: name.clone(), source });
-                    value = Value::RuntimeNumber(RuntimeNumberSource::Variable(name.clone()));
+                    file_actions.push(CompiledAction::LoadRuntimeNumber { name: target.clone(), source });
+                    value = Value::RuntimeNumber(RuntimeNumberSource::Variable(target.clone()));
                 }
                 if let Value::RuntimeBoolean(source) = value {
-                    file_actions.push(CompiledAction::LoadRuntimeBoolean { name: name.clone(), source });
-                    value = Value::RuntimeBoolean(RuntimeBooleanSource::Variable(name.clone()));
+                    file_actions.push(CompiledAction::LoadRuntimeBoolean { name: target.clone(), source });
+                    value = Value::RuntimeBoolean(RuntimeBooleanSource::Variable(target.clone()));
                 }
                 variables.insert(target.clone(), value);
                 if *constant {
@@ -3024,21 +3066,46 @@ fn execute_statements(
                     let mut then_variables = variables.clone();
                     let mut then_constants = constants.clone();
                     let mut then_return = return_value.clone();
-                    if !matches!(execute_statements(then_branch, &mut then_variables, &mut then_constants, functions, file_actions, in_function, &mut then_return)?, ExecutionFlow::Continue) {
+                    let then_flow = {
+                        let _branch = RuntimeBranchGuard::enter();
+                        execute_statements(then_branch, &mut then_variables, &mut then_constants, functions, file_actions, in_function, &mut then_return)?
+                    };
+                    if !matches!(then_flow, ExecutionFlow::Continue) {
                         return Err("return and exit cannot be used inside a runtime-dependent if branch yet".into());
-                    }
-                    if then_variables.keys().any(|key| !variables.contains_key(key) && !key.starts_with("\0private:") && !key.starts_with("\0fileprivate:")) {
-                        return Err("Public variable declarations inside runtime-dependent if branches are not supported yet".into());
                     }
                     file_actions.push(CompiledAction::BranchElse { id });
                     let mut else_variables = variables.clone();
                     let mut else_constants = constants.clone();
                     let mut else_return = return_value.clone();
-                    if !matches!(execute_statements(else_branch, &mut else_variables, &mut else_constants, functions, file_actions, in_function, &mut else_return)?, ExecutionFlow::Continue) {
+                    let else_flow = {
+                        let _branch = RuntimeBranchGuard::enter();
+                        execute_statements(else_branch, &mut else_variables, &mut else_constants, functions, file_actions, in_function, &mut else_return)?
+                    };
+                    if !matches!(else_flow, ExecutionFlow::Continue) {
                         return Err("return and exit cannot be used inside a runtime-dependent if branch yet".into());
                     }
-                    if else_variables.keys().any(|key| !variables.contains_key(key) && !key.starts_with("\0private:") && !key.starts_with("\0fileprivate:")) {
-                        return Err("Public variable declarations inside runtime-dependent if branches are not supported yet".into());
+                    // Only declarations present in both branches are definitely initialized
+                    // after the conditional. Existing variables are merged by their runtime type.
+                    let merged_keys = then_variables.keys()
+                        .filter(|key| else_variables.contains_key(*key))
+                        .cloned()
+                        .collect::<Vec<_>>();
+                    for key in merged_keys {
+                        let merged = match (then_variables.get(&key), else_variables.get(&key)) {
+                            (Some(Value::RuntimeString(RuntimeStringSource::Variable(left))), Some(Value::RuntimeString(RuntimeStringSource::Variable(right))))
+                                if left == &key && right == &key => Some(Value::RuntimeString(RuntimeStringSource::Variable(key.clone()))),
+                            (Some(Value::RuntimeArray(RuntimeStringSource::Variable(left))), Some(Value::RuntimeArray(RuntimeStringSource::Variable(right))))
+                                if left == &key && right == &key => Some(Value::RuntimeArray(RuntimeStringSource::Variable(key.clone()))),
+                            (Some(Value::RuntimeNumber(RuntimeNumberSource::Variable(left))), Some(Value::RuntimeNumber(RuntimeNumberSource::Variable(right))))
+                                if left == &key && right == &key => Some(Value::RuntimeNumber(RuntimeNumberSource::Variable(key.clone()))),
+                            (Some(Value::RuntimeBoolean(RuntimeBooleanSource::Variable(left))), Some(Value::RuntimeBoolean(RuntimeBooleanSource::Variable(right))))
+                                if left == &key && right == &key => Some(Value::RuntimeBoolean(RuntimeBooleanSource::Variable(key.clone()))),
+                            _ => None,
+                        };
+                        if let Some(value) = merged { variables.insert(key, value); }
+                    }
+                    for key in then_constants.intersection(&else_constants) {
+                        constants.insert(key.clone());
                     }
                     file_actions.push(CompiledAction::BranchEnd { id });
                 }

@@ -126,6 +126,25 @@ print secondPublic();
 }
 
 #[test]
+fn runtime_dependent_branches_assign_values_that_are_used_after_the_branch() {
+    let directory = temporary_directory("runtime-branch-assignment");
+    let executable = compile(&directory, r#"
+if args.get(0) = "yes" {
+    selected = "yes";
+} else {
+    selected = "no";
+}
+print selected;
+"#);
+    for (argument, expected) in [("yes", "yes\n"), ("no", "no\n")] {
+        let output = Command::new(&executable).arg(argument).output().unwrap();
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        assert_eq!(stdout_text(&output), expected);
+    }
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
 fn private_variables_can_be_declared_inside_runtime_dependent_if_branches() {
     let directory = temporary_directory("private-runtime-if");
     let executable = compile(&directory, r#"
@@ -145,6 +164,30 @@ show(0);
     let output = Command::new(&executable).output().unwrap();
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     assert_eq!(stdout_text(&output), "inside\nelse\n");
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn imported_private_variables_are_visible_only_to_their_own_module_code() {
+    let directory = temporary_directory("imported-private-variable-scope");
+    fs::create_dir_all(directory.join("modules")).unwrap();
+    fs::write(directory.join("modules/secrets.ces"), r#"
+pvar secret = "module secret";
+fn revealSecret { return secret; exit; }
+"#).unwrap();
+    let executable = compile(&directory, r#"
+from "modules/secrets.ces" import revealSecret;
+print revealSecret();
+"#);
+    let output = Command::new(&executable).current_dir(&directory).output().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(stdout_text(&output), "module secret\n");
+
+    let (_, denied) = compile_with_flags(&directory, r#"
+from "modules/secrets.ces" import revealSecret;
+print secret;
+"#, &[]);
+    assert!(!denied.status.success(), "imported pvar leaked into the importing file");
     fs::remove_dir_all(directory).unwrap();
 }
 

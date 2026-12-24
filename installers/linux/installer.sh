@@ -68,4 +68,6 @@ clang --version | head -n 1
 printf 'Ceescript: '
 "$install_directory/csc" --version
 
+exit 0
+
 #__PAYLOAD_BELOW__

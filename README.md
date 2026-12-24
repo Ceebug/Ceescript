@@ -12,7 +12,9 @@ This repository contains **CSC**, the native compiler for the Ceescript programm
 
 The [Ceescript language guide](docs/LANGUAGE.md) documents the language syntax, values, variables, functions, imports, control flow, arrays, terminal I/O, filesystem operations, errors, and built-ins.
 
-The guide describes the intended language behaviour. The compiler is being developed to implement the complete documented language.
+The guide describes Ceescript syntax and language behaviour, independently of compiler implementation details.
+
+For compiler internals and architecture, see the [CSC compiler documentation](docs/COMPILER.md). For installation, command-line options, and compiling programs, see [Using CSC](docs/USING_CSC.md).
 
 ## Compiler
 
@@ -66,38 +68,3 @@ cargo test --all-targets
 ```
 
 The compiler executable is `target/release/csc` (or `target\release\csc.exe` on Windows). Cargo builds the compiler for the current host OS by default. Cross-compilation of Ceescript programs is not implemented yet.
-
-## Usage
-
-```sh
-csc hello.ces -o hello
-csc hello.ces --opt-level 3 -o hello
-# Linux: icon path can refer to an image used by the desktop entry
-csc hello.ces -o hello --app-name "My App" --app-version 1.0.0 --app-description "An example app" --app-author "Your Name" --icon app.svg
-
-# Windows: the icon must be .ico and is embedded in hello.exe
-csc hello.ces -o hello.exe --app-name "My App" --app-version 1.0.0 --app-description "An example app" --app-author "Your Name" --icon app.ico
-
-# macOS: the icon must be .icns; metadata output is packaged as MyApp.app
-csc hello.ces -o MyApp.app --app-name "My App" --app-version 1.0.0 --app-description "An example app" --app-author "Your Name" --icon app.icns
-```
-
-Options:
-
-- `-o`, `--output`: output executable path
-- `--opt-level 0|1|2|3`: optimization level
-- `--target <triple>`: reserved for target selection; currently host-only
-- `--app-name <name>`: set the application name
-- `--app-version <version>`: set application version metadata
-- `--app-description <text>`: set application description metadata
-- `--app-author <name>`: set application author metadata
-- `--icon <path>`: set the application icon path
-- `-h`, `--help`: show usage
-
-Platform output details:
-
-- **Linux:** any application metadata option creates a `.desktop` file beside the executable. `--icon` sets its icon reference.
-- **Windows:** metadata is embedded into the executable. `--icon` accepts `.ico` files. The compiler uses LLVM's `llvm-rc` to compile the resource script.
-- **macOS:** when any application metadata option is supplied, the output is a `.app` bundle. If `-o` does not end in `.app`, the compiler adds that extension. `--icon` accepts `.icns` files and copies them into `Contents/Resources/AppIcon.icns`.
-
-The compiler itself is built for the host OS with Cargo. These options do not enable cross-compilation; the Ceescript program still targets the host platform.

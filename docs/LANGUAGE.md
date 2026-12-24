@@ -559,7 +559,7 @@ A private function can be called anywhere in the `.ces` file where it is declare
 
 ## 11. Imports and multiple files
 
-A source file can import declarations from another `.ces` file with `from "path" import name;` or `from "path" import *;`. An import is expanded as though the imported source had been added to the importing file at the import location; it is not an isolated module invocation. Consequently, public declarations participate in the combined file scope. Private variables (`pvar` / `privatevar`) and private functions keep the scope of the file that declares them: code originating in that file, including its own functions, can access them, but the importing file cannot access them directly. Imports are resolved at compile time. Local paths are resolved relative to the importing file. A remote module may use an absolute HTTP or HTTPS URL; relative imports inside that module are resolved against its URL.
+A source file can import declarations from another `.ces` file with `from "path" import name;` or `from "path" import *;`. An import is expanded as though the imported source had been added to the importing file at the import location; it is not an isolated module invocation. Consequently, public declarations participate in the combined file scope. Private variables (`pvar` / `privatevar`) and private functions keep the scope of the file that declares them: code originating in that file, including its own functions, can access them, but the importing file cannot access them directly. Local paths are resolved relative to the importing file. A remote module may use an absolute HTTP or HTTPS URL; relative imports inside that module are resolved against its URL.
 
 ```ces
 from "libraries/math.ces" import add;
@@ -991,65 +991,3 @@ if count >= 3 {
 
 exit 0;
 ```
-
-## 20. Compiler
-
-Build the compiler from the repository with Rust stable:
-
-```sh
-cargo build --release
-```
-
-Compile a source file:
-
-```sh
-csc hello.ces -o hello
-```
-
-Set the optimization level:
-
-```sh
-csc hello.ces --opt-level 3 -o hello
-```
-
-Set application metadata and an icon:
-
-```sh
-csc hello.ces -o hello \
-    --app-name "My Application" \
-    --app-version 1.0.0 \
-    --app-description "An example Ceescript application" \
-    --app-author "Your Name"
-```
-
-The icon format depends on the operating system:
-
-- Linux: an image file referenced by the generated `.desktop` entry.
-- Windows: `.ico`, embedded into the executable along with native version information.
-- macOS: `.icns`, copied into a generated `.app` bundle.
-
-On Windows, LLVM's `llvm-rc` is used to compile embedded application resources. On macOS, when metadata is supplied, the output is packaged as an `.app` bundle; use `-o MyApp.app` to choose its bundle name. If the output path does not end in `.app`, the compiler adds that extension.
-
-```sh
-# Windows
-csc hello.ces -o hello.exe --app-name "My App" --icon app.ico
-
-# macOS
-csc hello.ces -o MyApp.app --app-name "My App" --icon app.icns
-```
-
-Compiler options:
-
-- `-o`, `--output <path>`: output executable path.
-- `--opt-level <0|1|2|3>`: optimization level (default: `2`).
-- `--target <triple>`: target selection is reserved; compilation currently targets the host platform.
-- `--app-name <name>`: application name.
-- `--app-version <version>`: application version metadata.
-- `--app-description <text>`: application description metadata.
-- `--app-author <name>`: application author metadata.
-- `--icon <path>`: application icon.
-- `-h`, `--help`: show compiler help.
-
-Cargo builds the compiler itself for the current host operating system by default. Run `cargo build --release`, then use `target/release/csc` (or `target\release\csc.exe` on Windows).
-
-The Ceescript compiler produces a native program for its host platform. Linux metadata creates a `.desktop` entry beside the executable. Windows metadata and `.ico` icons are embedded in the `.exe` using LLVM's resource compiler. macOS metadata creates a `.app` bundle with an `Info.plist`, `PkgInfo`, and optional `.icns` icon. Cross-compilation of Ceescript programs is not implemented yet.

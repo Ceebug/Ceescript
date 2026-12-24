@@ -6,7 +6,7 @@
 
 Ceescript is a case-insensitive, terminal-oriented programming language using the `.ces` source-file extension.
 
-This repository contains the Ceescript native compiler, `csc`.
+This repository contains **CSC**, the native compiler for the Ceescript programming language.
 
 ## Language guide
 
@@ -30,7 +30,7 @@ Application metadata is emitted in each platform's native format:
 
 ## Install the compiler
 
-Download and run the installer for your operating system from the [latest Ceescript release](https://github.com/Ceebug/Ceescript/releases/latest):
+Download and run the installer for your operating system from the [latest CSC release](https://github.com/Ceebug/Ceescript/releases/latest):
 
 - **Windows:** [CSC-Installer-Windows.exe](https://github.com/Ceebug/Ceescript/releases/latest/download/CSC-Installer-Windows.exe)
 - **macOS:** [CSC-Installer-macOS.pkg](https://github.com/Ceebug/Ceescript/releases/latest/download/CSC-Installer-macOS.pkg)

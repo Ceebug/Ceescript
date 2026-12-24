@@ -857,7 +857,7 @@ The executable path and arguments may be literal strings or runtime strings. `pr
 
 ### 18.5 Console streams
 
-`stdin.read()` reads one line from standard input, excluding the line ending, and returns it as a UTF-8 string. At end-of-input it returns an empty string. `stdout.write(text)` and `stderr.write(text)` write a string to the corresponding output stream without adding a newline. Compiled applications initialize Windows console input/output code pages to UTF-8 and enable ANSI virtual-terminal processing when available. Terminal styling is restored at normal process exit when connected to a terminal.
+`stdin.read()` reads one line from standard input, excluding the line ending, and returns it as a UTF-8 string. At end-of-input it returns an empty string. `stdout.write(text)` and `stderr.write(text)` write a string to the corresponding output stream without adding a newline. On Windows, console input and output use the Unicode `ReadConsoleW` and `WriteConsoleW` APIs, converting between the runtime’s UTF-8 strings and the console’s UTF-16 interface. When standard input or output is redirected to a pipe or file, the runtime reads or writes UTF-8 bytes instead. Windows console input/output code pages are also initialized to UTF-8 for other runtime console operations, and ANSI virtual-terminal processing is enabled when available. Terminal styling is restored at normal process exit when connected to a terminal.
 
 ```ces
 input = stdin.read();

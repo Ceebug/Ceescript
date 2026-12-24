@@ -919,7 +919,7 @@ fn standard_input_and_output_stream_functions_work() {
     let directory = temporary_directory("runtime-stdio");
     let executable = compile(
         &directory,
-        "line = stdin.read(); stdout.write(line); stderr.write(\"diagnostic\");",
+        "line = stdin.read(); stdout.write(line); stderr.write(\"diagnostic 😀\");",
     );
     let mut child = Command::new(&executable)
         .stdin(Stdio::piped())
@@ -931,12 +931,12 @@ fn standard_input_and_output_stream_functions_work() {
         .stdin
         .take()
         .unwrap()
-        .write_all(b"input from stdin\n")
+        .write_all("input from stdin 😀\n".as_bytes())
         .unwrap();
     let result = child.wait_with_output().unwrap();
     assert!(result.status.success());
-    assert_eq!(result.stdout, b"input from stdin");
-    assert_eq!(result.stderr, b"diagnostic");
+    assert_eq!(result.stdout, "input from stdin 😀".as_bytes());
+    assert_eq!(result.stderr, "diagnostic 😀".as_bytes());
     fs::remove_dir_all(directory).unwrap();
 }
 

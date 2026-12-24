@@ -3563,15 +3563,20 @@ fn emit_runtime_string_source(
                 .ins()
                 .icmp_imm_u(IntCC::UnsignedLessThan, argc, required_count);
             emit_return_if(builder, missing);
-            let pointer_bytes = if pointer_type == types::I64 { 8 } else { 4 };
-            let offset = builder
-                .ins()
-                .iconst(pointer_type, (*index as i64 + 1) * pointer_bytes);
-            let argument_address = builder.ins().iadd(argv, offset);
-            let argument =
-                builder
-                    .ins()
-                    .load(pointer_type, MemFlagsData::new(), argument_address, 0);
+            let mut signature = module.make_signature();
+            signature.params.push(AbiParam::new(types::I32));
+            signature.params.push(AbiParam::new(pointer_type));
+            signature.params.push(AbiParam::new(types::I32));
+            signature.returns.push(AbiParam::new(pointer_type));
+            let function = module.declare_function("cs_argument_at", Linkage::Import, &signature)
+                .map_err(|error| error.to_string())?;
+            let function_ref = module.declare_func_in_func(function, builder.func);
+            let argument_index = builder.ins().iconst(types::I32, *index as i64);
+            let call = builder.ins().call(function_ref, &[argc, argv, argument_index]);
+            let argument = builder.inst_results(call)[0];
+            let null_pointer = builder.ins().iconst(pointer_type, 0);
+            let failed = builder.ins().icmp(IntCC::Equal, argument, null_pointer);
+            emit_return_if(builder, failed);
             Ok((argument, false))
         }
         RuntimeStringSource::EnvironmentGet(name) => {
@@ -5313,7 +5318,7 @@ fn link_object(
         command.arg(runtime);
     }
     #[cfg(target_os = "windows")]
-    command.args(["-lws2_32", "-lbcrypt", "-lbthprops", "-luser32"]);
+    command.args(["-lws2_32", "-lbcrypt", "-lbthprops", "-luser32", "-lshell32"]);
     #[cfg(not(target_os = "windows"))]
     command.arg("-lm");
     let result = command

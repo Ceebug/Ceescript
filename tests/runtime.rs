@@ -1502,3 +1502,50 @@ print isEven(stringToNumber(args.get(0)));
     assert_eq!(stdout_text(&output), "true\n");
     fs::remove_dir_all(directory).unwrap();
 }
+
+
+#[test]
+fn user_functions_execute_inside_runtime_branches() {
+    let directory = temporary_directory("runtime-function-branch");
+    let executable = compile(&directory, r#"
+fn report value {
+    print value;
+    return value;
+    exit;
+}
+if args.get(0) = "yes" {
+    print report("selected");
+} else {
+    print "skipped";
+}
+"#);
+    let skipped = Command::new(&executable).arg("no").output().unwrap();
+    assert!(skipped.status.success(), "{}", String::from_utf8_lossy(&skipped.stderr));
+    assert_eq!(stdout_text(&skipped), "skipped\n");
+
+    let selected = Command::new(&executable).arg("yes").output().unwrap();
+    assert!(selected.status.success(), "{}", String::from_utf8_lossy(&selected.stderr));
+    assert_eq!(stdout_text(&selected), "selected\nselected\n");
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn user_functions_execute_for_each_runtime_loop_iteration() {
+    let directory = temporary_directory("runtime-function-loop");
+    let executable = compile(&directory, r#"
+fn report value {
+    print value;
+    return value;
+    exit;
+}
+count = stringToNumber(args.get(0));
+while count > 0 {
+    print report(count);
+    count--;
+}
+"#);
+    let output = Command::new(&executable).arg("3").output().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(stdout_text(&output), "3\n3\n2\n2\n1\n1\n");
+    fs::remove_dir_all(directory).unwrap();
+}

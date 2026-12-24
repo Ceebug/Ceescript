@@ -763,3 +763,46 @@ fn signal_wait_can_be_used_as_a_standalone_statement() {
     assert_eq!(stdout_text(&output), "terminate\nsignal received\n");
     fs::remove_dir_all(directory).unwrap();
 }
+#[test]
+fn closable_hex_colour_tags_reset_foreground_and_background() {
+    let directory = temporary_directory("closable-hex-colours");
+    let executable = compile(
+        &directory,
+        "print \"<#ff0000>red</#> plain <##000000>dark</##> normal\";",
+    );
+    let output = Command::new(&executable).output().unwrap();
+    assert!(output.status.success());
+    assert_eq!(
+        normalized_text(&output.stdout),
+        b"\x1b[38;2;255;0;0mred\x1b[39m plain \x1b[48;2;0;0;0mdark\x1b[49m normal\n"
+    );
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn udp_sockets_support_ipv6_loopback() {
+    let server = UdpSocket::bind("[::1]:0").unwrap();
+    let port = server.local_addr().unwrap().port();
+    let server_thread = thread::spawn(move || {
+        let mut request = [0u8; 32];
+        let (length, client) = server.recv_from(&mut request).unwrap();
+        assert_eq!(&request[..length], b"ipv6 ping");
+        server.send_to(b"ipv6 pong", client).unwrap();
+    });
+
+    let directory = temporary_directory("udp-ipv6");
+    let source = format!(
+        "socket = net.udp.open(0); net.udp.send(socket \"ipv6 ping\" \"::1\" {port}); response = net.udp.receive(socket 32); print response; net.close(socket);"
+    );
+    let executable = compile(&directory, &source);
+    let output = Command::new(&executable).output().unwrap();
+    assert!(
+        output.status.success(),
+        "IPv6 UDP failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(stdout_text(&output), "ipv6 pong\n");
+    server_thread.join().unwrap();
+    fs::remove_dir_all(directory).unwrap();
+}

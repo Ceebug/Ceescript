@@ -30,112 +30,26 @@ Application metadata is emitted in each platform's native format:
 
 ## Install the compiler
 
-Download the compiler executable for your operating system from the [latest Ceescript release](https://github.com/Ceebug/Ceescript/releases/latest). Under **Assets**, choose `csc-windows.exe` for Windows x86_64, `csc-windows-arm64.exe` for Windows ARM64, `csc-linux` for Linux x86_64, `csc-linux-arm64` for Linux ARM64, `csc-macos-x86_64` for Intel macOS, or `csc-macos-arm64` for Apple Silicon. Place it in a directory that is on your `PATH`, or add its directory to `PATH` as shown below.
+Download and run the installer for your operating system from the [latest Ceescript release](https://github.com/Ceebug/Ceescript/releases/latest):
 
-### Install Clang
+- **Windows:** [Ceescript-Installer-Windows.exe](https://github.com/Ceebug/Ceescript/releases/latest/download/Ceescript-Installer-Windows.exe)
+- **macOS:** [Ceescript-Installer-macOS.pkg](https://github.com/Ceebug/Ceescript/releases/latest/download/Ceescript-Installer-macOS.pkg)
+- **Linux:** [Ceescript-Installer-Linux.sh](https://github.com/Ceebug/Ceescript/releases/latest/download/Ceescript-Installer-Linux.sh)
 
-To compile Ceescript programs, Clang must be installed and available on `PATH`.
+Each installer detects whether the machine is x86_64 or ARM64 and installs the matching compiler bundled inside the installer. No architecture selection or separate compiler download is needed.
 
-To install Clang on Linux and macOS, use your system's native package manager—**`apt` / `dnf` on Linux** and **Xcode Command Line Tools or Homebrew on macOS**.
+The installer also checks for Clang and installs the required toolchain when it is missing. Windows installs LLVM-MinGW/UCRT (including `clang` and `llvm-rc`); macOS uses Apple's Xcode Command Line Tools; Linux uses the distribution's package manager.
 
-#### Linux
+After installation, open a new terminal and verify both tools:
 
-Linux package managers automatically configure their `PATH` and include standard C/C++ headers.
-
-- **Ubuntu / Debian:**
-  ```bash
-  sudo apt update && sudo apt install -y clang
-  ```
-- **Fedora / RHEL:**
-  ```bash
-  sudo dnf install -y clang
-  ```
-- **Arch Linux:**
-  ```bash
-  sudo pacman -S clang
-  ```
-- **Verify:**
-  ```bash
-  clang --version
-  ```
-
-#### macOS
-
-macOS provides Apple Clang through its developer tools, or you can install upstream LLVM through Homebrew.
-
-- **Option 1: Apple Clang**
-
-  Run this in Terminal to trigger the official macOS installer:
-  ```bash
-  xcode-select --install
-  ```
-  This installs Apple's Clang along with macOS SDK headers and Git.
-
-- **Option 2: Upstream LLVM via Homebrew**
-
-  ```bash
-  brew install llvm
-  ```
-  Homebrew keeps LLVM keg-only, so add it to your shell's `PATH` to use it by default:
-  ```bash
-  echo 'export PATH="$(brew --prefix llvm)/bin:$PATH"' >> ~/.zshrc
-  source ~/.zshrc
-  ```
-
-- **Verify:**
-  ```bash
-  clang --version
-  ```
-
-#### Windows
-
-Install the LLVM MinGW/UCRT toolchain:
-```powershell
-winget install -e --id MartinStorsjo.LLVM-MinGW.UCRT
-```
-Add the toolchain's `bin` directory to your user `PATH`. For the standard WinGet installation location, locate the installed `clang.exe` and `llvm-rc.exe` under `%LOCALAPPDATA%\Microsoft\WinGet\Packages\MartinStorsjo.LLVM-MinGW.UCRT_*\` and add the directory containing them. Then open a new terminal and verify:
-```powershell
-clang --version
-llvm-rc --version
-```
-
-### Add `csc` to PATH
-
-Put the downloaded compiler executable in a permanent directory, then add that directory to your user `PATH`.
-
-- **Linux / macOS:**
-  ```bash
-  mkdir -p "$HOME/.local/bin"
-  # Rename/move the downloaded csc-linux or csc-macos file:
-  mv ~/Downloads/csc-linux "$HOME/.local/bin/csc"
-  chmod +x "$HOME/.local/bin/csc"
-  echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.profile
-  source ~/.profile
-  ```
-  If you use zsh, add the same `export PATH=...` line to `~/.zshrc` instead.
-
-- **Windows:**
-  Create `%LOCALAPPDATA%\Ceescript\bin` and move the downloaded `csc-windows.exe` there as `csc.exe`. Then run this in PowerShell:
-  ```powershell
-  $compilerDir = "$env:LOCALAPPDATA\Ceescript\bin"
-  $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
-  if (($userPath -split ';') -notcontains $compilerDir) {
-      [Environment]::SetEnvironmentVariable('Path', "$userPath;$compilerDir", 'User')
-  }
-  ```
-  Open a new terminal after changing `PATH`.
-
-Verify the compiler is installed and check its version:
 ```sh
 csc --version
+clang --version
 ```
 
-Compile and run a program:
-```sh
-csc hello.ces -o hello
-./hello
-```
-On Windows, use `csc hello.ces -o hello.exe` and then run `.\hello.exe` in PowerShell.
+On Windows, the installer adds the compiler and LLVM-MinGW directories to the current user's PATH. On Linux, `csc` is installed to `~/.local/bin` and that directory is added to common shell startup files. On macOS, `csc` is installed to `/usr/local/bin`.
+
+See [the installer documentation](installers/README.md) for implementation and platform details.
 
 ## Build from source
 

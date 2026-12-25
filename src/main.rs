@@ -6747,15 +6747,16 @@ fn c_runtime_expression(
         parser::Expression::UnaryMinus(value) => Ok(format!("(-{})", c_runtime_expression(value, parameters, locals, string_parameters, functions)?)),
         parser::Expression::Binary { left, op, right } => {
             if string_parameters && matches!(op, parser::BinaryOp::Equal | parser::BinaryOp::NotEqual) {
-                let (parameter_name, literal) = match (&**left, &**right) {
-                    (parser::Expression::Variable(name), parser::Expression::String(value))
-                    | (parser::Expression::String(value), parser::Expression::Variable(name))
-                        if parameters.contains_key(name) => (name.as_str(), value.as_str()),
-                    _ => ("", ""),
+                let string_operand = |expression: &parser::Expression| -> Option<String> {
+                    match expression {
+                        parser::Expression::Variable(name) => parameters.get(name)
+                            .map(|index| format!("arg{index}")),
+                        parser::Expression::String(value) => Some(format!("cs_duplicate_text({value:?})")),
+                        _ => None,
+                    }
                 };
-                if !parameter_name.is_empty() {
-                    let parameter = format!("arg{}", parameters[parameter_name]);
-                    let comparison = format!("strcmp({parameter}, {literal:?})");
+                if let (Some(left), Some(right)) = (string_operand(left), string_operand(right)) {
+                    let comparison = format!("strcmp({left}, {right})");
                     return Ok(if *op == parser::BinaryOp::Equal {
                         format!("({comparison} == 0)")
                     } else {

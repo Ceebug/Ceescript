@@ -2040,7 +2040,7 @@ fn collect_runtime_global_types(
     let known_functions = functions.iter()
         .filter_map(|(name, function)| function.runtime_kind.map(|kind| (name.clone(), kind)))
         .collect::<HashMap<_, _>>();
-    let mut types = HashMap::new();
+    let mut types = HashMap::<String, FunctionReturnKind>::new();
     for _ in 0..assignments.len().max(1) {
         let mut changed = false;
         for (name, expression) in &assignments {

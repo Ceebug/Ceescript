@@ -8015,7 +8015,7 @@ fn c_runtime_expression_is_string(
     functions: &HashMap<String, UserFunction>,
 ) -> bool {
     match expression {
-        parser::Expression::String(_) | parser::Expression::FileRead(_) | parser::Expression::Array(_) | parser::Expression::Index(_, _) => true,
+        parser::Expression::Null | parser::Expression::String(_) | parser::Expression::FileRead(_) | parser::Expression::Array(_) | parser::Expression::Index(_, _) => true,
         parser::Expression::Variable(name) => runtime_c_parameter_is_string(parameters, string_parameters, name)
             || locals.get(name).is_some_and(|local| local.starts_with("@string:") || local.starts_with("@array:") || local.starts_with("@globalstring:") || local.starts_with("@globalarray:")),
         parser::Expression::Binary { left, op: parser::BinaryOp::Add, right } =>

@@ -9799,6 +9799,9 @@ fn first_unsupported_runtime_statement_shape(
                         return Some(shape);
                     }
                 }
+                parser::Statement::Expression(expression) => {
+                    return Some(format!("expression_statement[value_shape={}]", expression_kind(expression)));
+                }
                 parser::Statement::Assign { name, value, constant } => {
                     let value_kind = if contains_string_expression(value, known_functions) {
                         "string"

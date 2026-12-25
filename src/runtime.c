@@ -1582,6 +1582,25 @@ char *cs_array_slice(const char *encoded, double start_value, double end_value) 
     return result;
 }
 
+char *cs_array_slice_owned(char *encoded, double start, double end) {
+    char *result = cs_array_slice(encoded, start, end);
+    free(encoded);
+    return result;
+}
+
+double cs_array_length_owned(char *encoded) {
+    double result = (double)cs_array_length(encoded);
+    free(encoded);
+    return result;
+}
+
+double cs_array_index_of_owned(char *encoded, char *needle) {
+    double result = (double)cs_array_index_of(encoded, needle);
+    free(encoded);
+    free(needle);
+    return result;
+}
+
 char *cs_array_splice(const char *encoded, double start_value, double delete_value,
                       const char *const *inserted, size_t insert_count, char **updated) {
     if (encoded == NULL || updated == NULL || !isfinite(start_value) || !isfinite(delete_value) ||

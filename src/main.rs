@@ -5499,19 +5499,34 @@ fn emit_runtime_boolean(
             Ok(builder.ins().icmp(IntCC::NotEqual, integer, zero))
         }
         RuntimeBooleanSource::And(left, right) | RuntimeBooleanSource::Or(left, right) => {
+            let is_and = matches!(source, RuntimeBooleanSource::And(_, _));
             let left = emit_runtime_boolean(left, index * 2, module, builder, pointer_type, long_type, imports, argc, argv, runtime_strings, runtime_booleans, runtime_numbers, network_handles)?;
-            let right = emit_runtime_boolean(right, index * 2 + 1, module, builder, pointer_type, long_type, imports, argc, argv, runtime_strings, runtime_booleans, runtime_numbers, network_handles)?;
-            let (when_true, when_false) = if matches!(source, RuntimeBooleanSource::And(_, _)) {
-                (right, {
-                    let zero = builder.ins().iconst(types::I8, 0);
-                    builder.ins().icmp(IntCC::NotEqual, zero, zero)
-                })
+            let right_block = builder.create_block();
+            let short_block = builder.create_block();
+            let merge_block = builder.create_block();
+            builder.append_block_param(merge_block, types::I8);
+            if is_and {
+                builder.ins().brif(left, right_block, &[], short_block, &[]);
             } else {
-                let one = builder.ins().iconst(types::I8, 1);
-                let zero = builder.ins().iconst(types::I8, 0);
-                (builder.ins().icmp(IntCC::NotEqual, one, zero), right)
-            };
-            Ok(builder.ins().select(left, when_true, when_false))
+                builder.ins().brif(left, short_block, &[], right_block, &[]);
+            }
+
+            builder.switch_to_block(short_block);
+            let short_value = builder.ins().iconst(types::I8, if is_and { 0 } else { 1 });
+            builder.ins().jump(merge_block, &[short_value]);
+            builder.seal_block(short_block);
+
+            builder.switch_to_block(right_block);
+            let right_value = emit_runtime_boolean(
+                right, index * 2 + 1, module, builder, pointer_type, long_type, imports,
+                argc, argv, runtime_strings, runtime_booleans, runtime_numbers, network_handles,
+            )?;
+            builder.ins().jump(merge_block, &[right_value]);
+            builder.seal_block(right_block);
+
+            builder.switch_to_block(merge_block);
+            builder.seal_block(merge_block);
+            Ok(builder.block_params(merge_block)[0])
         }
         RuntimeBooleanSource::Comparison(comparison) => emit_runtime_comparison(
             comparison, index, module, builder, pointer_type, long_type, imports, argc, argv,

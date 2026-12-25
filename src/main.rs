@@ -4163,6 +4163,24 @@ fn emit_runtime_string_source(
             emit_return_if(builder, failed);
             Ok((address, true))
         }
+        RuntimeStringSource::UdpReceiveDynamic { variable, maximum } => {
+            let handle = *network_handles
+                .get(variable)
+                .ok_or_else(|| format!("UDP socket '{variable}' was used before it was opened"))?;
+            let maximum = emit_runtime_number(maximum, index, module, builder, pointer_type, long_type, imports, argc, argv, runtime_strings, runtime_numbers, network_handles)?;
+            let mut signature = module.make_signature();
+            signature.params.push(AbiParam::new(pointer_type));
+            signature.params.push(AbiParam::new(types::F64));
+            signature.returns.push(AbiParam::new(pointer_type));
+            let function = module.declare_function("cs_udp_receive_dynamic", Linkage::Import, &signature).map_err(|error| error.to_string())?;
+            let function_ref = module.declare_func_in_func(function, builder.func);
+            let call = builder.ins().call(function_ref, &[handle, maximum]);
+            let address = builder.inst_results(call)[0];
+            let null_pointer = builder.ins().iconst(pointer_type, 0);
+            let failed = builder.ins().icmp(IntCC::Equal, address, null_pointer);
+            emit_return_if(builder, failed);
+            Ok((address, true))
+        }
         RuntimeStringSource::TcpReceive { variable, maximum } => {
             let handle = *network_handles.get(variable).ok_or_else(|| {
                 format!("TCP connection '{variable}' was used before it was connected")
@@ -4171,6 +4189,24 @@ fn emit_runtime_string_source(
             let maximum = builder.ins().iconst(types::I32, *maximum as i64);
             let receive_call = builder.ins().call(receive_ref, &[handle, maximum]);
             let address = builder.inst_results(receive_call)[0];
+            let null_pointer = builder.ins().iconst(pointer_type, 0);
+            let failed = builder.ins().icmp(IntCC::Equal, address, null_pointer);
+            emit_return_if(builder, failed);
+            Ok((address, true))
+        }
+        RuntimeStringSource::TcpReceiveDynamic { variable, maximum } => {
+            let handle = *network_handles.get(variable).ok_or_else(|| {
+                format!("TCP connection '{variable}' was used before it was connected")
+            })?;
+            let maximum = emit_runtime_number(maximum, index, module, builder, pointer_type, long_type, imports, argc, argv, runtime_strings, runtime_numbers, network_handles)?;
+            let mut signature = module.make_signature();
+            signature.params.push(AbiParam::new(pointer_type));
+            signature.params.push(AbiParam::new(types::F64));
+            signature.returns.push(AbiParam::new(pointer_type));
+            let function = module.declare_function("cs_tcp_receive_dynamic", Linkage::Import, &signature).map_err(|error| error.to_string())?;
+            let function_ref = module.declare_func_in_func(function, builder.func);
+            let call = builder.ins().call(function_ref, &[handle, maximum]);
+            let address = builder.inst_results(call)[0];
             let null_pointer = builder.ins().iconst(pointer_type, 0);
             let failed = builder.ins().icmp(IntCC::Equal, address, null_pointer);
             emit_return_if(builder, failed);

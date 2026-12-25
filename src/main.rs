@@ -3608,14 +3608,11 @@ fn emit_runtime_string_source(
             let count = builder.ins().iconst(pointer_type, arguments.len() as i64);
             let function_ref = module.declare_func_in_func(function, builder.func);
             let call = builder.ins().call(function_ref, &[items, count]);
-            let free_ref = module.declare_func_in_func(
-                module.declare_function("free", Linkage::Import, &{
-                    let mut signature = module.make_signature();
-                    signature.params.push(AbiParam::new(pointer_type));
-                    signature
-                }).map_err(|error| error.to_string())?,
-                builder.func,
-            );
+            let mut free_signature = module.make_signature();
+            free_signature.params.push(AbiParam::new(pointer_type));
+            let free = module.declare_function("free", Linkage::Import, &free_signature)
+                .map_err(|error| error.to_string())?;
+            let free_ref = module.declare_func_in_func(free, builder.func);
             builder.ins().call(free_ref, &[items]);
             for address in owned_items { builder.ins().call(free_ref, &[address]); }
             let address = builder.inst_results(call)[0];

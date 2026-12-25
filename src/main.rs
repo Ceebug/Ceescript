@@ -1396,7 +1396,7 @@ fn runtime_expression_is_string_for_function(
             if let Some(method) = runtime_dotted_method_expression(name, arguments) {
                 runtime_expression_is_string_for_function(&method, parameters, parameter_types, string_locals, known)
             } else {
-                matches!(name.as_str(), "input" | "args.get" | "env.get" | "stdin.read" | "numbertostring" | "numbertohexstring" | "random.secure" | "system.info" | "terminal.info" | "cursor.hide" | "cursor.show" | "cls" | "clear" | "warn" | "info" | "listInput" | "file.list" | "getkey" | "file.watch" | "serial.read" | "serial.write" | "bluetooth.scan" | "bluetooth.pair" | "signal.wait" | "net.receive" | "net.udp.receive" | "env.set" | "env.remove")
+                matches!(name.as_str(), "input" | "args.get" | "env.get" | "stdin.read" | "rpls" | "replacescreen" | "rplacescreen" | "numbertostring" | "numbertohexstring" | "random.secure" | "system.info" | "terminal.info" | "cursor.hide" | "cursor.show" | "cls" | "clear" | "warn" | "info" | "listInput" | "file.list" | "getkey" | "file.watch" | "serial.read" | "serial.write" | "bluetooth.scan" | "bluetooth.pair" | "signal.wait" | "net.receive" | "net.udp.receive" | "env.set" | "env.remove")
                     || known.get(name) == Some(&FunctionReturnKind::String)
             }
         },
@@ -2509,7 +2509,7 @@ fn contains_string_expression(
                 contains_string_expression(&method, known)
             } else {
                 matches!(name.as_str(),
-                    "input" | "args.get" | "env.get" | "env.set" | "env.remove" | "stdin.read"
+                    "input" | "args.get" | "env.get" | "env.set" | "env.remove" | "stdin.read" | "rpls" | "replacescreen" | "rplacescreen"
                     | "numbertostring" | "numbertohexstring" | "random.secure"
                     | "system.info" | "terminal.info" | "cursor.hide" | "cursor.show"
                     | "cls" | "clear" | "warn" | "info" | "listInput"
@@ -2597,7 +2597,9 @@ fn infer_function_return_kind(
             parser::Expression::Call { name, .. } if matches!(name.as_str(), "net.receive" | "net.udp.receive" | "input" | "args.get" | "env.get" | "stdin.read" | "numbertostring" | "numbertohexstring" | "random.secure" | "system.info" | "terminal.info" | "cursor.hide" | "cursor.show" | "cls" | "clear" | "warn" | "info" | "listInput" | "file.list" | "getkey" | "file.watch" | "serial.read" | "serial.write" | "bluetooth.scan" | "bluetooth.pair" | "signal.wait" | "env.set" | "env.remove" | "net.receive" | "net.udp.receive" | "args.get") => Some(FunctionReturnKind::String),
             parser::Expression::Call { name, .. } if matches!(name.as_str(), "stringtonumber" | "hexstringtonumber" | "time.sleep" | "process.start" | "process.wait" | "process.kill" | "net.tcp.connect" | "net.udp.open" | "net.send" | "net.close" | "net.udp.send") => Some(FunctionReturnKind::Number),
             parser::Expression::Call { name, arguments } => {
-                if let Some(method) = runtime_dotted_method_expression(name, arguments) {
+                if matches!(name.as_str(), "rpls" | "replacescreen" | "rplacescreen") {
+                    Some(FunctionReturnKind::String)
+                } else if let Some(method) = runtime_dotted_method_expression(name, arguments) {
                     infer_expression(&method, parameters, locals, string_parameters, known)
                 } else {
                     known.get(name).copied().or_else(|| {
@@ -2667,7 +2669,7 @@ fn runtime_function_body_supported(
                 if let Some(method) = runtime_dotted_method_expression(name, arguments) {
                     contains_string_expression(&method, known)
                 } else {
-                    matches!(name.as_str(), "input" | "args.get" | "env.get" | "env.set" | "env.remove" | "stdin.read" | "numbertostring" | "numbertohexstring" | "random.secure" | "system.info" | "terminal.info" | "cursor.hide" | "cursor.show" | "cls" | "clear" | "warn" | "info" | "file.list" | "getkey" | "file.watch" | "serial.read" | "serial.write" | "bluetooth.scan" | "bluetooth.pair" | "signal.wait" | "net.receive" | "net.udp.receive")
+                    matches!(name.as_str(), "input" | "args.get" | "env.get" | "env.set" | "env.remove" | "stdin.read" | "rpls" | "replacescreen" | "rplacescreen" | "numbertostring" | "numbertohexstring" | "random.secure" | "system.info" | "terminal.info" | "cursor.hide" | "cursor.show" | "cls" | "clear" | "warn" | "info" | "file.list" | "getkey" | "file.watch" | "serial.read" | "serial.write" | "bluetooth.scan" | "bluetooth.pair" | "signal.wait" | "net.receive" | "net.udp.receive")
                         || known.get(name) == Some(&FunctionReturnKind::String)
                 }
             },
@@ -2753,6 +2755,10 @@ fn runtime_function_body_supported(
                     && expression_supported(left, parameters, locals, string_parameters, known)
                     && expression_supported(right, parameters, locals, string_parameters, known),
             parser::Expression::Call { name, arguments } if name == "input" || name == "env.get" || name == "warn" || name == "info" || name == "listInput" =>
+                arguments.len() == 1 && printable_string_expression(&arguments[0], parameters, locals, string_parameters, known),
+            parser::Expression::Call { name, arguments } if matches!(name.as_str(), "rpls" | "replacescreen" | "rplacescreen") =>
+                arguments.len() == 1 && printable_string_expression(&arguments[0], parameters, locals, string_parameters, known),
+            parser::Expression::Call { name, arguments } if matches!(name.as_str(), "rpls" | "replacescreen" | "rplacescreen") =>
                 arguments.len() == 1 && printable_string_expression(&arguments[0], parameters, locals, string_parameters, known),
             parser::Expression::Call { name, arguments } if name == "args.get" =>
                 arguments.len() == 1 && numeric_expression_supported(&arguments[0], parameters, locals, string_parameters, known),
@@ -8544,7 +8550,7 @@ fn c_runtime_expression_is_string(
                 c_runtime_expression_is_string(&method, parameters, locals, string_parameters, functions)
             } else {
                 matches!(name.as_str(),
-                    "input" | "args.get" | "env.get" | "env.set" | "env.remove" | "stdin.read" | "numbertostring" | "numbertohexstring" | "file.list" | "getkey" | "file.watch" | "serial.read" | "serial.write" | "bluetooth.scan" | "bluetooth.pair" | "signal.wait" | "net.receive" | "net.udp.receive"
+                    "input" | "args.get" | "env.get" | "env.set" | "env.remove" | "stdin.read" | "rpls" | "replacescreen" | "rplacescreen" | "rpls" | "replacescreen" | "rplacescreen" | "numbertostring" | "numbertohexstring" | "file.list" | "getkey" | "file.watch" | "serial.read" | "serial.write" | "bluetooth.scan" | "bluetooth.pair" | "signal.wait" | "net.receive" | "net.udp.receive"
                     | "random.secure" | "system.info" | "terminal.info" | "cursor.hide"
                     | "cursor.show" | "cls" | "clear" | "warn" | "info" | "listInput")
                     || functions.get(name).is_some_and(|function| function.runtime_kind == Some(FunctionReturnKind::String))
@@ -9111,6 +9117,15 @@ fn c_runtime_expression(
             let handle = c_runtime_expression(&arguments[0], parameters, locals, string_parameters, functions)?;
             let helper = if name == "process.wait" { "cs_process_wait" } else { "cs_process_kill" };
             Ok(format!("((double){helper}((intptr_t)({handle})))"))
+        }
+        parser::Expression::Call { name, arguments } if matches!(name.as_str(), "rpls" | "replacescreen" | "rplacescreen") => {
+            if arguments.len() != 1 { return Err(format!("{name} expects exactly one string argument")); }
+            let (contents, owned) = c_runtime_string_coercion(&arguments[0], parameters, locals, string_parameters, functions)?;
+            if !c_runtime_expression_is_string(&arguments[0], parameters, locals, string_parameters, functions) {
+                return Err(format!("{name} argument must be a string"));
+            }
+            if owned { Ok(format!("cs_native_call_owned1(10, {contents})")) }
+            else { Ok(format!("cs_native_call(10, {contents}, NULL, NULL)")) }
         }
         parser::Expression::Call { name, arguments } if name == "args.get" => {
             if arguments.len() != 1 { return Err("args.get expects exactly one numeric index".into()); }

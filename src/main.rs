@@ -867,6 +867,7 @@ struct UserFunction {
     body: Vec<parser::Statement>,
     runtime_kind: Option<FunctionReturnKind>,
     runtime_string_parameters: bool,
+    runtime_parameters_known: bool,
 }
 
 #[derive(Clone)]
@@ -1137,6 +1138,7 @@ fn collect_functions(
                             body: body.clone(),
                             runtime_kind: None,
                             runtime_string_parameters: false,
+                            runtime_parameters_known: false,
                         },
                     )
                     .is_some()
@@ -1197,8 +1199,8 @@ fn collect_runtime_private_names(statements: &[parser::Statement]) -> HashSet<St
     names
 }
 
-fn infer_runtime_string_parameters(function: &UserFunction) -> bool {
-    if function.parameters.is_empty() { return false; }
+fn infer_runtime_string_parameters(function: &UserFunction) -> Option<bool> {
+    if function.parameters.is_empty() { return Some(false); }
     let mut string_parameters = HashSet::new();
     let mut other_parameters = HashSet::new();
 
@@ -1292,11 +1294,11 @@ fn infer_runtime_string_parameters(function: &UserFunction) -> bool {
     }
 
     visit_statements(&function.body, &function.parameters, &mut string_parameters, &mut other_parameters);
-    function.parameters.iter().all(|parameter| string_parameters.contains(parameter) && !other_parameters.contains(parameter))
+    let mut all_strings = true;\n    for parameter in &function.parameters {\n        let is_string = string_parameters.contains(parameter);\n        let is_other = other_parameters.contains(parameter);\n        if is_string == is_other { return None; }\n        if !is_string { all_strings = false; }\n    }\n    Some(all_strings)
 }
 
 fn infer_runtime_function_kinds(functions: &mut HashMap<String, UserFunction>) {
-    for function in functions.values_mut() {\n        function.runtime_string_parameters = infer_runtime_string_parameters(function);\n    }\n    let mut inferred = HashMap::<String, FunctionReturnKind>::new();
+    for function in functions.values_mut() {\n        if let Some(string_parameters) = infer_runtime_string_parameters(function) {\n            function.runtime_string_parameters = string_parameters;\n            function.runtime_parameters_known = true;\n        }\n    }\n    let mut inferred = HashMap::<String, FunctionReturnKind>::new();
     for _ in 0..functions.len().max(1) {
         let snapshot = inferred.clone();
         let mut changed = false;
@@ -1316,7 +1318,7 @@ fn infer_runtime_function_kinds(functions: &mut HashMap<String, UserFunction>) {
             let locals = collect_runtime_private_names(&function.body);
             let shadows_parameter = locals.iter().any(|local| function.parameters.contains(local));
             let unsupported_string_parameters = function.runtime_kind == Some(FunctionReturnKind::String) && !function.parameters.is_empty() && !function.runtime_string_parameters;
-            if inferred.contains_key(name) && (shadows_parameter || unsupported_string_parameters || !runtime_function_body_supported(&function.body, &function.parameters, &locals, function.runtime_string_parameters, &inferred)) {
+            if inferred.contains_key(name) && (!function.runtime_parameters_known || shadows_parameter || unsupported_string_parameters || !runtime_function_body_supported(&function.body, &function.parameters, &locals, function.runtime_string_parameters, &inferred)) {
                 rejected.push(name.clone());
             }
         }

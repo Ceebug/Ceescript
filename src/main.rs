@@ -2264,6 +2264,9 @@ fn infer_runtime_function_kinds(functions: &mut HashMap<String, UserFunction>, s
         function.runtime_global_types = refined_global_types.clone();
         function.runtime_global_arrays = refined_global_arrays.clone();
     }
+    if refined_global_types != global_types || refined_global_arrays != global_arrays {
+        infer_runtime_function_kinds(functions, statements);
+    }
 }
 
 fn runtime_function_return_type_summary(
@@ -9067,7 +9070,7 @@ fn c_runtime_statements(
                     if let Some(local) = locals.get(name).filter(|local| !local.starts_with("@global")) {
                         let local_name = local.strip_prefix("@string:").or_else(|| local.strip_prefix("@array:")).unwrap_or(local);
                         let escaped_name = name.replace('\\', "\\\\").replace('"', "\\\"");
-                        output.push_str(&format!("{pad}if ({local_name}_initialized) {{ (void)cs_stderr_write(\"Ceescript runtime error: constant '{escaped_name}' cannot be reassigned\\n\"); exit(EXIT_FAILURE); }} {local_name}_initialized = 1;\\n"));
+                        output.push_str(&format!("{pad}if ({local_name}_initialized) {{ (void)cs_stderr_write(\"Ceescript runtime error: constant '{escaped_name}' cannot be reassigned\n\"); exit(EXIT_FAILURE); }} {local_name}_initialized = 1;\n"));
                     }
                 }
                 if let Some(global_type) = locals.get(name).filter(|local| local.starts_with("@globalstring:") || local.starts_with("@globalarray:") || local.starts_with("@globalnumber:") || local.starts_with("@globalboolean:")) {
@@ -9283,11 +9286,11 @@ fn generate_runtime_function_source(program: &parser::Program) -> Result<String,
             if parameters.contains_key(name) || local.starts_with("@global") { continue; }
             let local_name = local.strip_prefix("@string:").or_else(|| local.strip_prefix("@array:")).unwrap_or(local);
             if local.starts_with("@string:") || local.starts_with("@array:") {
-                source.push_str(&format!("    char *{local_name} = NULL;\\n"));
+                source.push_str(&format!("    char *{local_name} = NULL;\n"));
             } else {
-                source.push_str(&format!("    double {local_name} = 0.0;\\n"));
+                source.push_str(&format!("    double {local_name} = 0.0;\n"));
             }
-            source.push_str(&format!("    int {local_name}_initialized = 0;\\n"));
+            source.push_str(&format!("    int {local_name}_initialized = 0;\n"));
         }
         source.push_str(&c_runtime_statements(
             &function.body,

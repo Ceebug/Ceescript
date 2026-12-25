@@ -39,3 +39,4 @@ jobs:
           test -f "$guard"
           ./target/debug/csc tests/fixtures/runtime_recursion.ces -o "$RUNNER_TEMP/runtime-recursion-fixture"
           ./target/debug/csc tests/fixtures/runtime_string_recursion.ces -o "$RUNNER_TEMP/runtime-string-recursion-fixture"
+          ./target/debug/csc tests/fixtures/runtime_nested_arrays.ces -o "$RUNNER_TEMP/runtime-nested-arrays-fixture"

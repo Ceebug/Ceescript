@@ -9286,7 +9286,7 @@ fn c_runtime_statements(
                         return Err(format!("Runtime-native constant '{name}' cannot replace a function parameter"));
                     }
                     if let Some(local) = locals.get(name).filter(|local| !local.starts_with("@global")) {
-                        let local_name = local.strip_prefix("@string:").or_else(|| local.strip_prefix("@array:")).unwrap_or(local);
+                        let local_name = local.strip_prefix("@string:").or_else(|| local.strip_prefix("@array:")).or_else(|| local.strip_prefix("@boolean:")).unwrap_or(local);
                         let escaped_name = name.replace('\\', "\\\\").replace('"', "\\\"");
                         output.push_str(&format!("{pad}if ({local_name}_initialized) {{ (void)cs_stderr_write(\"Ceescript runtime error: constant '{escaped_name}' cannot be reassigned\\n\"); exit(EXIT_FAILURE); }} {local_name}_initialized = 1;\n"));
                     }
@@ -9511,7 +9511,7 @@ fn generate_runtime_function_source(program: &parser::Program) -> Result<String,
         /* Array arguments arrive as owned values and are released at this call boundary. */
         for (name, local) in &locals {
             if parameters.contains_key(name) || local.starts_with("@global") { continue; }
-            let local_name = local.strip_prefix("@string:").or_else(|| local.strip_prefix("@array:")).unwrap_or(local);
+            let local_name = local.strip_prefix("@string:").or_else(|| local.strip_prefix("@array:")).or_else(|| local.strip_prefix("@boolean:")).unwrap_or(local);
             if local.starts_with("@string:") || local.starts_with("@array:") {
                 source.push_str(&format!("    char *{local_name} = NULL;\n"));
             } else if local.starts_with("@boolean:") {

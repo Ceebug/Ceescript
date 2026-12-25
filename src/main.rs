@@ -1294,17 +1294,31 @@ fn infer_runtime_string_parameters(function: &UserFunction) -> Option<bool> {
     }
 
     visit_statements(&function.body, &function.parameters, &mut string_parameters, &mut other_parameters);
-    let mut all_strings = true;\n    for parameter in &function.parameters {\n        let is_string = string_parameters.contains(parameter);\n        let is_other = other_parameters.contains(parameter);\n        if is_string == is_other { return None; }\n        if !is_string { all_strings = false; }\n    }\n    Some(all_strings)
+    let mut all_strings = true;
+    for parameter in &function.parameters {
+        let is_string = string_parameters.contains(parameter);
+        let is_other = other_parameters.contains(parameter);
+        if is_string == is_other { return None; }
+        if !is_string { all_strings = false; }
+    }
+    Some(all_strings)
 }
 
 fn infer_runtime_function_kinds(functions: &mut HashMap<String, UserFunction>) {
-    for function in functions.values_mut() {\n        if let Some(string_parameters) = infer_runtime_string_parameters(function) {\n            function.runtime_string_parameters = string_parameters;\n            function.runtime_parameters_known = true;\n        }\n    }\n    let mut inferred = HashMap::<String, FunctionReturnKind>::new();
+    for function in functions.values_mut() {
+        if let Some(string_parameters) = infer_runtime_string_parameters(function) {
+            function.runtime_string_parameters = string_parameters;
+            function.runtime_parameters_known = true;
+        }
+    }
+    let mut inferred = HashMap::<String, FunctionReturnKind>::new();
     for _ in 0..functions.len().max(1) {
         let snapshot = inferred.clone();
         let mut changed = false;
         for (name, function) in functions.iter() {
             if inferred.contains_key(name) { continue; }
-            let locals = collect_runtime_private_names(&function.body);\n            if let Some(kind) = infer_function_return_kind(&function.body, &function.parameters, &locals, function.runtime_string_parameters, &snapshot) {
+            let locals = collect_runtime_private_names(&function.body);
+            if let Some(kind) = infer_function_return_kind(&function.body, &function.parameters, &locals, function.runtime_string_parameters, &snapshot) {
                 inferred.insert(name.clone(), kind);
                 changed = true;
             }
@@ -1574,7 +1588,7 @@ fn evaluate(
             if has_runtime_items && has_nested_items {
                 Err("Nested arrays cannot yet be combined with runtime array values".into())
             } else if has_runtime_items {
-                Ok(Value::RuntimeArray(RuntimeStringSource::ArrayBuild(runtime_items))
+                Ok(Value::RuntimeArray(RuntimeStringSource::ArrayBuild(runtime_items)))
             } else {
                 Ok(Value::Array(values))
             }

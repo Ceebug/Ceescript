@@ -944,6 +944,19 @@ enum RuntimeBooleanSource {
     Variable(String),
 }
 
+fn runtime_boolean_string_operand(value: RuntimeBooleanSource) -> Result<StringOperand, String> {
+    match value {
+        RuntimeBooleanSource::Constant(value) => Ok(StringOperand::Static(value.to_string())),
+        RuntimeBooleanSource::Comparison(comparison) => Ok(StringOperand::Runtime(
+            RuntimeStringSource::Boolean(Box::new(comparison)),
+        )),
+        RuntimeBooleanSource::Variable(name) => Ok(StringOperand::Runtime(
+            RuntimeStringSource::BooleanVariable(name),
+        )),
+        _ => Err("This runtime boolean expression cannot be converted to an array string value".into()),
+    }
+}
+
 enum CompiledAction {
     Print {
         contents: String,
@@ -1995,6 +2008,7 @@ fn evaluate(
                         Value::Null => Ok(StringOperand::Static("null".into())),
                         Value::RuntimeString(source) => Ok(StringOperand::Runtime(source)),
                         Value::RuntimeNumber(source) => Ok(StringOperand::Runtime(RuntimeStringSource::NumberToString(Box::new(source)))),
+                        Value::RuntimeBoolean(source) => runtime_boolean_string_operand(source),
                         _ => Err("Runtime array.splice accepts scalar inserted values only".into()),
                     }).collect::<Result<Vec<_>, String>>()?;
                     let key = if variables.contains_key(&format!("\0private:{receiver}")) {
@@ -2038,6 +2052,7 @@ fn evaluate(
                         Value::Null => Ok(StringOperand::Static("null".into())),
                         Value::RuntimeString(source) => Ok(StringOperand::Runtime(source)),
                         Value::RuntimeNumber(source) => Ok(StringOperand::Runtime(RuntimeStringSource::NumberToString(Box::new(source)))),
+                        Value::RuntimeBoolean(source) => runtime_boolean_string_operand(source),
                         _ => Err("Runtime array.push accepts scalar values only".into()),
                     }).collect::<Result<Vec<_>, String>>()?;
                     let updated = RuntimeStringSource::ArrayAppend { source: Box::new(source), values };
@@ -2060,6 +2075,7 @@ fn evaluate(
                         Value::Null => Ok(StringOperand::Static("null".into())),
                         Value::RuntimeString(source) => Ok(StringOperand::Runtime(source)),
                         Value::RuntimeNumber(source) => Ok(StringOperand::Runtime(RuntimeStringSource::NumberToString(Box::new(source)))),
+                        Value::RuntimeBoolean(source) => runtime_boolean_string_operand(source),
                         _ => Err("Runtime array.unshift accepts scalar values only".into()),
                     }).collect::<Result<Vec<_>, String>>()?;
                     let updated = RuntimeStringSource::ArrayPrepend { source: Box::new(source), values };
@@ -2082,6 +2098,7 @@ fn evaluate(
                         Value::Null => StringOperand::Static("null".into()),
                         Value::RuntimeString(source) => StringOperand::Runtime(source),
                         Value::RuntimeNumber(source) => StringOperand::Runtime(RuntimeStringSource::NumberToString(Box::new(source))),
+                        Value::RuntimeBoolean(source) => runtime_boolean_string_operand(source)?,
                         _ => return Err("array.includes expects a scalar value".into()),
                     };
                     Ok(Value::RuntimeBoolean(RuntimeBooleanSource::ArrayIncludes { source: Box::new(source), value }))
@@ -2094,6 +2111,7 @@ fn evaluate(
                         Value::Null => StringOperand::Static("null".into()),
                         Value::RuntimeString(source) => StringOperand::Runtime(source),
                         Value::RuntimeNumber(source) => StringOperand::Runtime(RuntimeStringSource::NumberToString(Box::new(source))),
+                        Value::RuntimeBoolean(source) => runtime_boolean_string_operand(source)?,
                         _ => return Err("array.indexOf expects a scalar value".into()),
                     };
                     Ok(Value::RuntimeNumber(RuntimeNumberSource::ArrayIndexOf { source: Box::new(source), value }))

@@ -1243,7 +1243,7 @@ fn runtime_expression_is_string_for_function(
         parser::Expression::MethodCall { name, .. } =>
             matches!(name.as_str(), "slice" | "tolowercase" | "touppercase" | "append" | "prepend" | "push" | "unshift" | "pop" | "shift" | "splice"),
         parser::Expression::Call { name, .. } =>
-            matches!(name.as_str(), "input" | "env.get" | "stdin.read" | "numbertostring" | "numbertohexstring" | "random.secure" | "system.info" | "terminal.info" | "cursor.hide" | "cursor.show" | "cls" | "clear" | "warn" | "info" | "listInput")
+            matches!(name.as_str(), "input" | "env.get" | "stdin.read" | "numbertostring" | "numbertohexstring" | "random.secure" | "system.info" | "terminal.info" | "cursor.hide" | "cursor.show" | "cls" | "clear" | "warn" | "info" | "listInput" | "file.list" | "getkey")
                 || known.get(name) == Some(&FunctionReturnKind::String),
         _ => false,
     }
@@ -1314,6 +1314,7 @@ fn collect_runtime_array_private_names(
                 | parser::Statement::Assign { name, value, .. } if private_names.contains(name) => {
                     let is_array = match value {
                         parser::Expression::Array(_) => true,
+                        parser::Expression::Call { name, .. } => matches!(name.as_str(), "file.list" | "getkey"),
                         parser::Expression::Variable(variable) => arrays.contains(variable),
                         parser::Expression::MethodCall { receiver, name, .. } if matches!(name.as_str(), "slice" | "append" | "prepend" | "push" | "unshift" | "splice") => {
                             if let parser::Expression::Variable(variable) = &**receiver { arrays.contains(variable) } else { matches!(&**receiver, parser::Expression::Array(_)) }
@@ -7413,7 +7414,7 @@ fn c_runtime_expression_is_string(
                 || (matches!(name.as_str(), "append" | "prepend" | "push" | "unshift" | "splice") && c_runtime_expression_is_array(receiver, locals)),
         parser::Expression::Call { name, .. } =>
             matches!(name.as_str(),
-                "input" | "env.get" | "stdin.read" | "numbertostring" | "numbertohexstring"
+                "input" | "env.get" | "stdin.read" | "numbertostring" | "numbertohexstring" | "file.list" | "getkey" | "file.list" | "getkey"
                 | "random.secure" | "system.info" | "terminal.info" | "cursor.hide"
                 | "cursor.show" | "cls" | "clear" | "warn" | "info" | "listInput")
                 || functions.get(name).is_some_and(|function| function.runtime_kind == Some(FunctionReturnKind::String)),
@@ -7428,6 +7429,7 @@ fn c_runtime_expression_is_array(
     match expression {
         parser::Expression::Array(_) => true,
         parser::Expression::Variable(name) => locals.get(name).is_some_and(|local| local.starts_with("@array:")),
+        parser::Expression::Call { name, .. } => matches!(name.as_str(), "file.list" | "getkey"),
         parser::Expression::MethodCall { receiver, name, .. } if matches!(name.as_str(), "slice" | "append" | "prepend" | "push" | "unshift" | "splice") => c_runtime_expression_is_array(receiver, locals),
         _ => false,
     }
@@ -7835,6 +7837,19 @@ fn c_runtime_expression(
                 Ok(format!("fmod(({left}), ({right}))"))
             } else {
                 Ok(format!("(({left}) {operator} ({right}))"))
+            }
+        }
+        parser::Expression::Call { name, arguments } if name == "getkey" => {
+            if !arguments.is_empty() { return Err("getKey expects no arguments".into()); }
+            Ok("cs_native_call(18, \"\", \"\", \"\")".into())
+        }
+        parser::Expression::Call { name, arguments } if name == "file.list" => {
+            if arguments.len() != 1 { return Err("file.list expects exactly one path".into()); }
+            match &arguments[0] {
+                parser::Expression::String(value) => Ok(format!("cs_native_call(17, {value:?}, \"\", \"\")")),
+                parser::Expression::Variable(variable) if runtime_c_parameter_is_string(parameters, string_parameters, variable) =>
+                    Ok(format!("cs_native_call(17, arg{}, \"\", \"\")", parameters[variable])),
+                expression => Ok(format!("cs_native_file_list_owned({})", c_runtime_expression(expression, parameters, locals, string_parameters, functions)?)),
             }
         }
         parser::Expression::Call { name, arguments } if name == "listInput" => {

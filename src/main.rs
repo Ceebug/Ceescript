@@ -3690,7 +3690,7 @@ fn execute_statements(
                 condition,
                 then_branch,
                 else_branch,
-            } => match evaluate(
+            } => match match evaluate(
                 condition,
                 variables,
                 constants,
@@ -3699,18 +3699,9 @@ fn execute_statements(
                 in_function,
                 return_value,
             )? {
-                Value::Boolean(true) => {
-                    match execute_statements(then_branch, variables, constants, functions, file_actions, in_function, return_value)? {
-                        ExecutionFlow::Continue | ExecutionFlow::RuntimeExit => {}
-                        flow => return Ok(flow),
-                    }
-                }
-                Value::Boolean(false) => {
-                    match execute_statements(else_branch, variables, constants, functions, file_actions, in_function, return_value)? {
-                        ExecutionFlow::Continue => {}
-                        flow => return Ok(flow),
-                    }
-                }
+                Value::Boolean(value) => Value::RuntimeBoolean(RuntimeBooleanSource::Constant(value)),
+                other => other,
+            } {
                 Value::RuntimeBoolean(condition) => {
                     let id = file_actions.len();
                     file_actions.push(CompiledAction::BranchIfFalse { id, condition });

@@ -1747,8 +1747,11 @@ fn runtime_function_body_supported(
                 && expression_returns_boolean(condition, known)
                 && runtime_function_body_supported(body, parameters, locals, string_parameters, known),
         parser::Statement::Expression(parser::Expression::Call { name, arguments }) =>
-            (known.contains_key(name) || matches!(name.as_str(), "stdin.read" | "system.info" | "terminal.info" | "cursor.hide" | "cursor.show" | "cls" | "clear" | "warn" | "info"))
-                && arguments.iter().all(|argument| expression_supported(argument, parameters, locals, string_parameters, known)),
+            (known.contains_key(name) || matches!(name.as_str(),
+                "file.isdir" | "input" | "env.get" | "stdin.read" | "system.info" | "terminal.info"
+                | "cursor.hide" | "cursor.show" | "cls" | "clear" | "warn" | "info"
+                | "numbertostring" | "numbertohexstring" | "stringtonumber" | "hexstringtonumber"
+            )) && arguments.iter().all(|argument| expression_supported(argument, parameters, locals, string_parameters, known)),
         _ => false,
     })
 }

@@ -7027,12 +7027,13 @@ fn c_runtime_expression(
         }
         parser::Expression::Call { name, arguments } if name == "file.isdir" => {
             if arguments.len() != 1 { return Err("file.isDir expects exactly one path".into()); }
-            let path = match &arguments[0] {
-                parser::Expression::String(value) => format!("{value:?}"),
-                parser::Expression::Variable(variable) if string_parameters && parameters.contains_key(variable) => format!("arg{}", parameters[variable]),
-                expression => format!("cs_file_is_dir_owned_path({})", c_runtime_expression(expression, parameters, locals, string_parameters, functions)?),
-            };
-            Ok(format!("cs_file_is_dir({path})"))
+            match &arguments[0] {
+                parser::Expression::String(value) => Ok(format!("cs_file_is_dir({value:?})")),
+                parser::Expression::Variable(variable) if string_parameters && parameters.contains_key(variable) => {
+                    Ok(format!("cs_file_is_dir(arg{})", parameters[variable]))
+                }
+                expression => Ok(format!("cs_file_is_dir_owned_path({})", c_runtime_expression(expression, parameters, locals, string_parameters, functions)?)),
+            }
         }
         parser::Expression::Call { name, arguments } => {
             let args = arguments.iter()

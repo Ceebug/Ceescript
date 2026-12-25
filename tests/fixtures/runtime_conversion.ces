@@ -43,6 +43,11 @@ while counter > 0 {
     counter--;
 }
 
+runtimeArray = [args.get(14), runtimeText, 42, true, null];
+print runtimeArray.length;
+runtimeIndex = stringToNumber(args.get(15));
+print runtimeArray[runtimeIndex];
+
 entries = file.list(runtimeDirectory);
 print entries.length;
 if entries.length > 0 {

@@ -905,16 +905,16 @@ fn runtime_function_shape(statements: &[parser::Statement]) -> String {
                 expression_shape(path, features);
             }
             parser::Expression::Call { name, arguments } => {
-                features.push(format!("call:{name}"));
+                features.push("call".into());
                 for argument in arguments { expression_shape(argument, features); }
             }
             parser::Expression::MethodCall { receiver, name, arguments } => {
-                features.push(format!("method:{name}"));
+                features.push("method".into());
                 expression_shape(receiver, features);
                 for argument in arguments { expression_shape(argument, features); }
             }
             parser::Expression::Property { receiver, name } => {
-                features.push(format!("property:{name}"));
+                features.push("property".into());
                 expression_shape(receiver, features);
             }
             parser::Expression::UnaryMinus(value) => {

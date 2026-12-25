@@ -2069,7 +2069,9 @@ fn runtime_function_return_type_summary(
                 if runtime_parameter_is_string(&function.parameters, &function.runtime_string_parameters, name) { "string" } else { "number" },
             parser::Expression::Variable(name) if locals.contains(name) =>
                 if runtime_local_is_string(locals, name) { "string/array" } else { "number" },
+            parser::Expression::Variable(_) => "unknown-variable",
             parser::Expression::Property { name, .. } if name == "length" => "number",
+            parser::Expression::Property { .. } => "unknown-property",
             parser::Expression::Binary { op, .. } if matches!(op, parser::BinaryOp::Equal | parser::BinaryOp::NotEqual | parser::BinaryOp::Greater | parser::BinaryOp::Less | parser::BinaryOp::GreaterEqual | parser::BinaryOp::LessEqual | parser::BinaryOp::And | parser::BinaryOp::Or) => "boolean",
             parser::Expression::Binary { left, op: parser::BinaryOp::Add, right } =>
                 if kind(left, function, locals, known) == "string" || kind(right, function, locals, known) == "string" { "string" } else { "number" },

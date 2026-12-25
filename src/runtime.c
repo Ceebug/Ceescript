@@ -1415,13 +1415,13 @@ char *cs_array_remove(const char *encoded, int32_t from_start, char **updated) {
 }
 
 char *cs_array_slice(const char *encoded, double start_value, double end_value) {
-    if (encoded == NULL || !isfinite(start_value) || !isfinite(end_value) ||
-        trunc(start_value) != start_value || trunc(end_value) != end_value ||
-        start_value < 0.0 || end_value < 0.0 ||
-        start_value >= (double)SIZE_MAX || end_value >= (double)SIZE_MAX) return NULL;
+    if (encoded == NULL || !isfinite(start_value) || trunc(start_value) != start_value ||
+        start_value < 0.0 || start_value >= (double)SIZE_MAX) return NULL;
+    if (!isnan(end_value) && (!isfinite(end_value) || trunc(end_value) != end_value ||
+        end_value < 0.0 || end_value >= (double)SIZE_MAX)) return NULL;
     size_t count = cs_array_count(encoded);
     size_t start = (size_t)start_value;
-    size_t end = (size_t)end_value;
+    size_t end = isnan(end_value) ? count : (size_t)end_value;
     if (start > count) start = count;
     if (end > count) end = count;
     if (end < start) end = start;

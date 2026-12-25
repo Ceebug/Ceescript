@@ -1335,6 +1335,17 @@ char *cs_utf8_character_at(const char *text, size_t index) {
     if (text == NULL) return NULL;
     return cs_utf8_slice(text, index, index + 1);
 }
+
+char *cs_utf8_character_at_dynamic(const char *text, double index) {
+    if (!isfinite(index) || index < 0.0 || trunc(index) != index || index >= (double)SIZE_MAX) return NULL;
+    return cs_utf8_character_at(text, (size_t)index);
+}
+
+char *cs_utf8_character_at_dynamic_owned(char *text, double index) {
+    char *result = cs_utf8_character_at_dynamic(text, index);
+    free(text);
+    return result;
+}
 char *cs_utf8_substring_dynamic(const char *text, double start_value, double end_value) {
     if (text == NULL || !isfinite(start_value) || !isfinite(end_value) && !isnan(end_value)) return NULL;
     size_t count = cs_utf8_character_count(text);

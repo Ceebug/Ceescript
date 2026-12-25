@@ -34,6 +34,8 @@ if runtimeMode = "append" {
 
 runtimeSleep = stringToNumber(args.get(9));
 time.sleep(runtimeSleep);
+runtimeRandomCount = stringToNumber(args.get(10));
+randomBytes = random.secure(runtimeRandomCount);
 
 counter = stringToNumber(args.get(4));
 while counter > 0 {

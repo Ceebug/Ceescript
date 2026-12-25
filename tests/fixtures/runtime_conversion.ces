@@ -7,7 +7,7 @@ runtimeDestination = args.get(1);
 runtimeMode = args.get(2);
 runtimeDirectory = args.get(3);
 runtimeText = file.read(runtimeSource);
-file.write(runtimeDestination, runtimeText, overwrite);
+file.write(runtimeDestination runtimeText overwrite);
 
 fn decorate value {
     pvar suffix = "!";
@@ -20,9 +20,9 @@ decoratedText = decorate(runtimeText);
 print decoratedText;
 
 if runtimeMode = "append" {
-    file.write(runtimeDestination, decoratedText, append);
+    file.write(runtimeDestination decoratedText append);
 } else {
-    file.write(runtimeDestination, runtimeText, overwrite);
+    file.write(runtimeDestination runtimeText overwrite);
 }
 
 counter = stringToNumber(args.get(4));

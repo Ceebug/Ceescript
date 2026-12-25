@@ -6501,6 +6501,21 @@ let ftell_id = module
     let free_id = module
         .declare_function("free", Linkage::Import, &free_signature)
         .map_err(|e| e.to_string())?;
+    let mut global_string_set_signature = module.make_signature();
+    global_string_set_signature.params.push(AbiParam::new(pointer_type));
+    global_string_set_signature.params.push(AbiParam::new(pointer_type));
+    let global_string_set_id = module.declare_function("cs_global_set_string", Linkage::Import, &global_string_set_signature)
+        .map_err(|e| e.to_string())?;
+    let mut global_number_set_signature = module.make_signature();
+    global_number_set_signature.params.push(AbiParam::new(pointer_type));
+    global_number_set_signature.params.push(AbiParam::new(types::F64));
+    let global_number_set_id = module.declare_function("cs_global_set_number", Linkage::Import, &global_number_set_signature)
+        .map_err(|e| e.to_string())?;
+    let mut global_boolean_set_signature = module.make_signature();
+    global_boolean_set_signature.params.push(AbiParam::new(pointer_type));
+    global_boolean_set_signature.params.push(AbiParam::new(types::I32));
+    let global_boolean_set_id = module.declare_function("cs_global_set_boolean", Linkage::Import, &global_boolean_set_signature)
+        .map_err(|e| e.to_string())?;
 
     let mut sleep_signature = module.make_signature();
     sleep_signature.params.push(AbiParam::new(types::I32));
@@ -6865,6 +6880,12 @@ let ftell_id = module
                     )?;
                     let slot = *runtime_numbers.entry(name.clone()).or_insert_with(|| builder.create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot, 8, 3)));
                     builder.ins().stack_store(pointer_type, value, slot, 0);
+                    if *global {
+                        let global_name = name.strip_prefix("\0fileprivate:").unwrap_or(name);
+                        let name_address = declare_string("global_name", global_name, &mut module, &mut builder)?;
+                        let setter = module.declare_func_in_func(global_number_set_id, builder.func);
+                        builder.ins().call(setter, &[name_address, value]);
+                    }
                     None
                 }
                 CompiledAction::PrintRuntimeNumber { source } => {
@@ -6911,6 +6932,13 @@ let ftell_id = module
                     let zero = builder.ins().iconst(types::I8, 0);
                     let stored = builder.ins().select(value, one, zero);
                     builder.ins().stack_store(pointer_type, stored, slot, 0);
+                    if *global {
+                        let global_name = name.strip_prefix("\0fileprivate:").unwrap_or(name);
+                        let name_address = declare_string("global_name", global_name, &mut module, &mut builder)?;
+                        let setter = module.declare_func_in_func(global_boolean_set_id, builder.func);
+                        let boolean_value = builder.ins().uextend(types::I32, value);
+                        builder.ins().call(setter, &[name_address, boolean_value]);
+                    }
                     let true_address = declare_string("boolean_true", "true", &mut module, &mut builder)?;
                     let false_address = declare_string("boolean_false", "false", &mut module, &mut builder)?;
                     let text_address = builder.ins().select(value, true_address, false_address);
@@ -7111,6 +7139,12 @@ let ftell_id = module
                     )?;
                     let slot = *runtime_strings.entry(name.clone()).or_insert_with(|| builder.create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot, pointer_type.bytes(), pointer_type.bytes().trailing_zeros() as u8)));
                     builder.ins().stack_store(pointer_type, address, slot, 0);
+                    if *global {
+                        let global_name = name.strip_prefix("\0fileprivate:").unwrap_or(name);
+                        let name_address = declare_string("global_name", global_name, &mut module, &mut builder)?;
+                        let setter = module.declare_func_in_func(global_string_set_id, builder.func);
+                        builder.ins().call(setter, &[name_address, address]);
+                    }
                     None
                 }
                 CompiledAction::RaiseError { message } => {

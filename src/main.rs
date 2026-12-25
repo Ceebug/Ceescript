@@ -2055,6 +2055,58 @@ fn infer_runtime_function_kinds(functions: &mut HashMap<String, UserFunction>, s
     }
 }
 
+fn runtime_function_return_type_summary(
+    function: &UserFunction,
+    locals: &HashSet<String>,
+    known: &HashMap<String, FunctionReturnKind>,
+) -> String {
+    fn kind(expression: &parser::Expression, function: &UserFunction, locals: &HashSet<String>, known: &HashMap<String, FunctionReturnKind>) -> &'static str {
+        match expression {
+            parser::Expression::Number(_) | parser::Expression::UnaryMinus(_) => "number",
+            parser::Expression::Boolean(_) => "boolean",
+            parser::Expression::Null | parser::Expression::String(_) | parser::Expression::FileRead(_) | parser::Expression::Array(_) | parser::Expression::Index(_, _) => "string/array",
+            parser::Expression::Variable(name) if function.parameters.contains(name) =>
+                if runtime_parameter_is_string(&function.parameters, &function.runtime_string_parameters, name) { "string" } else { "number" },
+            parser::Expression::Variable(name) if locals.contains(name) =>
+                if runtime_local_is_string(locals, name) { "string/array" } else { "number" },
+            parser::Expression::Property { name, .. } if name == "length" => "number",
+            parser::Expression::Binary { op, .. } if matches!(op, parser::BinaryOp::Equal | parser::BinaryOp::NotEqual | parser::BinaryOp::Greater | parser::BinaryOp::Less | parser::BinaryOp::GreaterEqual | parser::BinaryOp::LessEqual | parser::BinaryOp::And | parser::BinaryOp::Or) => "boolean",
+            parser::Expression::Binary { left, op: parser::BinaryOp::Add, right } =>
+                if kind(left, function, locals, known) == "string" || kind(right, function, locals, known) == "string" { "string" } else { "number" },
+            parser::Expression::Binary { .. } => "number",
+            parser::Expression::MethodCall { name, .. } if matches!(name.as_str(), "contains" | "includes") => "boolean",
+            parser::Expression::MethodCall { name, .. } if matches!(name.as_str(), "length" | "indexof" | "append" | "prepend" | "push" | "unshift") => "number",
+            parser::Expression::MethodCall { .. } => "string",
+            parser::Expression::Call { name, .. } if name == "file.isdir" => "boolean",
+            parser::Expression::Call { name, .. } if matches!(name.as_str(), "stringtonumber" | "hexstringtonumber" | "time.sleep" | "abs" | "round" | "floor" | "ceil" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "sqrt" | "pow") => "number",
+            parser::Expression::Call { name, .. } => match known.get(name) {
+                Some(FunctionReturnKind::Number) => "number",
+                Some(FunctionReturnKind::Boolean) => "boolean",
+                Some(FunctionReturnKind::String) => "string/array",
+                None => "unknown-call",
+            },
+        }
+    }
+    fn visit(statements: &[parser::Statement], function: &UserFunction, locals: &HashSet<String>, known: &HashMap<String, FunctionReturnKind>, output: &mut Vec<&'static str>) {
+        for statement in statements {
+            match statement {
+                parser::Statement::Return(expression) => output.push(kind(expression, function, locals, known)),
+                parser::Statement::If { then_branch, else_branch, .. } => {
+                    visit(then_branch, function, locals, known, output);
+                    visit(else_branch, function, locals, known, output);
+                }
+                parser::Statement::While { body, .. } => visit(body, function, locals, known, output),
+                _ => {}
+            }
+        }
+    }
+    let mut kinds = Vec::new();
+    visit(&function.body, function, locals, known, &mut kinds);
+    kinds.sort_unstable();
+    kinds.dedup();
+    if kinds.is_empty() { "no recognized return expressions".into() } else { kinds.join(", ") }
+}
+
 fn runtime_function_rejection_reason(
     function: &UserFunction,
     functions: &HashMap<String, UserFunction>,
@@ -2079,7 +2131,10 @@ fn runtime_function_rejection_reason(
         return "a private local shadows a function parameter".into();
     }
     if infer_function_return_kind(&function.body, &function.parameters, &locals, &function.runtime_string_parameters, &known).is_none() {
-        return "the function return expressions do not have one supported, consistent return type".into();
+        return format!(
+            "the function return expressions do not have one supported, consistent return type (inferred categories: {})",
+            runtime_function_return_type_summary(function, &locals, &known)
+        );
     }
     if !runtime_function_body_supported(&function.body, &function.parameters, &locals, &function.runtime_string_parameters, &known) {
         return "one or more function body operations are not supported by native lowering".into();

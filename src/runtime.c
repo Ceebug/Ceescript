@@ -878,6 +878,89 @@ static char *cs_duplicate_text(const char *text) {
     return copy;
 }
 
+typedef struct cs_global_value {
+    char *name;
+    int type;
+    char *string_value;
+    double number_value;
+    int32_t boolean_value;
+    struct cs_global_value *next;
+} cs_global_value;
+
+static cs_global_value *cs_global_values = NULL;
+
+static cs_global_value *cs_global_slot(const char *name, int create) {
+    if (name == NULL) return NULL;
+    for (cs_global_value *slot = cs_global_values; slot != NULL; slot = slot->next) {
+        if (strcmp(slot->name, name) == 0) return slot;
+    }
+    if (!create) return NULL;
+    cs_global_value *slot = (cs_global_value *)calloc(1, sizeof(cs_global_value));
+    if (slot == NULL) return NULL;
+    slot->name = cs_duplicate_text(name);
+    if (slot->name == NULL) { free(slot); return NULL; }
+    slot->next = cs_global_values;
+    cs_global_values = slot;
+    return slot;
+}
+
+void cs_global_set_string(const char *name, const char *value) {
+    cs_global_value *slot = cs_global_slot(name, 1);
+    if (slot == NULL) return;
+    char *copy = cs_duplicate_text(value == NULL ? "null" : value);
+    if (copy == NULL) return;
+    free(slot->string_value);
+    slot->string_value = copy;
+    slot->type = 1;
+}
+
+void cs_global_set_number(const char *name, double value) {
+    cs_global_value *slot = cs_global_slot(name, 1);
+    if (slot == NULL) return;
+    free(slot->string_value);
+    slot->string_value = NULL;
+    slot->number_value = value;
+    slot->type = 2;
+}
+
+void cs_global_set_boolean(const char *name, int32_t value) {
+    cs_global_value *slot = cs_global_slot(name, 1);
+    if (slot == NULL) return;
+    free(slot->string_value);
+    slot->string_value = NULL;
+    slot->boolean_value = value != 0;
+    slot->type = 3;
+}
+
+char *cs_global_get_string_owned(const char *name) {
+    cs_global_value *slot = cs_global_slot(name, 0);
+    if (slot == NULL) return cs_duplicate_text("null");
+    if (slot->type == 1) return cs_duplicate_text(slot->string_value == NULL ? "null" : slot->string_value);
+    if (slot->type == 2) {
+        char buffer[64];
+        (void)snprintf(buffer, sizeof(buffer), "%.15g", slot->number_value);
+        return cs_duplicate_text(buffer);
+    }
+    return cs_duplicate_text(slot->boolean_value ? "true" : "false");
+}
+
+double cs_global_get_number(const char *name) {
+    cs_global_value *slot = cs_global_slot(name, 0);
+    if (slot == NULL) return 0.0;
+    if (slot->type == 2) return slot->number_value;
+    if (slot->type == 3) return slot->boolean_value ? 1.0 : 0.0;
+    if (slot->type == 1 && slot->string_value != NULL) return strtod(slot->string_value, NULL);
+    return 0.0;
+}
+
+int32_t cs_global_get_boolean(const char *name) {
+    cs_global_value *slot = cs_global_slot(name, 0);
+    if (slot == NULL) return 0;
+    if (slot->type == 3) return slot->boolean_value;
+    if (slot->type == 2) return slot->number_value != 0.0;
+    return slot->type == 1 && slot->string_value != NULL && slot->string_value[0] != '\\0';
+}
+
 char *cs_boolean_to_string(int32_t value) {
     return cs_duplicate_text(value ? "true" : "false");
 }

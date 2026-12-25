@@ -131,8 +131,10 @@ process.kill(processHandle);
 if args.get(17) = "network" {
     udpSocket = net.udp.open(stringToNumber(args.get(18)));
     net.udp.send(udpSocket, args.get(19), args.get(20), stringToNumber(args.get(21)));
+    udpReceived = net.udp.receive(udpSocket, stringToNumber(args.get(44)));
     tcpSocket = net.tcp.connect(args.get(22), stringToNumber(args.get(23)));
     net.send(tcpSocket, args.get(24));
+    tcpReceived = net.receive(tcpSocket, stringToNumber(args.get(45)));
     net.close(tcpSocket);
 }
 

@@ -1346,60 +1346,52 @@ char *cs_array_build(const char *const *items, size_t count) {
     return result;
 }
 
-char *cs_array_append(const char *encoded, const char *const *items, size_t count) {
-    if (encoded == NULL) return NULL;
-    size_t existing_length = strlen(encoded);
+static char *cs_array_insert(const char *encoded, const char *const *items, size_t count, int32_t prepend) {
+    if (encoded == NULL || (count != 0 && items == NULL)) return NULL;
     size_t existing_count = cs_array_count(encoded);
-    if (existing_length == SIZE_MAX || count > SIZE_MAX - existing_count) return NULL;
-    size_t total = existing_length + 1;
-    for (size_t index = 0; index < count; index++) {
-        if (items == NULL || items[index] == NULL || strchr(items[index], '\x1f') != NULL) return NULL;
-        size_t separator = existing_count + index != 0 ? 1u : 0u;
-        size_t length = strlen(items[index]);
-        if (separator > SIZE_MAX - total || length > SIZE_MAX - total - separator) return NULL;
-        total += separator + length;
+    if (count > SIZE_MAX - existing_count) return NULL;
+    size_t total_count = existing_count + count;
+    char **combined = total_count == 0 ? NULL : (char **)calloc(total_count, sizeof(char *));
+    if (total_count != 0 && combined == NULL) return NULL;
+    size_t owned_start = prepend ? count : 0;
+    size_t output_index = 0;
+    if (prepend) {
+        for (size_t index = 0; index < count; index++) {
+            if (items[index] == NULL) { free(combined); return NULL; }
+            combined[output_index++] = (char *)items[index];
+        }
     }
-    char *result = (char *)malloc(total);
-    if (result == NULL) return NULL;
-    memcpy(result, encoded, existing_length);
-    size_t offset = existing_length;
-    for (size_t index = 0; index < count; index++) {
-        if (existing_count + index != 0) result[offset++] = '\x1f';
-        size_t length = strlen(items[index]);
-        memcpy(result + offset, items[index], length);
-        offset += length;
+    for (size_t index = 0; index < existing_count; index++) {
+        combined[output_index] = cs_array_get(encoded, index);
+        if (combined[output_index] == NULL) {
+            for (size_t cleanup = owned_start; cleanup < output_index; cleanup++) free(combined[cleanup]);
+            free(combined);
+            return NULL;
+        }
+        output_index++;
     }
-    result[offset] = '\0';
+    if (!prepend) {
+        for (size_t index = 0; index < count; index++) {
+            if (items[index] == NULL) {
+                for (size_t cleanup = owned_start; cleanup < output_index; cleanup++) free(combined[cleanup]);
+                free(combined);
+                return NULL;
+            }
+            combined[output_index++] = (char *)items[index];
+        }
+    }
+    char *result = cs_array_build((const char *const *)combined, total_count);
+    for (size_t index = owned_start; index < owned_start + existing_count; index++) free(combined[index]);
+    free(combined);
     return result;
 }
 
+char *cs_array_append(const char *encoded, const char *const *items, size_t count) {
+    return cs_array_insert(encoded, items, count, 0);
+}
+
 char *cs_array_prepend(const char *encoded, const char *const *items, size_t count) {
-    if (encoded == NULL) return NULL;
-    size_t existing_length = strlen(encoded);
-    size_t existing_count = cs_array_count(encoded);
-    if (existing_length == SIZE_MAX || count > SIZE_MAX - existing_count) return NULL;
-    size_t total = existing_length + 1;
-    for (size_t index = 0; index < count; index++) {
-        if (items == NULL || items[index] == NULL || strchr(items[index], '\x1f') != NULL) return NULL;
-        size_t separator = index + existing_count != 0 ? 1u : 0u;
-        size_t length = strlen(items[index]);
-        if (separator > SIZE_MAX - total || length > SIZE_MAX - total - separator) return NULL;
-        total += separator + length;
-    }
-    char *result = (char *)malloc(total);
-    if (result == NULL) return NULL;
-    size_t offset = 0;
-    for (size_t index = 0; index < count; index++) {
-        if (index != 0) result[offset++] = '\x1f';
-        size_t length = strlen(items[index]);
-        memcpy(result + offset, items[index], length);
-        offset += length;
-    }
-    if (count != 0 && existing_count != 0) result[offset++] = '\x1f';
-    memcpy(result + offset, encoded, existing_length);
-    offset += existing_length;
-    result[offset] = '\0';
-    return result;
+    return cs_array_insert(encoded, items, count, 1);
 }
 
 char *cs_array_remove(const char *encoded, int32_t from_start, char **updated) {

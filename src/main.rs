@@ -6740,7 +6740,7 @@ fn c_runtime_statements(
                 let target = parameters.get(name).map(|index| format!("arg{index}"))
                     .or_else(|| locals.get(name).cloned())
                     .ok_or_else(|| format!("Unsupported runtime-native compound assignment target '{name}'"))?;
-                let value = c_runtime_expression(value, parameters, locals, functions)?;
+                let value = c_runtime_expression(value, parameters, locals, string_parameters, functions)?;
                 match op {
                     parser::BinaryOp::Add => output.push_str(&format!("{pad}{target} += ({value});\n")),
                     parser::BinaryOp::Subtract => output.push_str(&format!("{pad}{target} -= ({value});\n")),
@@ -6813,7 +6813,7 @@ fn generate_runtime_function_source(program: &parser::Program) -> Result<String,
             .map(|(index, local)| (local.clone(), format!("local{index}")))
             .collect::<HashMap<_, _>>();
         let parameter_list = (0..function.parameters.len())
-            .map(|index| format!("double arg{index}"))
+            .map(|index| if function.runtime_string_parameters { format!("const char *arg{index}") } else { format!("double arg{index}") })
             .collect::<Vec<_>>()
             .join(", ");
         let initial = match function.runtime_kind.unwrap() { FunctionReturnKind::Boolean => "0", FunctionReturnKind::Number => "0.0", FunctionReturnKind::String => "NULL" };

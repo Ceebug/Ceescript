@@ -123,6 +123,10 @@ serialWriteResult = serial.write(args.get(37), stringToNumber(args.get(38)), arg
 bluetoothScanResult = bluetooth.scan();
 signalResult = signal.wait(args.get(40));
 bluetoothPairResult = bluetooth.pair(args.get(41));
+processHandle = process.start(args.get(42), args.get(43));
+processResult = process.wait(processHandle);
+process.kill(processHandle);
+
 
 if args.get(17) = "network" {
     udpSocket = net.udp.open(stringToNumber(args.get(18)));

@@ -1306,7 +1306,7 @@ fn runtime_function_body_supported(
     fn expression_supported(expression: &parser::Expression, parameters: &[String], locals: &HashSet<String>, known: &HashMap<String, FunctionReturnKind>) -> bool {
         match expression {
             parser::Expression::Number(_) | parser::Expression::Boolean(_) => true,
-            parser::Expression::String(value) => value.is_ascii(),
+            parser::Expression::String(value) => value.is_ascii() && !value.chars().any(|character| character.is_ascii_control()),
             parser::Expression::Variable(name) => parameters.contains(name) || locals.contains(name),
             parser::Expression::UnaryMinus(value) => expression_supported(value, parameters, locals, known),
             parser::Expression::Binary { left, right, .. } => !contains_string_expression(left, known) && !contains_string_expression(right, known) && expression_supported(left, parameters, locals, known) && expression_supported(right, parameters, locals, known),
@@ -6516,7 +6516,7 @@ fn c_runtime_expression(
 ) -> Result<String, String> {
     match expression {
         parser::Expression::Number(value) if value.is_finite() => Ok(format!("{value:?}")),
-        parser::Expression::String(value) if value.is_ascii() => Ok(format!("cs_duplicate_text({value:?})")),
+        parser::Expression::String(value) if value.is_ascii() && !value.chars().any(|character| character.is_ascii_control()) => Ok(format!("cs_duplicate_text({value:?})")),
         parser::Expression::Boolean(value) => Ok(if *value { "1".into() } else { "0".into() }),
         parser::Expression::Variable(name) => parameters.get(name)
             .map(|index| format!("arg{index}"))

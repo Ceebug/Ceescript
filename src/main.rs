@@ -992,6 +992,7 @@ enum CompiledAction {
     ArrayRemove { array_variable: String, result_variable: String, from_start: bool },
     ArraySplice { array_variable: String, result_variable: String, start: RuntimeNumberOperand, delete_count: RuntimeNumberOperand, inserted: Vec<StringOperand> },
     PrintRuntimeNumber { source: RuntimeNumberSource },
+    ExitRuntime { code: RuntimeNumberSource },
     BranchIfFalse {
         id: usize,
         condition: RuntimeBooleanSource,
@@ -2525,6 +2526,7 @@ enum ExecutionFlow {
     Continue,
     Exit(i32),
     ExitApp(i32),
+    RuntimeExit,
     FunctionExit,
     Break,
     ContinueLoop,
@@ -3371,47 +3373,48 @@ fn execute_statements(
                 ACTIVE_LOOP_IDS.with(|ids| { ids.borrow_mut().pop(); });
                 file_actions.push(CompiledAction::LoopEnd { id });
                 match flow? {
-                    ExecutionFlow::Continue => {}
+                    ExecutionFlow::Continue | ExecutionFlow::RuntimeExit => {}
                     flow @ (ExecutionFlow::Exit(_) | ExecutionFlow::ExitApp(_) | ExecutionFlow::FunctionExit) => return Ok(flow),
                     ExecutionFlow::Break | ExecutionFlow::ContinueLoop => return Err("Internal loop control flow was not lowered".into()),
                 }
             }
             parser::Statement::ExitApp(expression) => {
-                let code = match evaluate(expression, variables, constants, functions, file_actions, in_function, return_value)? {
-                    Value::Number(code) if code.fract() == 0.0 && code >= i32::MIN as f64 && code <= i32::MAX as f64 => code as i32,
+                let value = evaluate(expression, variables, constants, functions, file_actions, in_function, return_value)?;
+                let runtime_context = in_function
+                    || RUNTIME_BRANCH_DEPTH.with(|depth| depth.get() > 1)
+                    || ACTIVE_LOOP_IDS.with(|ids| !ids.borrow().is_empty());
+                let code = match value {
+                    Value::Number(code) if code.fract() == 0.0 && code >= i32::MIN as f64 && code <= i32::MAX as f64 => RuntimeNumberSource::Constant(code),
+                    Value::RuntimeNumber(code) => code,
                     Value::Number(_) => return Err("Exit code must be a whole number within the 32-bit range".into()),
                     _ => return Err("Exit code must be a number".into()),
                 };
-                if in_function { return Ok(ExecutionFlow::ExitApp(code)); }
-                return Ok(ExecutionFlow::Exit(code));
+                if runtime_context || !matches!(code, RuntimeNumberSource::Constant(_)) {
+                    file_actions.push(CompiledAction::ExitRuntime { code });
+                    return Ok(ExecutionFlow::RuntimeExit);
+                }
+                let RuntimeNumberSource::Constant(code) = code else { unreachable!() };
+                return Ok(ExecutionFlow::Exit(code as i32));
             }
             parser::Statement::Exit(expression) => {
                 if in_function {
                     return Ok(ExecutionFlow::FunctionExit);
                 }
-                match evaluate(
-                    expression,
-                    variables,
-                    constants,
-                    functions,
-                    file_actions,
-                    in_function,
-                    return_value,
-                )? {
-                    Value::Number(code)
-                        if code.fract() == 0.0
-                            && code >= i32::MIN as f64
-                            && code <= i32::MAX as f64 =>
-                    {
-                        return Ok(ExecutionFlow::Exit(code as i32));
-                    }
-                    Value::Number(_) => {
-                        return Err(
-                            "Exit code must be a whole number within the 32-bit range".into()
-                        );
-                    }
+                let value = evaluate(expression, variables, constants, functions, file_actions, in_function, return_value)?;
+                let runtime_context = RUNTIME_BRANCH_DEPTH.with(|depth| depth.get() > 1)
+                    || ACTIVE_LOOP_IDS.with(|ids| !ids.borrow().is_empty());
+                let code = match value {
+                    Value::Number(code) if code.fract() == 0.0 && code >= i32::MIN as f64 && code <= i32::MAX as f64 => RuntimeNumberSource::Constant(code),
+                    Value::RuntimeNumber(code) => code,
+                    Value::Number(_) => return Err("Exit code must be a whole number within the 32-bit range".into()),
                     _ => return Err("Exit code must be a number".into()),
+                };
+                if runtime_context || !matches!(code, RuntimeNumberSource::Constant(_)) {
+                    file_actions.push(CompiledAction::ExitRuntime { code });
+                    return Ok(ExecutionFlow::RuntimeExit);
                 }
+                let RuntimeNumberSource::Constant(code) = code else { unreachable!() };
+                return Ok(ExecutionFlow::Exit(code as i32));
             }
             parser::Statement::If {
                 condition,
@@ -5091,7 +5094,7 @@ let ftell_id = module
                 false,
                 &mut top_level_return,
             )? {
-                ExecutionFlow::Continue => 0,
+                ExecutionFlow::Continue | ExecutionFlow::RuntimeExit => 0,
                 ExecutionFlow::Exit(code) | ExecutionFlow::ExitApp(code) => code,
                 ExecutionFlow::FunctionExit => {
                     return Err("Function control flow escaped its function".into());

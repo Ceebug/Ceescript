@@ -2336,7 +2336,7 @@ fn runtime_function_body_supported(
     fn numeric_expression_supported(expression: &parser::Expression, parameters: &[String], locals: &HashSet<String>, string_parameters: &[bool], known: &HashMap<String, FunctionReturnKind>) -> bool {
         match expression {
             parser::Expression::Number(_) => true,
-            parser::Expression::Variable(name) => (locals.contains(name) && !runtime_local_is_string(locals, name))
+            parser::Expression::Variable(name) => (locals.contains(name) && !runtime_local_is_string(locals, name) && !runtime_local_is_boolean(locals, name))
                 || (parameters.contains(name) && !runtime_parameter_is_string(parameters, string_parameters, name)),
             parser::Expression::UnaryMinus(value) => numeric_expression_supported(value, parameters, locals, string_parameters, known),
             parser::Expression::Binary { left, op, right } if matches!(op,
@@ -2540,6 +2540,8 @@ fn runtime_function_body_supported(
             !constant && (parameters.contains(name) || locals.contains(name))
                 && if runtime_parameter_is_string(parameters, string_parameters, name) || runtime_local_is_string(locals, name) {
                     printable_string_expression(value, parameters, locals, string_parameters, known)
+                } else if runtime_local_is_boolean(locals, name) {
+                    expression_returns_boolean(value, known) && expression_supported(value, parameters, locals, string_parameters, known)
                 } else {
                     !contains_string_expression(value, known)
                         && !expression_returns_boolean(value, known)

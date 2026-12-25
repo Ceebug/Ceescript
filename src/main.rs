@@ -1948,7 +1948,7 @@ fn evaluate(
 
             let mut saved_private_slots = Vec::new();
             for (key, value) in &previous_private_variables {
-                if matches!(value, Value::RuntimeString(_) | Value::RuntimeArray(_) | Value::RuntimeNumber(_) | Value::RuntimeBoolean(_)) {
+                if matches!(value, Value::RuntimeString(_) | Value::RuntimeNumber(_) | Value::RuntimeBoolean(_)) {
                     let temporary = format!("\0function_frame:{frame_id}:private:{key}");
                     store_runtime_value((*value).clone(), &temporary, file_actions)?;
                     saved_private_slots.push((key.clone(), temporary, (*value).clone()));
@@ -1974,7 +1974,7 @@ fn evaluate(
 
                 let argument = values.get(index).cloned().unwrap_or(Value::Null);
                 let parameter_value = match argument {
-                    Value::String(_) | Value::RuntimeString(_) | Value::Array(_) | Value::RuntimeArray(_)
+                    Value::String(_) | Value::RuntimeString(_)
                     | Value::Number(_) | Value::RuntimeNumber(_)
                     | Value::Boolean(_) | Value::RuntimeBoolean(_) => {
                         store_runtime_value(argument, parameter, file_actions)?
@@ -2000,7 +2000,7 @@ fn evaluate(
 
             // Materialize a runtime return value before restoring the caller's slots.
             let function_return = match function_return {
-                Some(value @ (Value::RuntimeString(_) | Value::RuntimeArray(_) | Value::Array(_) | Value::RuntimeNumber(_) | Value::RuntimeBoolean(_))) => {
+                Some(value @ (Value::RuntimeString(_) | Value::RuntimeNumber(_) | Value::RuntimeBoolean(_))) => {
                     let return_slot = format!("\0function_frame:{frame_id}:return");
                     Some(store_runtime_value(value, &return_slot, file_actions)?)
                 }
@@ -2019,7 +2019,6 @@ fn evaluate(
             for (key, temporary, original) in saved_private_slots {
                 let restored = match original {
                     Value::RuntimeString(_) => Value::RuntimeString(RuntimeStringSource::Variable(temporary)),
-                    Value::RuntimeArray(_) | Value::Array(_) => Value::RuntimeArray(RuntimeStringSource::Variable(temporary)),
                     Value::RuntimeNumber(_) => Value::RuntimeNumber(RuntimeNumberSource::Variable(temporary)),
                     Value::RuntimeBoolean(_) => Value::RuntimeBoolean(RuntimeBooleanSource::Variable(temporary)),
                     _ => unreachable!(),
@@ -2360,17 +2359,8 @@ fn store_runtime_value(
             file_actions.push(CompiledAction::LoadRuntimeBoolean { name: name.to_owned(), source });
             Ok(Value::RuntimeBoolean(RuntimeBooleanSource::Variable(name.to_owned())))
         }
-        Value::Array(values) => {
-            let json = value_to_runtime_json(&Value::Array(values))?;
-            file_actions.push(CompiledAction::LoadRuntimeString { name: name.to_owned(), source: RuntimeStringSource::Literal(json) });
-            Ok(Value::RuntimeArray(RuntimeStringSource::Variable(name.to_owned())))
-        }
-        Value::RuntimeArray(source) => {
-            file_actions.push(CompiledAction::LoadRuntimeString { name: name.to_owned(), source });
-            Ok(Value::RuntimeArray(RuntimeStringSource::Variable(name.to_owned())))
-        }
         Value::Null => Ok(Value::Null),
-        Value::ProcessHandle(_) | Value::NetworkHandle(_) => {
+        Value::Array(_) | Value::RuntimeArray(_) | Value::ProcessHandle(_) | Value::NetworkHandle(_) => {
             Err("This value type cannot yet be returned from a runtime-dependent branch".into())
         }
     }

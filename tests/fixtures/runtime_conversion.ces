@@ -20,9 +20,11 @@ print decoratedText;
 warnResult = warn(runtimeText);
 infoResult = info(runtimeText);
 replacementResult = rpls(runtimeText);
+env.set(runtimeEnvironmentName runtimeText);
 inputResult = input(runtimePrompt);
 environmentResult = env.get(runtimeEnvironmentName);
 print environmentResult;
+env.remove(runtimeEnvironmentName);
 
 if runtimeMode = "append" {
     file.write(runtimeDestination decoratedText append);

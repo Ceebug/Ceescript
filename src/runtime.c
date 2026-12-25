@@ -891,6 +891,44 @@ char *cs_string_concat(const char *left, const char *right) {
     return result;
 }
 
+char *cs_string_concat_owned(char *left, char *right) {
+    char *result = cs_string_concat(left, right);
+    free(left);
+    free(right);
+    return result;
+}
+
+char *cs_string_concat_left_owned(char *left, const char *right) {
+    char *result = cs_string_concat(left, right);
+    free(left);
+    return result;
+}
+
+char *cs_string_concat_right_owned(const char *left, char *right) {
+    char *result = cs_string_concat(left, right);
+    free(right);
+    return result;
+}
+
+int32_t cs_string_compare_owned(char *left, char *right) {
+    int32_t result = strcmp(left == NULL ? "" : left, right == NULL ? "" : right);
+    free(left);
+    free(right);
+    return result;
+}
+
+int32_t cs_string_compare_left_owned(char *left, const char *right) {
+    int32_t result = strcmp(left == NULL ? "" : left, right == NULL ? "" : right);
+    free(left);
+    return result;
+}
+
+int32_t cs_string_compare_right_owned(const char *left, char *right) {
+    int32_t result = strcmp(left == NULL ? "" : left, right == NULL ? "" : right);
+    free(right);
+    return result;
+}
+
 #ifndef _WIN32
 static speed_t cs_serial_speed(unsigned int baud) {
     switch (baud) {

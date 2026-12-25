@@ -2274,9 +2274,10 @@ fn runtime_function_rejection_reason(
     for (global, kind) in &function.runtime_global_types {
         known.entry(global.clone()).or_insert(*kind);
     }
-    let array_returns = functions.iter()
+    let mut array_returns = functions.iter()
         .filter_map(|(name, function)| function.runtime_array_return.then_some(name.clone()))
         .collect::<HashSet<_>>();
+    array_returns.extend(function.runtime_global_arrays.iter().cloned());
     let mut locals = collect_runtime_private_names(&function.body);
     for local in collect_runtime_string_private_names(&function.body, &function.parameters, &function.runtime_string_parameters, &known) {
         locals.insert(format!("@string:{local}"));

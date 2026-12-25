@@ -2943,30 +2943,14 @@ fn execute_statements(
                     return Err(format!("Cannot reassign private constant '{name}'"));
                 }
                 let mut value = evaluate(value, variables, constants, functions, file_actions, in_function, return_value)?;
-                if RUNTIME_BRANCH_DEPTH.with(|depth| depth.get() > 0) {
-                    value = match value {
-                        Value::String(_) | Value::RuntimeString(_)
+                if matches!(
+                    &value,
+                    Value::String(_) | Value::RuntimeString(_)
                         | Value::Number(_) | Value::RuntimeNumber(_)
-                        | Value::Boolean(_) | Value::RuntimeBoolean(_) => {
-                            store_runtime_value(value, &key, file_actions)?
-                        }
-                        Value::Array(values) => {
-                            let json = value_to_runtime_array_encoding(&Value::Array(values.clone()))?;
-                            file_actions.push(CompiledAction::LoadRuntimeString {
-                                name: key.clone(),
-                                source: RuntimeStringSource::Literal(json),
-                            });
-                            Value::RuntimeArray(RuntimeStringSource::Variable(key.clone()))
-                        }
-                        Value::RuntimeArray(source) => {
-                            file_actions.push(CompiledAction::LoadRuntimeString {
-                                name: key.clone(),
-                                source,
-                            });
-                            Value::RuntimeArray(RuntimeStringSource::Variable(key.clone()))
-                        }
-                        other => other,
-                    };
+                        | Value::Boolean(_) | Value::RuntimeBoolean(_)
+                        | Value::Array(_) | Value::RuntimeArray(_)
+                ) {
+                    value = store_runtime_value(value, &key, file_actions)?;
                 }
                 variables.insert(key, value);
             }
@@ -3175,55 +3159,14 @@ fn execute_statements(
                         return_value,
                     )?
                 };
-                if RUNTIME_BRANCH_DEPTH.with(|depth| depth.get() > 0) && !*constant {
-                    value = match value {
-                        Value::String(value) => {
-                            file_actions.push(CompiledAction::LoadRuntimeString {
-                                name: target.clone(),
-                                source: RuntimeStringSource::Literal(value),
-                            });
-                            Value::RuntimeString(RuntimeStringSource::Variable(target.clone()))
-                        }
-                        Value::Number(value) => {
-                            file_actions.push(CompiledAction::LoadRuntimeNumber {
-                                name: target.clone(),
-                                source: RuntimeNumberSource::Constant(value),
-                            });
-                            Value::RuntimeNumber(RuntimeNumberSource::Variable(target.clone()))
-                        }
-                        Value::Boolean(value) => {
-                            file_actions.push(CompiledAction::LoadRuntimeBoolean {
-                                name: target.clone(),
-                                source: RuntimeBooleanSource::Constant(value),
-                            });
-                            Value::RuntimeBoolean(RuntimeBooleanSource::Variable(target.clone()))
-                        }
-                        Value::Array(values) => {
-                            let json = value_to_runtime_array_encoding(&Value::Array(values.clone()))?;
-                            file_actions.push(CompiledAction::LoadRuntimeString {
-                                name: target.clone(),
-                                source: RuntimeStringSource::Literal(json),
-                            });
-                            Value::RuntimeArray(RuntimeStringSource::Variable(target.clone()))
-                        }
-                        other => other,
-                    };
-                }
-                if let Value::RuntimeArray(source) = value {
-                    file_actions.push(CompiledAction::LoadRuntimeString { name: target.clone(), source });
-                    value = Value::RuntimeArray(RuntimeStringSource::Variable(target.clone()));
-                }
-                if let Value::RuntimeString(source) = value {
-                    file_actions.push(CompiledAction::LoadRuntimeString { name: target.clone(), source });
-                    value = Value::RuntimeString(RuntimeStringSource::Variable(target.clone()));
-                }
-                if let Value::RuntimeNumber(source) = value {
-                    file_actions.push(CompiledAction::LoadRuntimeNumber { name: target.clone(), source });
-                    value = Value::RuntimeNumber(RuntimeNumberSource::Variable(target.clone()));
-                }
-                if let Value::RuntimeBoolean(source) = value {
-                    file_actions.push(CompiledAction::LoadRuntimeBoolean { name: target.clone(), source });
-                    value = Value::RuntimeBoolean(RuntimeBooleanSource::Variable(target.clone()));
+                if matches!(
+                    &value,
+                    Value::String(_) | Value::RuntimeString(_)
+                        | Value::Number(_) | Value::RuntimeNumber(_)
+                        | Value::Boolean(_) | Value::RuntimeBoolean(_)
+                        | Value::Array(_) | Value::RuntimeArray(_)
+                ) {
+                    value = store_runtime_value(value, target, file_actions)?;
                 }
                 variables.insert(target.clone(), value);
                 if *constant {

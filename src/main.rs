@@ -3944,6 +3944,76 @@ enum ExecutionFlow {
     ContinueLoop,
 }
 
+fn expression_references_variable(expression: &parser::Expression, target: &str) -> bool {
+    match expression {
+        parser::Expression::Variable(name) => name == target,
+        parser::Expression::Array(items) => items.iter().any(|item| expression_references_variable(item, target)),
+        parser::Expression::Index(array, index) => expression_references_variable(array, target)
+            || expression_references_variable(index, target),
+        parser::Expression::FileRead(path) => expression_references_variable(path, target),
+        parser::Expression::Call { arguments, .. } => arguments.iter().any(|item| expression_references_variable(item, target)),
+        parser::Expression::MethodCall { receiver, arguments, .. } =>
+            expression_references_variable(receiver, target)
+                || arguments.iter().any(|item| expression_references_variable(item, target)),
+        parser::Expression::Property { receiver, .. } => expression_references_variable(receiver, target),
+        parser::Expression::UnaryMinus(value) => expression_references_variable(value, target),
+        parser::Expression::Binary { left, right, .. } =>
+            expression_references_variable(left, target) || expression_references_variable(right, target),
+        parser::Expression::Number(_) | parser::Expression::Boolean(_) |
+        parser::Expression::Null | parser::Expression::String(_) => false,
+    }
+}
+
+// A variable first assigned in the loop body does not need a value loaded
+// before the loop. Only skip the pre-loop initialization when the first
+// possible use is a plain assignment that does not read the old value.
+fn loop_initializes_before_read(target: &str, statements: &[parser::Statement]) -> bool {
+    for statement in statements {
+        match statement {
+            parser::Statement::Assign { name, value, .. } |
+            parser::Statement::PrivateAssign { name, value } if name == target =>
+                return !expression_references_variable(value, target),
+            parser::Statement::Increment { name, .. } |
+            parser::Statement::CompoundAssign { name, .. } if name == target => return false,
+            parser::Statement::If { condition, then_branch, else_branch } => {
+                if expression_references_variable(condition, target) { return false; }
+                return loop_initializes_before_read(target, then_branch)
+                    && loop_initializes_before_read(target, else_branch);
+            }
+            parser::Statement::While { condition, body } => {
+                if expression_references_variable(condition, target) { return false; }
+                if body.iter().any(|item| match item {
+                    parser::Statement::Print(value) | parser::Statement::Expression(value) |
+                    parser::Statement::Return(value) | parser::Statement::Exit(value) |
+                    parser::Statement::ExitApp(value) => expression_references_variable(value, target),
+                    _ => false,
+                }) { return false; }
+            }
+            parser::Statement::Print(value) | parser::Statement::Expression(value) |
+            parser::Statement::Return(value) | parser::Statement::Exit(value) |
+            parser::Statement::ExitApp(value) => {
+                if expression_references_variable(value, target) { return false; }
+            }
+            parser::Statement::FileWrite { path, contents, .. } => {
+                if expression_references_variable(path, target) || expression_references_variable(contents, target) { return false; }
+            }
+            parser::Statement::FileCreate(path) | parser::Statement::FileDelete(path) => {
+                if expression_references_variable(path, target) { return false; }
+            }
+            parser::Statement::FileRename { source, destination } => {
+                if expression_references_variable(source, target) || expression_references_variable(destination, target) { return false; }
+            }
+            parser::Statement::Assign { value, .. } | parser::Statement::PrivateAssign { value, .. } => {
+                if expression_references_variable(value, target) { return false; }
+            }
+            parser::Statement::Function { .. } | parser::Statement::FunctionAlias { .. } |
+            parser::Statement::Break | parser::Statement::Continue |
+            parser::Statement::Increment { .. } | parser::Statement::CompoundAssign { .. } => {}
+        }
+    }
+    false
+}
+
 fn collect_loop_mutations(statements: &[parser::Statement], names: &mut HashSet<String>) {
     for statement in statements {
         match statement {
@@ -4770,8 +4840,11 @@ fn execute_statements(
                     let private_key = format!("\0private:{name}");
                     let file_private_key = format!("\0fileprivate:{name}");
                     let target = if variables.contains_key(&private_key) { private_key } else if variables.contains_key(&file_private_key) { file_private_key } else { name.clone() };
-                    let current = variables.get(&target).cloned()
-                        .ok_or_else(|| format!("Loop variable '{name}' must be initialized before the loop"))?;
+                    let current = match variables.get(&target).cloned() {
+                        Some(value) => value,
+                        None if loop_initializes_before_read(&name, body) => continue,
+                        None => return Err(format!("Loop variable '{name}' must be initialized before the loop")),
+                    };
                     match current {
                         Value::Number(value) => {
                             file_actions.push(CompiledAction::LoadRuntimeNumber { name: target.clone(), source: RuntimeNumberSource::Constant(value), global: !in_function });

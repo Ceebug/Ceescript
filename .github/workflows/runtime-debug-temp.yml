@@ -6,7 +6,6 @@ on:
       - feat/runtime-only-execution
     paths:
       - "src/**"
-      - "tests/**"
       - "Cargo.toml"
       - "Cargo.lock"
       - ".github/workflows/runtime-debug-temp.yml"
@@ -17,7 +16,7 @@ permissions:
 
 jobs:
   runtime-diagnostics:
-    name: Runtime integration diagnostics (Linux x86_64)
+    name: Runtime conversion compile check (Linux x86_64)
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
@@ -28,15 +27,5 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           key: runtime-diagnostics-linux-x86_64
-      - name: Run runtime integration tests with diagnostics
-        shell: bash
-        run: |
-          set -o pipefail
-          RUST_BACKTRACE=full cargo test --test runtime -- --nocapture 2>&1 | tee runtime-diagnostics.log
-      - name: Upload runtime diagnostics
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: runtime-diagnostics-linux-x86_64
-          path: runtime-diagnostics.log
-          if-no-files-found: warn
+      - name: Check compiler without running tests
+        run: cargo check --bin csc

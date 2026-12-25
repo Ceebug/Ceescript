@@ -2170,6 +2170,11 @@ fn infer_runtime_function_kinds(functions: &mut HashMap<String, UserFunction>, s
         for (name, function) in functions.iter() {
             if inferred.contains_key(name) { continue; }
             let mut locals = collect_runtime_private_names(&function.body);
+            for (index, parameter) in function.parameters.iter().enumerate() {
+                if function.runtime_array_parameters.get(index).copied().unwrap_or(false) {
+                    locals.insert(format!("@array:{parameter}"));
+                }
+            }
             for local in collect_runtime_string_private_names(&function.body, &function.parameters, &function.runtime_string_parameters, &snapshot) {
                 locals.insert(format!("@string:{local}"));
             }
@@ -2189,6 +2194,11 @@ fn infer_runtime_function_kinds(functions: &mut HashMap<String, UserFunction>, s
         let mut rejected = Vec::new();
         for (name, function) in functions.iter() {
             let mut locals = collect_runtime_private_names(&function.body);
+            for (index, parameter) in function.parameters.iter().enumerate() {
+                if function.runtime_array_parameters.get(index).copied().unwrap_or(false) {
+                    locals.insert(format!("@array:{parameter}"));
+                }
+            }
             for local in collect_runtime_string_private_names(&function.body, &function.parameters, &function.runtime_string_parameters, &inferred) {
                 locals.insert(format!("@string:{local}"));
             }
@@ -2316,7 +2326,7 @@ fn infer_function_return_kind(
             parser::Expression::Number(_) | parser::Expression::UnaryMinus(_) => Some(FunctionReturnKind::Number),
             parser::Expression::Boolean(_) => Some(FunctionReturnKind::Boolean),
             parser::Expression::Null | parser::Expression::String(_) | parser::Expression::FileRead(_) | parser::Expression::Array(_) | parser::Expression::Index(_, _) => Some(FunctionReturnKind::String),
-            parser::Expression::Variable(name) if parameters.contains(name) => Some(if runtime_parameter_is_string(parameters, string_parameters, name) { FunctionReturnKind::String } else { FunctionReturnKind::Number }),
+            parser::Expression::Variable(name) if parameters.contains(name) => Some(if runtime_parameter_is_string(parameters, string_parameters, name) || runtime_local_is_array(locals, name) { FunctionReturnKind::String } else { FunctionReturnKind::Number }),
             parser::Expression::Variable(name) if locals.contains(name) => Some(if runtime_local_is_boolean(locals, name) { FunctionReturnKind::Boolean } else if runtime_local_is_string(locals, name) { FunctionReturnKind::String } else { FunctionReturnKind::Number }),
             parser::Expression::Property { name, .. } if name == "length" => Some(FunctionReturnKind::Number),
             parser::Expression::Binary { left, op, right } => match op {
@@ -2402,8 +2412,8 @@ fn runtime_function_body_supported(
     fn numeric_expression_supported(expression: &parser::Expression, parameters: &[String], locals: &HashSet<String>, string_parameters: &[bool], known: &HashMap<String, FunctionReturnKind>) -> bool {
         match expression {
             parser::Expression::Number(_) => true,
-            parser::Expression::Variable(name) => (locals.contains(name) && !runtime_local_is_string(locals, name) && !runtime_local_is_boolean(locals, name))
-                || (parameters.contains(name) && !runtime_parameter_is_string(parameters, string_parameters, name)),
+            parser::Expression::Variable(name) => (locals.contains(name) && !runtime_local_is_string(locals, name) && !runtime_local_is_boolean(locals, name) && !runtime_local_is_array(locals, name))
+                || (parameters.contains(name) && !runtime_parameter_is_string(parameters, string_parameters, name) && !runtime_local_is_array(locals, name)),
             parser::Expression::UnaryMinus(value) => numeric_expression_supported(value, parameters, locals, string_parameters, known),
             parser::Expression::Binary { left, op, right } if matches!(op,
                 parser::BinaryOp::Add | parser::BinaryOp::Subtract | parser::BinaryOp::Multiply
@@ -2438,7 +2448,8 @@ fn runtime_function_body_supported(
                 && numeric_expression_supported(index, parameters, locals, string_parameters, known),
             parser::Expression::FileRead(path) => printable_string_expression(path, parameters, locals, string_parameters, known),
             parser::Expression::Variable(name) => runtime_parameter_is_string(parameters, string_parameters, name)
-                || runtime_local_is_string(locals, name),
+                || runtime_local_is_string(locals, name)
+                || runtime_local_is_array(locals, name),
             parser::Expression::Binary { left, op: parser::BinaryOp::Add, right } =>
                 (printable_string_expression(left, parameters, locals, string_parameters, known)
                     || printable_string_expression(right, parameters, locals, string_parameters, known))

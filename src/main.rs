@@ -1615,7 +1615,7 @@ fn infer_runtime_function_kinds(functions: &mut HashMap<String, UserFunction>, s
         for (name, function) in functions.iter() {
             let locals = collect_runtime_private_names(&function.body);
             let shadows_parameter = locals.iter().any(|local| function.parameters.contains(local));
-            if inferred.contains_key(name) && (!function.runtime_parameters_known || shadows_parameter || !runtime_function_body_supported(&function.body, &function.parameters, &locals, &&function.runtime_string_parameters, &inferred)) {
+            if inferred.contains_key(name) && (!function.runtime_parameters_known || shadows_parameter || !runtime_function_body_supported(&function.body, &function.parameters, &locals, &&&function.runtime_string_parameters, &inferred)) {
                 rejected.push(name.clone());
             }
         }
@@ -1640,7 +1640,7 @@ fn infer_function_return_kind(
             parser::Expression::Number(_) | parser::Expression::UnaryMinus(_) => Some(FunctionReturnKind::Number),
             parser::Expression::Boolean(_) => Some(FunctionReturnKind::Boolean),
             parser::Expression::String(_) | parser::Expression::FileRead(_) => Some(FunctionReturnKind::String),
-            parser::Expression::Variable(name) if parameters.contains(name) => Some(if string_parameters { FunctionReturnKind::String } else { FunctionReturnKind::Number }),
+            parser::Expression::Variable(name) if parameters.contains(name) => Some(if runtime_parameter_is_string(parameters, string_parameters, name) { FunctionReturnKind::String } else { FunctionReturnKind::Number }),
             parser::Expression::Variable(name) if locals.contains(name) => Some(FunctionReturnKind::Number),
             parser::Expression::Property { name, .. } if name == "length" => Some(FunctionReturnKind::Number),
             parser::Expression::Binary { left, op, right } => match op {
@@ -7327,7 +7327,7 @@ fn c_runtime_expression(
                     match expression {
                         parser::Expression::Number(_) => true,
                         parser::Expression::Variable(variable) => locals.contains_key(variable)
-                            || (!runtime_c_parameter_is_string(parameters, string_parameters, variable)),
+                            || (parameters.contains_key(variable) && !runtime_c_parameter_is_string(parameters, string_parameters, variable)),
                         parser::Expression::UnaryMinus(value) => argument_is_number(value, parameters, locals, string_parameters, functions),
                         parser::Expression::Binary { left, op, right } if matches!(op,
                             parser::BinaryOp::Add | parser::BinaryOp::Subtract | parser::BinaryOp::Multiply

@@ -3055,7 +3055,7 @@ fn evaluate(
                                 Value::Array(value) => StringOperand::Static(value_to_runtime_array_encoding(&Value::Array(value))?),
                                 Value::RuntimeString(value) | Value::RuntimeArray(value) => StringOperand::Runtime(value),
                                 Value::RuntimeNumber(value) => StringOperand::Runtime(RuntimeStringSource::NumberToString(Box::new(value))),
-                                Value::RuntimeBoolean(value) => StringOperand::Runtime(runtime_boolean_string_operand(value)?),
+                                Value::RuntimeBoolean(value) => runtime_boolean_string_operand(value)?,
                                 _ => return Err(format!("Runtime function '{name}' argument {} cannot be converted to a string", index + 1)),
                             }));
                         } else {

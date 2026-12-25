@@ -7885,7 +7885,7 @@ fn c_runtime_expression(
             let operation = match name.as_str() { "file.watch" => 3, "bluetooth.pair" => 8, "signal.wait" => 7, _ => unreachable!() };
             let argument = &arguments[0];
             let value = c_runtime_expression(argument, parameters, locals, string_parameters, functions)?;
-            if c_runtime_expression_is_owned_string(argument, parameters, locals, string_parameters, functions) {
+            if !matches!(argument, parser::Expression::String(_)) && c_runtime_expression_is_owned_string(argument, parameters, locals, string_parameters, functions) {
                 Ok(format!("cs_native_call_owned1({operation}, {value})"))
             } else {
                 Ok(format!("cs_native_call_owned1({operation}, cs_duplicate_text({value}))"))
@@ -7898,13 +7898,13 @@ fn c_runtime_expression(
         parser::Expression::Call { name, arguments } if name == "serial.read" || name == "serial.write" => {
             if arguments.len() != 3 { return Err(format!("{name} expects exactly three arguments")); }
             let path = c_runtime_expression(&arguments[0], parameters, locals, string_parameters, functions)?;
-            let path = if c_runtime_expression_is_owned_string(&arguments[0], parameters, locals, string_parameters, functions) { path } else { format!("cs_duplicate_text({path})") };
+            let path = if !matches!(arguments[0], parser::Expression::String(_)) && c_runtime_expression_is_owned_string(&arguments[0], parameters, locals, string_parameters, functions) { path } else { format!("cs_duplicate_text({path})") };
             let baud = format!("cs_number_to_string({})", c_runtime_expression(&arguments[1], parameters, locals, string_parameters, functions)?);
             let third = if name == "serial.read" {
                 format!("cs_number_to_string({})", c_runtime_expression(&arguments[2], parameters, locals, string_parameters, functions)?)
             } else {
                 let value = c_runtime_expression(&arguments[2], parameters, locals, string_parameters, functions)?;
-                if c_runtime_expression_is_owned_string(&arguments[2], parameters, locals, string_parameters, functions) { value } else { format!("cs_duplicate_text({value})") }
+                if !matches!(arguments[2], parser::Expression::String(_)) && c_runtime_expression_is_owned_string(&arguments[2], parameters, locals, string_parameters, functions) { value } else { format!("cs_duplicate_text({value})") }
             };
             let operation = if name == "serial.read" { 4 } else { 5 };
             Ok(format!("cs_native_call_owned3({operation}, {path}, {baud}, {third})"))

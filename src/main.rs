@@ -1813,6 +1813,7 @@ fn infer_function_return_kind(
                 _ => Some(FunctionReturnKind::Number),
             },
             parser::Expression::MethodCall { name, .. } if matches!(name.as_str(), "slice" | "tolowercase" | "touppercase") => Some(FunctionReturnKind::String),
+            parser::Expression::MethodCall { name, .. } if name == "contains" => Some(FunctionReturnKind::Boolean),
             parser::Expression::MethodCall { name, .. } if matches!(name.as_str(), "length" | "indexof") => Some(FunctionReturnKind::Number),
             parser::Expression::Call { name, .. } if name == "file.isdir" => Some(FunctionReturnKind::Boolean),
             parser::Expression::Call { name, .. } if matches!(name.as_str(), "input" | "env.get" | "stdin.read" | "numbertostring" | "numbertohexstring" | "random.secure" | "system.info" | "terminal.info" | "cursor.hide" | "cursor.show" | "cls" | "clear" | "warn" | "info" | "listInput") => Some(FunctionReturnKind::String),
@@ -1861,6 +1862,7 @@ fn runtime_function_body_supported(
                 parser::BinaryOp::Equal | parser::BinaryOp::NotEqual | parser::BinaryOp::Greater
                 | parser::BinaryOp::Less | parser::BinaryOp::GreaterEqual | parser::BinaryOp::LessEqual
                 | parser::BinaryOp::And | parser::BinaryOp::Or),
+            parser::Expression::MethodCall { name, .. } => name == "contains",
             parser::Expression::Call { name, .. } => name == "file.isdir" || known.get(name) == Some(&FunctionReturnKind::Boolean),
             _ => false,
         }
@@ -7596,7 +7598,7 @@ fn c_runtime_expression(
                 "indexof" if c_runtime_expression_is_array(receiver, locals) && arguments.len() == 1 => {
                     let argument = &arguments[0];
                     let (needle, needle_owned) = if matches!(argument, parser::Expression::Null) {
-                        ("cs_duplicate_text(\\"null\\")".to_owned(), true)
+                        ("cs_duplicate_text(\"null\")".to_owned(), true)
                     } else if c_runtime_expression_is_boolean(argument, functions) {
                         (format!("cs_boolean_to_string({})", c_runtime_expression(argument, parameters, locals, string_parameters, functions)?), true)
                     } else if c_runtime_expression_is_string(argument, parameters, locals, string_parameters, functions) {
@@ -7615,7 +7617,7 @@ fn c_runtime_expression(
                 "contains" if c_runtime_expression_is_array(receiver, locals) && arguments.len() == 1 => {
                     let argument = &arguments[0];
                     let (needle, needle_owned) = if matches!(argument, parser::Expression::Null) {
-                        ("cs_duplicate_text(\\"null\\")".to_owned(), true)
+                        ("cs_duplicate_text(\"null\")".to_owned(), true)
                     } else if c_runtime_expression_is_boolean(argument, functions) {
                         (format!("cs_boolean_to_string({})", c_runtime_expression(argument, parameters, locals, string_parameters, functions)?), true)
                     } else if c_runtime_expression_is_string(argument, parameters, locals, string_parameters, functions) {

@@ -1283,6 +1283,33 @@ char *cs_utf8_case_convert(const char *text, int uppercase) {
     return result;
 }
 
+char *cs_utf8_case_convert_owned(char *text, int uppercase) {
+    char *result = cs_utf8_case_convert(text, uppercase);
+    free(text);
+    return result;
+}
+char *cs_utf8_substring_dynamic_owned(char *text, double start, double end) {
+    char *result = cs_utf8_substring_dynamic(text, start, end);
+    free(text);
+    return result;
+}
+int64_t cs_utf8_index_of_owned(char *text, char *needle) {
+    int64_t result = cs_utf8_index_of(text, needle);
+    free(text);
+    free(needle);
+    return result;
+}
+int64_t cs_utf8_index_of_receiver_owned(char *text, const char *needle) {
+    int64_t result = cs_utf8_index_of(text, needle);
+    free(text);
+    return result;
+}
+int64_t cs_utf8_index_of_needle_owned(const char *text, char *needle) {
+    int64_t result = cs_utf8_index_of(text, needle);
+    free(needle);
+    return result;
+}
+
 size_t cs_utf8_length(const char *text) { return text == NULL ? 0 : cs_utf8_character_count(text); }
 double cs_utf8_length_owned(char *text) {
     if (text == NULL) return 0.0;

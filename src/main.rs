@@ -6503,6 +6503,7 @@ fn c_runtime_expression(
 ) -> Result<String, String> {
     match expression {
         parser::Expression::Number(value) if value.is_finite() => Ok(format!("{value:?}")),
+        parser::Expression::String(value) if value.is_ascii() => Ok(format!("cs_duplicate_text({value:?})")),
         parser::Expression::Boolean(value) => Ok(if *value { "1".into() } else { "0".into() }),
         parser::Expression::Variable(name) => parameters.get(name)
             .map(|index| format!("arg{index}"))

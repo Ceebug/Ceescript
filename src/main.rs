@@ -8110,6 +8110,8 @@ fn c_runtime_statements(
                 let is_boolean = c_runtime_expression_is_boolean(expression, functions);
                 if is_string && matches!(expression, parser::Expression::Variable(name) if parameters.contains_key(name)) {
                     output.push_str(&format!("{pad}(void)cs_print({value});\n"));
+                } else if is_string && matches!(expression, parser::Expression::String(_)) {
+                    output.push_str(&format!("{pad}(void)cs_print({value});\n"));
                 } else if is_string {
                     output.push_str(&format!("{pad}{{ char *printed = {value}; if (printed != NULL) {{ (void)cs_print(printed); free(printed); }} }}\n"));
                 } else if is_boolean {

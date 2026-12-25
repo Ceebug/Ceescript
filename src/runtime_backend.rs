@@ -51,8 +51,6 @@ pub enum Instruction {
     CompoundAssign { name: String, op: BinaryOp },
     Jump(usize),
     JumpIfFalse(usize),
-    Break,
-    Continue,
 }
 
 #[derive(Default)]
@@ -73,7 +71,47 @@ pub fn lower(program: &parser::Program) -> Result<RuntimeProgram, String> {
     if !loops.is_empty() {
         return Err("Internal runtime lowering error: unclosed loop".into());
     }
+    verify_program(&result)?;
     Ok(result)
+}
+
+fn verify_program(program: &RuntimeProgram) -> Result<(), String> {
+    fn verify_code(label: &str, code: &[Instruction]) -> Result<(), String> {
+        for (index, instruction) in code.iter().enumerate() {
+            let target = match instruction {
+                Instruction::Jump(target) | Instruction::JumpIfFalse(target) => Some(*target),
+                _ => None,
+            };
+            if let Some(target) = target {
+                if target > code.len() {
+                    return Err(format!(
+                        "Invalid runtime bytecode in {label}: instruction {index} jumps to {target}, beyond code length {}",
+                        code.len()
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    verify_code("main program", &program.code)?;
+    let mut names = std::collections::HashSet::new();
+    for function in &program.functions {
+        if !names.insert(function.name.as_str()) {
+            return Err(format!("Duplicate runtime function '{}'", function.name));
+        }
+        verify_code(&format!("function '{}'", function.name), &function.code)?;
+    }
+    for (alias, target) in &program.aliases {
+        if !names.contains(target.as_str())
+            && !program.aliases.iter().any(|(candidate, _)| candidate == target)
+        {
+            return Err(format!(
+                "Function alias '{alias}' refers to unknown function '{target}'"
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn lower_statements(

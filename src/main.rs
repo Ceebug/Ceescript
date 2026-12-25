@@ -6695,6 +6695,17 @@ fn c_runtime_expression(
                 if function.runtime_kind.is_none() || arguments.len() != function.parameters.len() {
                     return Err(format!("Runtime-native function call '{name}' is not supported"));
                 }
+                for argument in arguments {
+                    let is_string = match argument {
+                        parser::Expression::String(_) => true,
+                        parser::Expression::Variable(variable) => string_parameters && parameters.contains_key(variable),
+                        parser::Expression::Call { name: called, .. } => functions.get(called).is_some_and(|called_function| called_function.runtime_kind == Some(FunctionReturnKind::String)),
+                        _ => false,
+                    };
+                    if is_string != function.runtime_string_parameters {
+                        return Err(format!("Runtime-native function '{name}' received an argument with the wrong type"));
+                    }
+                }
                 Ok(format!("{}({args})", runtime_function_symbol(name)))
             } else {
                 let builtin = match name.as_str() {

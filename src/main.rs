@@ -827,6 +827,10 @@ enum RuntimeStringSource {
         operation: u32,
         arguments: Vec<String>,
     },
+    NativeCallRuntime {
+        operation: u32,
+        arguments: Vec<RuntimeStringSource>,
+    },
     Concat(Vec<RuntimeStringPart>),
     Boolean(Box<RuntimeComparison>),
     BooleanVariable(String),
@@ -1324,13 +1328,17 @@ fn evaluate(
                 return Err("file.list expects exactly one argument".into());
             }
             let path = match evaluate(&arguments[0], variables, constants, functions, file_actions, in_function, return_value)? {
-                Value::String(path) => path,
+                Value::String(path) => RuntimeStringSource::NativeCall {
+                    operation: 17,
+                    arguments: vec![path],
+                },
+                Value::RuntimeString(path) => RuntimeStringSource::NativeCallRuntime {
+                    operation: 17,
+                    arguments: vec![path],
+                },
                 _ => return Err("file.list path must be a string".into()),
             };
-            Ok(Value::RuntimeArray(RuntimeStringSource::NativeCall {
-                operation: 17,
-                arguments: vec![path],
-            }))
+            Ok(Value::RuntimeArray(path))
         }
         Expression::Call { name, arguments } if name == "file.isdir" => {
             if arguments.len() != 1 { return Err("file.isDir expects exactly one path".into()); }
@@ -3579,6 +3587,39 @@ fn emit_runtime_string_source(
             let function_ref = module.declare_func_in_func(function, builder.func);
             let call = builder.ins().call(function_ref, &params);
             let address = builder.inst_results(call)[0];
+            let null_pointer = builder.ins().iconst(pointer_type, 0);
+            let failed = builder.ins().icmp(IntCC::Equal, address, null_pointer);
+            emit_return_if(builder, failed);
+            Ok((address, true))
+        }
+        RuntimeStringSource::NativeCallRuntime { operation, arguments } => {
+            let mut signature = module.make_signature();
+            signature.params.push(AbiParam::new(types::I32));
+            for _ in 0..3 { signature.params.push(AbiParam::new(pointer_type)); }
+            signature.returns.push(AbiParam::new(pointer_type));
+            let function = module.declare_function("cs_native_call", Linkage::Import, &signature)
+                .map_err(|error| error.to_string())?;
+            let mut params = vec![builder.ins().iconst(types::I32, *operation as i64)];
+            let mut owned_arguments = Vec::new();
+            for argument_index in 0..3 {
+                if let Some(argument) = arguments.get(argument_index) {
+                    let (address, should_free) = emit_runtime_string_source(
+                        argument, index * 10 + argument_index, module, builder, pointer_type,
+                        long_type, imports, argc, argv, runtime_strings, runtime_numbers, network_handles,
+                    )?;
+                    params.push(address);
+                    if should_free { owned_arguments.push(address); }
+                } else {
+                    params.push(declare_runtime_string(module, builder, pointer_type, "native_argument", index * 10 + argument_index, "")?);
+                }
+            }
+            let function_ref = module.declare_func_in_func(function, builder.func);
+            let call = builder.ins().call(function_ref, &params);
+            let address = builder.inst_results(call)[0];
+            let free_signature = { let mut signature = module.make_signature(); signature.params.push(AbiParam::new(pointer_type)); signature };
+            let free = module.declare_function("free", Linkage::Import, &free_signature).map_err(|error| error.to_string())?;
+            let free_ref = module.declare_func_in_func(free, builder.func);
+            for argument in owned_arguments { builder.ins().call(free_ref, &[argument]); }
             let null_pointer = builder.ins().iconst(pointer_type, 0);
             let failed = builder.ins().icmp(IntCC::Equal, address, null_pointer);
             emit_return_if(builder, failed);

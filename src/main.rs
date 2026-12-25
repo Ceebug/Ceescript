@@ -1240,9 +1240,8 @@ fn runtime_expression_is_string_for_function(
         parser::Expression::Binary { left, op: parser::BinaryOp::Add, right } =>
             runtime_expression_is_string_for_function(left, parameters, parameter_types, string_locals, known)
                 && runtime_expression_is_string_for_function(right, parameters, parameter_types, string_locals, known),
-        parser::Expression::MethodCall { receiver, name, .. } =>
-            matches!(name.as_str(), "slice" | "tolowercase" | "touppercase")
-                || (matches!(name.as_str(), "append" | "prepend") && c_runtime_expression_is_array(receiver, locals)),
+        parser::Expression::MethodCall { name, .. } =>
+            matches!(name.as_str(), "slice" | "tolowercase" | "touppercase" | "append" | "prepend"),
         parser::Expression::Call { name, .. } =>
             matches!(name.as_str(), "input" | "env.get" | "stdin.read" | "numbertostring" | "numbertohexstring" | "random.secure" | "system.info" | "terminal.info" | "cursor.hide" | "cursor.show" | "cls" | "clear" | "warn" | "info" | "listInput")
                 || known.get(name) == Some(&FunctionReturnKind::String),
@@ -1316,7 +1315,7 @@ fn collect_runtime_array_private_names(
                     let is_array = match value {
                         parser::Expression::Array(_) => true,
                         parser::Expression::Variable(variable) => arrays.contains(variable),
-                        parser::Expression::MethodCall { receiver, name, .. } if name == "slice" => {
+                        parser::Expression::MethodCall { receiver, name, .. } if matches!(name.as_str(), "slice" | "append" | "prepend") => {
                             if let parser::Expression::Variable(variable) = &**receiver { arrays.contains(variable) } else { matches!(&**receiver, parser::Expression::Array(_)) }
                         }
                         _ => false,
@@ -7614,7 +7613,7 @@ fn c_runtime_expression(
                 "append" | "prepend" if c_runtime_expression_is_array(receiver, locals) && !arguments.is_empty() => {
                     let items = arguments.iter().map(|argument| {
                         if matches!(argument, parser::Expression::Null) {
-                            return Ok("cs_duplicate_text(\\"null\\")".to_owned());
+                            return Ok("cs_duplicate_text(\"null\")".to_owned());
                         }
                         let value = c_runtime_expression(argument, parameters, locals, string_parameters, functions)?;
                         if c_runtime_expression_is_boolean(argument, functions) {

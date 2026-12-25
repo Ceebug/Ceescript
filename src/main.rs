@@ -863,7 +863,7 @@ enum RuntimeStringSource {
     CaseConvert { source: Box<RuntimeStringSource>, uppercase: bool },
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum FunctionReturnKind {
     Number,
     Boolean,

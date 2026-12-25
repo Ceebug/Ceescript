@@ -1939,6 +1939,9 @@ fn runtime_function_body_supported(
                     && printable_string_expression(right, parameters, locals, string_parameters, known),
             parser::Expression::Call { name, arguments } if name == "input" || name == "env.get" || name == "warn" || name == "info" || name == "listInput" =>
                 arguments.len() == 1 && printable_string_expression(&arguments[0], parameters, locals, string_parameters, known),
+            parser::Expression::Call { name, arguments } if name == "file.list" =>
+                arguments.len() == 1 && printable_string_expression(&arguments[0], parameters, locals, string_parameters, known),
+            parser::Expression::Call { name, arguments } if name == "getkey" => arguments.is_empty(),
             parser::Expression::Call { name, arguments } if name == "stringtonumber" || name == "hexstringtonumber" =>
                 arguments.len() == 1 && printable_string_expression(&arguments[0], parameters, locals, string_parameters, known),
             parser::Expression::Call { name, arguments } if name == "time.sleep" =>

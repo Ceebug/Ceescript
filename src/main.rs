@@ -1583,6 +1583,7 @@ fn infer_function_return_kind(
             parser::Expression::String(_) | parser::Expression::FileRead(_) => Some(FunctionReturnKind::String),
             parser::Expression::Variable(name) if parameters.contains(name) => Some(if string_parameters { FunctionReturnKind::String } else { FunctionReturnKind::Number }),
             parser::Expression::Variable(name) if locals.contains(name) => Some(FunctionReturnKind::Number),
+            parser::Expression::Property { name, .. } if name == "length" => Some(FunctionReturnKind::Number),
             parser::Expression::Binary { op, .. } => match op {
                 parser::BinaryOp::Equal | parser::BinaryOp::NotEqual | parser::BinaryOp::Greater
                 | parser::BinaryOp::Less | parser::BinaryOp::GreaterEqual | parser::BinaryOp::LessEqual
@@ -1662,6 +1663,18 @@ fn runtime_function_body_supported(
                 | parser::BinaryOp::Divide | parser::BinaryOp::Remainder
             ) => numeric_expression_supported(left, parameters, locals, string_parameters, known)
                 && numeric_expression_supported(right, parameters, locals, string_parameters, known),
+            parser::Expression::Property { receiver, name } if name == "length" => {
+                match &**receiver {
+                    parser::Expression::String(_) => true,
+                    parser::Expression::Variable(variable) => string_parameters && parameters.contains(variable),
+                    parser::Expression::FileRead(_) => true,
+                    parser::Expression::Call { name, .. } => {
+                        matches!(name.as_str(), "input" | "env.get" | "stdin.read" | "numbertostring" | "numbertohexstring")
+                            || known.get(name) == Some(&FunctionReturnKind::String)
+                    }
+                    _ => false,
+                }
+            }
             parser::Expression::Call { name, arguments } => {
                 (known.get(name) == Some(&FunctionReturnKind::Number)
                     || matches!(name.as_str(), "abs" | "round" | "floor" | "ceil" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "sqrt" | "pow" | "stringtonumber" | "hexstringtonumber" | "time.sleep"))
@@ -1697,6 +1710,12 @@ fn runtime_function_body_supported(
             parser::Expression::String(value) => value.is_ascii() && !value.chars().any(|character| character.is_ascii_control()),
             parser::Expression::FileRead(path) => printable_string_expression(path, parameters, locals, string_parameters, known),
             parser::Expression::Variable(name) => parameters.contains(name) || locals.contains(name),
+            parser::Expression::Property { receiver, name } if name == "length" => {
+                numeric_expression_supported(
+                    &parser::Expression::Property { receiver: receiver.clone(), name: name.clone() },
+                    parameters, locals, string_parameters, known,
+                )
+            }
             parser::Expression::UnaryMinus(value) => expression_supported(value, parameters, locals, string_parameters, known),
             parser::Expression::Binary { left, op, right } => {
                 let string_comparison = string_parameters
@@ -6911,6 +6930,24 @@ fn c_runtime_expression(
             .map(|index| format!("arg{index}"))
             .or_else(|| locals.get(name).cloned())
             .ok_or_else(|| format!("Runtime-native function references unsupported variable '{name}'")),
+        parser::Expression::Property { receiver, name } if name == "length" => {
+            match &**receiver {
+                parser::Expression::String(value) => Ok(format!("((double)cs_utf8_length({value:?}))")),
+                parser::Expression::Variable(variable) if string_parameters && parameters.contains_key(variable) => {
+                    Ok(format!("((double)cs_utf8_length(arg{}))", parameters[variable]))
+                }
+                parser::Expression::FileRead(_) => {
+                    let value = c_runtime_expression(receiver, parameters, locals, string_parameters, functions)?;
+                    Ok(format!("((double)cs_utf8_length_owned({value}))"))
+                }
+                parser::Expression::Call { name: call_name, .. } if matches!(call_name.as_str(), "input" | "env.get" | "stdin.read" | "numbertostring" | "numbertohexstring")
+                    || functions.get(call_name).is_some_and(|function| function.runtime_kind == Some(FunctionReturnKind::String)) => {
+                    let value = c_runtime_expression(receiver, parameters, locals, string_parameters, functions)?;
+                    Ok(format!("((double)cs_utf8_length_owned({value}))"))
+                }
+                _ => Err("Runtime-native .length currently requires a string value".into()),
+            }
+        }
         parser::Expression::UnaryMinus(value) => Ok(format!("(-{})", c_runtime_expression(value, parameters, locals, string_parameters, functions)?)),
         parser::Expression::Binary { left, op, right } => {
             if string_parameters && matches!(op, parser::BinaryOp::Equal | parser::BinaryOp::NotEqual | parser::BinaryOp::Greater | parser::BinaryOp::Less | parser::BinaryOp::GreaterEqual | parser::BinaryOp::LessEqual) {

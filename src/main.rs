@@ -8915,7 +8915,7 @@ fn generate_runtime_function_source(program: &parser::Program) -> Result<String,
             runtime_function_symbol(name), if parameter_list.is_empty() { "void" } else { parameter_list.as_str() }));
         /* Array arguments arrive as owned values and are released at this call boundary. */
         for (name, local) in &locals {
-            if parameters.contains_key(name) { continue; }
+            if parameters.contains_key(name) || local.starts_with("@global") { continue; }
             if let Some(local_name) = local.strip_prefix("@string:").or_else(|| local.strip_prefix("@array:")) {
                 source.push_str(&format!("    char *{local_name} = NULL;\n"));
             } else {
@@ -8933,7 +8933,7 @@ fn generate_runtime_function_source(program: &parser::Program) -> Result<String,
         )?);
         source.push_str("csc_cleanup:\n");
         for (name, local) in &locals {
-            if parameters.contains_key(name) { continue; }
+            if parameters.contains_key(name) || local.starts_with("@global") { continue; }
             if let Some(local_name) = local.strip_prefix("@string:").or_else(|| local.strip_prefix("@array:")) {
                 source.push_str(&format!("    free({local_name});\n"));
             }

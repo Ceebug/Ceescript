@@ -906,7 +906,7 @@ static cs_global_value *cs_global_slot(const char *name, int create) {
 }
 
 static void cs_global_reassignment_error(const char *name) {
-    (void)fprintf(stderr, "Ceescript runtime error: Cannot reassign constant '%s'\\n", name == NULL ? "" : name);
+    (void)fprintf(stderr, "Ceescript runtime error: Cannot reassign constant '%s'\n", name == NULL ? "" : name);
     exit(1);
 }
 
@@ -959,7 +959,7 @@ char *cs_global_get_string_owned(const char *name) {
 }
 
 static void cs_global_read_error(const char *name, const char *expected) {
-    (void)fprintf(stderr, "Ceescript runtime error: global '%s' is not a %s\\n", name == NULL ? "" : name, expected);
+    (void)fprintf(stderr, "Ceescript runtime error: global '%s' is not a %s\n", name == NULL ? "" : name, expected);
     exit(1);
 }
 

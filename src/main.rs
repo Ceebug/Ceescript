@@ -1302,7 +1302,7 @@ fn infer_runtime_function_kinds(functions: &mut HashMap<String, UserFunction>) {
         let mut changed = false;
         for (name, function) in functions.iter() {
             if inferred.contains_key(name) { continue; }
-            let locals = collect_runtime_private_names(&function.body);\n            if let Some(kind) = infer_function_return_kind(&function.body, &function.parameters, &locals, &snapshot) {
+            let locals = collect_runtime_private_names(&function.body);\n            if let Some(kind) = infer_function_return_kind(&function.body, &function.parameters, &locals, function.runtime_string_parameters, &snapshot) {
                 inferred.insert(name.clone(), kind);
                 changed = true;
             }
@@ -1333,6 +1333,7 @@ fn infer_function_return_kind(
     statements: &[parser::Statement],
     parameters: &[String],
     locals: &HashSet<String>,
+    string_parameters: bool,
     known: &HashMap<String, FunctionReturnKind>,
 ) -> Option<FunctionReturnKind> {
     fn infer_expression(expression: &parser::Expression, parameters: &[String], locals: &HashSet<String>, known: &HashMap<String, FunctionReturnKind>) -> Option<FunctionReturnKind> {
@@ -1340,7 +1341,8 @@ fn infer_function_return_kind(
             parser::Expression::Number(_) | parser::Expression::UnaryMinus(_) => Some(FunctionReturnKind::Number),
             parser::Expression::Boolean(_) => Some(FunctionReturnKind::Boolean),
             parser::Expression::String(_) => Some(FunctionReturnKind::String),
-            parser::Expression::Variable(name) if parameters.contains(name) || locals.contains(name) => Some(FunctionReturnKind::Number),
+            parser::Expression::Variable(name) if parameters.contains(name) => Some(if string_parameters { FunctionReturnKind::String } else { FunctionReturnKind::Number }),
+            parser::Expression::Variable(name) if locals.contains(name) => Some(FunctionReturnKind::Number),
             parser::Expression::Binary { op, .. } => match op {
                 parser::BinaryOp::Equal | parser::BinaryOp::NotEqual | parser::BinaryOp::Greater
                 | parser::BinaryOp::Less | parser::BinaryOp::GreaterEqual | parser::BinaryOp::LessEqual

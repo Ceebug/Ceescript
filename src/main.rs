@@ -1109,6 +1109,7 @@ enum CompiledAction {
         source: RuntimeBooleanSource,
         global: bool,
     },
+    GlobalConstant { name: String },
     PrintRuntimeBoolean {
         source: RuntimeBooleanSource,
     },
@@ -4271,6 +4272,9 @@ fn execute_statements(
                 variables.insert(target.clone(), value);
                 if *constant {
                     constants.insert(target.clone());
+                    if !in_function {
+                        file_actions.push(CompiledAction::GlobalConstant { name: name.clone() });
+                    }
                 }
             }
             parser::Statement::Expression(expression) => {
@@ -6604,6 +6608,10 @@ let ftell_id = module
     global_number_set_signature.params.push(AbiParam::new(types::F64));
     let global_number_set_id = module.declare_function("cs_global_set_number", Linkage::Import, &global_number_set_signature)
         .map_err(|e| e.to_string())?;
+    let mut global_constant_signature = module.make_signature();
+    global_constant_signature.params.push(AbiParam::new(pointer_type));
+    let global_constant_id = module.declare_function("cs_global_mark_constant", Linkage::Import, &global_constant_signature)
+        .map_err(|e| e.to_string())?;
     let mut global_boolean_set_signature = module.make_signature();
     global_boolean_set_signature.params.push(AbiParam::new(pointer_type));
     global_boolean_set_signature.params.push(AbiParam::new(types::I32));
@@ -7007,6 +7015,13 @@ let ftell_id = module
                     builder.ins().call(print_ref, &[address]);
                     let free_ref = module.declare_func_in_func(free_id, builder.func);
                     builder.ins().call(free_ref, &[address]);
+                    None
+                }
+                CompiledAction::GlobalConstant { name } => {
+                    let global_name = name.strip_prefix("\0fileprivate:").unwrap_or(name);
+                    let name_address = declare_string("global_constant_name", global_name, &mut module, &mut builder)?;
+                    let marker = module.declare_func_in_func(global_constant_id, builder.func);
+                    builder.ins().call(marker, &[name_address]);
                     None
                 }
                 CompiledAction::LoadRuntimeBoolean { name, source, global } => {

@@ -30,5 +30,10 @@ jobs:
           key: runtime-diagnostics-linux-x86_64
       - name: Build compiler without running tests
         run: cargo build --bin csc
-      - name: Compile runtime conversion fixture
-        run: ./target/debug/csc tests/fixtures/runtime_conversion.ces -o "$RUNNER_TEMP/runtime-conversion-fixture"
+      - name: Compile runtime conversion fixture without executing side effects
+        shell: bash
+        run: |
+          guard="$RUNNER_TEMP/runtime-compile-guard"
+          printf 'must survive compilation' > "$guard"
+          CSC_RUNTIME_GUARD_FILE="$guard" ./target/debug/csc tests/fixtures/runtime_conversion.ces -o "$RUNNER_TEMP/runtime-conversion-fixture"
+          test -f "$guard"

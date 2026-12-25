@@ -9347,6 +9347,25 @@ fn first_unsupported_runtime_statement_shape(
                         return Some(shape);
                     }
                 }
+                parser::Statement::Assign { name, value, constant } => {
+                    let value_kind = if contains_string_expression(value, known_functions) {
+                        "string"
+                    } else if expression_returns_boolean(value, known_functions) {
+                        "boolean"
+                    } else {
+                        "number-or-other"
+                    };
+                    let target_kind = if runtime_local_is_string(locals, name) {
+                        "string"
+                    } else if runtime_local_is_array(locals, name) {
+                        "array"
+                    } else if runtime_local_is_boolean(locals, name) {
+                        "boolean"
+                    } else {
+                        "number-or-untyped"
+                    };
+                    return Some(format!("assign[value={value_kind},constant={constant},target={target_kind}]"));
+                }
                 _ => {}
             }
             return Some(runtime_function_shape(std::slice::from_ref(statement)));

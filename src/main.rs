@@ -1314,7 +1314,7 @@ fn infer_runtime_string_parameters(function: &UserFunction) -> Option<bool> {
     for parameter in &function.parameters {
         let is_string = string_parameters.contains(parameter);
         let is_other = other_parameters.contains(parameter);
-        if is_string == is_other { return None; }
+        if is_string && is_other { return None; }
         if !is_string { all_strings = false; }
     }
     Some(all_strings)

@@ -53,6 +53,10 @@ while counter > 0 {
     counter--;
 }
 
+emptyStringArray = [""];
+print emptyStringArray.length;
+print emptyStringArray[0];
+
 staticArray = ["first", "second"];
 print staticArray.length;
 staticArray.push("third");

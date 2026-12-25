@@ -990,6 +990,12 @@ static void cs_list_input_free_choices(char **choices, size_t count) {
     free(choices);
 }
 
+char *cs_list_input_owned(char *packed_choices) {
+    char *result = cs_list_input(packed_choices);
+    free(packed_choices);
+    return result;
+}
+
 char *cs_list_input(const char *packed_choices) {
     if (packed_choices == NULL || packed_choices[0] == '\0') return NULL;
     size_t count = cs_array_count(packed_choices);

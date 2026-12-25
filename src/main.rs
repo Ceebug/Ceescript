@@ -5511,7 +5511,7 @@ fn emit_runtime_boolean(
             let zero = builder.ins().iconst(types::I8, 0);
             let short_value = builder.ins().icmp(IntCC::NotEqual, short_integer, zero);
             let short_argument = cranelift_codegen::ir::instructions::BlockArg::Value(short_value);
-            builder.ins().jump(merge_block, &[&short_argument]);
+            builder.ins().jump(merge_block, &[short_argument]);
             builder.seal_block(short_block);
 
             builder.switch_to_block(right_block);
@@ -5520,7 +5520,7 @@ fn emit_runtime_boolean(
                 argc, argv, runtime_strings, runtime_booleans, runtime_numbers, network_handles,
             )?;
             let right_argument = cranelift_codegen::ir::instructions::BlockArg::Value(right_value);
-            builder.ins().jump(merge_block, &[&right_argument]);
+            builder.ins().jump(merge_block, &[right_argument]);
             builder.seal_block(right_block);
 
             builder.switch_to_block(merge_block);

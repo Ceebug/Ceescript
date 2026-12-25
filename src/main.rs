@@ -1824,9 +1824,9 @@ fn infer_function_return_kind(
                     Some(FunctionReturnKind::String),
                 _ => Some(FunctionReturnKind::Number),
             },
-            parser::Expression::MethodCall { name, .. } if matches!(name.as_str(), "slice" | "tolowercase" | "touppercase" | "append" | "prepend" | "push" | "unshift" | "pop" | "shift" | "splice") => Some(FunctionReturnKind::String),
+            parser::Expression::MethodCall { name, .. } if matches!(name.as_str(), "slice" | "tolowercase" | "touppercase" | "pop" | "shift" | "splice") => Some(FunctionReturnKind::String),
             parser::Expression::MethodCall { name, .. } if matches!(name.as_str(), "contains" | "includes") => Some(FunctionReturnKind::Boolean),
-            parser::Expression::MethodCall { name, .. } if matches!(name.as_str(), "length" | "indexof") => Some(FunctionReturnKind::Number),
+            parser::Expression::MethodCall { name, .. } if matches!(name.as_str(), "length" | "indexof" | "append" | "prepend" | "push" | "unshift") => Some(FunctionReturnKind::Number),
             parser::Expression::Call { name, .. } if name == "file.isdir" => Some(FunctionReturnKind::Boolean),
             parser::Expression::Call { name, .. } if matches!(name.as_str(), "input" | "env.get" | "stdin.read" | "numbertostring" | "numbertohexstring" | "random.secure" | "system.info" | "terminal.info" | "cursor.hide" | "cursor.show" | "cls" | "clear" | "warn" | "info" | "listInput" | "file.list" | "getkey") => Some(FunctionReturnKind::String),
             parser::Expression::Call { name, .. } if name == "stringtonumber" || name == "hexstringtonumber" || name == "time.sleep" => Some(FunctionReturnKind::Number),
@@ -1906,6 +1906,9 @@ fn runtime_function_body_supported(
             parser::Expression::MethodCall { receiver, name, arguments } if matches!(name.as_str(), "contains" | "includes") =>
                 arguments.len() == 1 && printable_string_expression(receiver, parameters, locals, string_parameters, known)
                     && expression_supported(&arguments[0], parameters, locals, string_parameters, known),
+            parser::Expression::MethodCall { receiver, name, arguments } if matches!(name.as_str(), "append" | "prepend" | "push" | "unshift") =>
+                !arguments.is_empty() && printable_string_expression(receiver, parameters, locals, string_parameters, known)
+                    && arguments.iter().all(|argument| expression_supported(argument, parameters, locals, string_parameters, known)),
             parser::Expression::MethodCall { receiver, name, arguments } if matches!(name.as_str(), "append" | "prepend" | "push" | "unshift") =>
                 !arguments.is_empty() && printable_string_expression(receiver, parameters, locals, string_parameters, known)
                     && arguments.iter().all(|argument| expression_supported(argument, parameters, locals, string_parameters, known)),
@@ -7416,7 +7419,7 @@ fn c_runtime_expression_is_string(
                 && c_runtime_expression_is_string(right, parameters, locals, string_parameters, functions),
         parser::Expression::MethodCall { receiver, name, .. } =>
             matches!(name.as_str(), "slice" | "tolowercase" | "touppercase" | "pop" | "shift")
-                || (matches!(name.as_str(), "append" | "prepend" | "push" | "unshift" | "splice") && c_runtime_expression_is_array(receiver, locals)),
+                || (name == "splice" && c_runtime_expression_is_array(receiver, locals)),
         parser::Expression::Call { name, .. } =>
             matches!(name.as_str(),
                 "input" | "env.get" | "stdin.read" | "numbertostring" | "numbertohexstring" | "file.list" | "getkey"
@@ -7435,7 +7438,7 @@ fn c_runtime_expression_is_array(
         parser::Expression::Array(_) => true,
         parser::Expression::Variable(name) => locals.get(name).is_some_and(|local| local.starts_with("@array:")),
         parser::Expression::Call { name, .. } => matches!(name.as_str(), "file.list" | "getkey"),
-        parser::Expression::MethodCall { receiver, name, .. } if matches!(name.as_str(), "slice" | "append" | "prepend" | "push" | "unshift" | "splice") => c_runtime_expression_is_array(receiver, locals),
+        parser::Expression::MethodCall { receiver, name, .. } if matches!(name.as_str(), "slice" | "splice") => c_runtime_expression_is_array(receiver, locals),
         _ => false,
     }
 }
@@ -7659,9 +7662,16 @@ fn c_runtime_expression(
                     }
                 }
                 "append" | "prepend" | "push" | "unshift" if c_runtime_expression_is_array(receiver, locals) && !arguments.is_empty() => {
+                    let parser::Expression::Variable(variable) = receiver.as_ref() else {
+                        return Err("Runtime-native array insertion requires a mutable local array receiver".into());
+                    };
+                    let Some(local) = locals.get(variable).filter(|local| local.starts_with("@array:")) else {
+                        return Err("Runtime-native array insertion requires a mutable local array receiver".into());
+                    };
+                    let target = local.strip_prefix("@array:").unwrap();
                     let items = arguments.iter().map(|argument| {
                         if matches!(argument, parser::Expression::Null) {
-                            return Ok("cs_duplicate_text(\"null\")".to_owned());
+                            return Ok("cs_duplicate_text(\\"null\\")".to_owned());
                         }
                         let value = c_runtime_expression(argument, parameters, locals, string_parameters, functions)?;
                         if c_runtime_expression_is_boolean(argument, functions) {
@@ -7673,9 +7683,8 @@ fn c_runtime_expression(
                             Ok(format!("cs_number_to_string({value})"))
                         }
                     }).collect::<Result<Vec<_>, String>>()?;
-                    let receiver_value = if receiver_owned { receiver_value } else { format!("cs_duplicate_text({receiver_value})") };
-                    let helper = if matches!(name.as_str(), "append" | "push") { "cs_array_append_owned" } else { "cs_array_prepend_owned" };
-                    Ok(format!("{helper}({receiver_value}, (char *[]){{{}}}, {})", items.join(", "), items.len()))
+                    let prepend = if matches!(name.as_str(), "prepend" | "unshift") { 1 } else { 0 };
+                    Ok(format!("cs_array_insert_owned_ref(&{target}, (char *[]){{{}}}, {}, {prepend})", items.join(", "), items.len()))
                 }
                 "splice" if arguments.len() >= 2 => {
                     let parser::Expression::Variable(variable) = receiver.as_ref() else {

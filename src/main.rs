@@ -1802,7 +1802,7 @@ fn evaluate(
                 return Err("args.get expects exactly one argument".into());
             }
             let index = match evaluate(&arguments[0], variables, constants, functions, file_actions, in_function, return_value)? {
-                Value::Number(value) if value.is_finite() && value.fract() == 0.0 && value >= 0.0 && value < u32::MAX as f64 => {
+                Value::Number(value) if value.is_finite() && value.fract() == 0.0 && value >= 0.0 && value < i32::MAX as f64 => {
                     return Ok(Value::RuntimeString(RuntimeStringSource::Argument(value as u32)));
                 }
                 Value::Number(_) => return Err("args.get index must be a non-negative whole number within the 32-bit range".into()),

@@ -3107,34 +3107,22 @@ fn execute_statements(
                 }
             }
             parser::Statement::FileCreate(path) => {
-                let path = match evaluate(
-                    path,
-                    variables,
-                    constants,
-                    functions,
-                    file_actions,
-                    in_function,
-                    return_value,
+                match evaluate(
+                    path, variables, constants, functions, file_actions, in_function, return_value,
                 )? {
                     Value::String(path) => file_actions.push(CompiledAction::Create { path }),
                     Value::RuntimeString(path) => file_actions.push(CompiledAction::CreateRuntime { path }),
                     _ => return Err("file.create path must be a string".into()),
-                };
+                }
             }
             parser::Statement::FileDelete(path) => {
-                let path = match evaluate(
-                    path,
-                    variables,
-                    constants,
-                    functions,
-                    file_actions,
-                    in_function,
-                    return_value,
+                match evaluate(
+                    path, variables, constants, functions, file_actions, in_function, return_value,
                 )? {
                     Value::String(path) => file_actions.push(CompiledAction::Delete { path }),
                     Value::RuntimeString(path) => file_actions.push(CompiledAction::DeleteRuntime { path }),
                     _ => return Err("file.delete path must be a string".into()),
-                };
+                }
             }
             parser::Statement::FileRename {
                 source,

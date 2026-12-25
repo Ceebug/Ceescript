@@ -38,3 +38,4 @@ jobs:
           CSC_RUNTIME_GUARD_FILE="$guard" ./target/debug/csc tests/fixtures/runtime_conversion.ces -o "$RUNNER_TEMP/runtime-conversion-fixture"
           test -f "$guard"
           ./target/debug/csc tests/fixtures/runtime_recursion.ces -o "$RUNNER_TEMP/runtime-recursion-fixture"
+          ./target/debug/csc tests/fixtures/runtime_string_recursion.ces -o "$RUNNER_TEMP/runtime-string-recursion-fixture"

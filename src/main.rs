@@ -1355,7 +1355,6 @@ fn infer_runtime_string_parameters(
     callsite_types: Option<&Vec<Option<bool>>>,
     conflicting_calls: bool,
  ) -> Option<Vec<bool>> {
-    if conflicting_calls { return None; }
     if function.parameters.is_empty() { return Some(Vec::new()); }
     let mut string_parameters = HashSet::new();
     let mut other_parameters = HashSet::new();
@@ -1544,7 +1543,13 @@ fn infer_runtime_string_parameters(
     visit_statements(&function.body, &function.parameters, &mut string_parameters, &mut other_parameters);
     let mut parameter_types = Vec::with_capacity(function.parameters.len());
     for (index, parameter) in function.parameters.iter().enumerate() {
-        let callsite_type = callsite_types.and_then(|types| types.get(index)).copied().flatten();
+        let body_has_type = string_parameters.contains(parameter) || other_parameters.contains(parameter);
+        if conflicting_calls && !body_has_type { return None; }
+        let callsite_type = if conflicting_calls {
+            None
+        } else {
+            callsite_types.and_then(|types| types.get(index)).copied().flatten()
+        };
         let is_string = string_parameters.contains(parameter) || callsite_type == Some(true);
         let is_other = other_parameters.contains(parameter) || callsite_type == Some(false);
         if is_string && is_other { return None; }

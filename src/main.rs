@@ -2050,7 +2050,7 @@ fn collect_runtime_global_types(
                 locals.insert(global.clone());
                 match kind {
                     FunctionReturnKind::String => { locals.insert(format!("@string:{global}")); }
-                    FunctionReturnKind::Boolean => { locals.insert(format!("@boolean:{global}")); }
+                    FunctionReturnKind::Boolean => { locals.insert(format!("@globalboolean:{global}")); }
                     FunctionReturnKind::Number => {}
                 }
             }

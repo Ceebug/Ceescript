@@ -926,6 +926,14 @@ static BOOL WINAPI cs_console_signal_handler(DWORD event) {
 static DWORD cs_serial_speed(unsigned int baud) { return (DWORD)baud; }
 #endif
 
+static size_t cs_array_count(const char *encoded);
+char *cs_array_get(const char *encoded, size_t wanted);
+
+static void cs_list_input_free_choices(char **choices, size_t count) {
+    if (choices == NULL) return;
+    for (size_t index = 0; index < count; index++) free(choices[index]);
+    free(choices);
+}
 
 char *cs_list_input(const char *packed_choices) {
     if (packed_choices == NULL || packed_choices[0] == '\0') return NULL;

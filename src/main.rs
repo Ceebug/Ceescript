@@ -8671,7 +8671,7 @@ fn c_runtime_statements(
                     && !matches!(contents, parser::Expression::Variable(name) if runtime_c_parameter_is_string(parameters, string_parameters, name));
                 let mode = if *mode == parser::WriteMode::Append { "ab" } else { "wb" };
                 output.push_str(&format!(
-                    "{pad}{{ const char *runtime_path = {path_value}; const char *runtime_contents = {contents_value}; if (runtime_path == NULL || runtime_contents == NULL) {{ (void)cs_stderr_write(\"Ceescript runtime error: file.write received a null value\\n\"); }} else {{ FILE *runtime_file = fopen(runtime_path, \"{mode}\"); if (runtime_file == NULL) {{ (void)cs_stderr_write(\"Ceescript runtime error: file.write failed\\n\"); }} else {{ size_t runtime_length = strlen(runtime_contents); if (fwrite(runtime_contents, 1, runtime_length, runtime_file) != runtime_length) (void)cs_stderr_write(\"Ceescript runtime error: file.write failed\\n\"); if (fclose(runtime_file) != 0) (void)cs_stderr_write(\"Ceescript runtime error: file.write failed\\n\"); }} }} {} {} }}\\n",
+                    "{pad}{{ const char *runtime_path = {path_value}; const char *runtime_contents = {contents_value}; if (runtime_path == NULL || runtime_contents == NULL) {{ (void)cs_stderr_write(\"Ceescript runtime error: file.write received a null value\\n\"); }} else {{ FILE *runtime_file = fopen(runtime_path, \"{mode}\"); if (runtime_file == NULL) {{ (void)cs_stderr_write(\"Ceescript runtime error: file.write failed\\n\"); }} else {{ size_t runtime_length = strlen(runtime_contents); if (fwrite(runtime_contents, 1, runtime_length, runtime_file) != runtime_length) (void)cs_stderr_write(\"Ceescript runtime error: file.write failed\\n\"); if (fclose(runtime_file) != 0) (void)cs_stderr_write(\"Ceescript runtime error: file.write failed\\n\"); }} }} {} {} }}\n",
                     if path_free { "free((void *)runtime_path);" } else { "" },
                     if contents_free { "free((void *)runtime_contents);" } else { "" },
                 ));
@@ -8681,7 +8681,7 @@ fn c_runtime_statements(
                 let path_free = !matches!(path, parser::Expression::String(_))
                     && !matches!(path, parser::Expression::Variable(name) if runtime_c_parameter_is_string(parameters, string_parameters, name));
                 output.push_str(&format!(
-                    "{pad}{{ const char *runtime_path = {path_value}; FILE *runtime_file = runtime_path == NULL ? NULL : fopen(runtime_path, \"ab\"); if (runtime_file == NULL) (void)cs_stderr_write(\"Ceescript runtime error: file.create failed\\n\"); else if (fclose(runtime_file) != 0) (void)cs_stderr_write(\"Ceescript runtime error: file.create failed\\n\"); {} }}\\n",
+                    "{pad}{{ const char *runtime_path = {path_value}; FILE *runtime_file = runtime_path == NULL ? NULL : fopen(runtime_path, \"ab\"); if (runtime_file == NULL) (void)cs_stderr_write(\"Ceescript runtime error: file.create failed\\n\"); else if (fclose(runtime_file) != 0) (void)cs_stderr_write(\"Ceescript runtime error: file.create failed\\n\"); {} }}\n",
                     if path_free { "free((void *)runtime_path);" } else { "" },
                 ));
             }
@@ -8690,7 +8690,7 @@ fn c_runtime_statements(
                 let path_free = !matches!(path, parser::Expression::String(_))
                     && !matches!(path, parser::Expression::Variable(name) if runtime_c_parameter_is_string(parameters, string_parameters, name));
                 output.push_str(&format!(
-                    "{pad}{{ const char *runtime_path = {path_value}; if (runtime_path == NULL || remove(runtime_path) != 0) (void)cs_stderr_write(\"Ceescript runtime error: file.delete failed\\n\"); {} }}\\n",
+                    "{pad}{{ const char *runtime_path = {path_value}; if (runtime_path == NULL || remove(runtime_path) != 0) (void)cs_stderr_write(\"Ceescript runtime error: file.delete failed\\n\"); {} }}\n",
                     if path_free { "free((void *)runtime_path);" } else { "" },
                 ));
             }
@@ -8702,7 +8702,7 @@ fn c_runtime_statements(
                 let destination_free = !matches!(destination, parser::Expression::String(_))
                     && !matches!(destination, parser::Expression::Variable(name) if runtime_c_parameter_is_string(parameters, string_parameters, name));
                 output.push_str(&format!(
-                    "{pad}{{ const char *runtime_source = {source_value}; const char *runtime_destination = {destination_value}; if (runtime_source == NULL || runtime_destination == NULL || rename(runtime_source, runtime_destination) != 0) (void)cs_stderr_write(\"Ceescript runtime error: file.rename failed\\n\"); {} {} }}\\n",
+                    "{pad}{{ const char *runtime_source = {source_value}; const char *runtime_destination = {destination_value}; if (runtime_source == NULL || runtime_destination == NULL || rename(runtime_source, runtime_destination) != 0) (void)cs_stderr_write(\"Ceescript runtime error: file.rename failed\\n\"); {} {} }}\n",
                     if source_free { "free((void *)runtime_source);" } else { "" },
                     if destination_free { "free((void *)runtime_destination);" } else { "" },
                 ));
@@ -8717,14 +8717,14 @@ fn c_runtime_statements(
                 if let Some(global_type) = locals.get(name).filter(|local| local.starts_with("@globalstring:") || local.starts_with("@globalnumber:") || local.starts_with("@globalboolean:")) {
                     if global_type.starts_with("@globalstring:") {
                         let (value_code, owned) = c_runtime_string_coercion(value, parameters, locals, string_parameters, functions)?;
-                        output.push_str(&format!("{pad}{{ char *next_global = {value_code}; cs_global_set_string({name:?}, next_global); {} }}\\n",
+                        output.push_str(&format!("{pad}{{ char *next_global = {value_code}; cs_global_set_string({name:?}, next_global); {} }}\n",
                             if owned { "free(next_global);" } else { "" }));
                     } else {
                         let value_code = c_runtime_expression(value, parameters, locals, string_parameters, functions)?;
                         if global_type.starts_with("@globalboolean:") {
-                            output.push_str(&format!("{pad}cs_global_set_boolean({name:?}, (int32_t)({value_code}));\\n"));
+                            output.push_str(&format!("{pad}cs_global_set_boolean({name:?}, (int32_t)({value_code}));\n"));
                         } else {
-                            output.push_str(&format!("{pad}cs_global_set_number({name:?}, (double)({value_code}));\\n"));
+                            output.push_str(&format!("{pad}cs_global_set_number({name:?}, (double)({value_code}));\n"));
                         }
                     }
                     continue;

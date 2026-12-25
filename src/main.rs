@@ -2219,6 +2219,21 @@ fn evaluate(
             if constants.contains(&receiver_key) && matches!(method, "push" | "pop" | "shift" | "unshift" | "splice") {
                 return Err(format!("Cannot modify constant array '{receiver}'"));
             }
+            if method == "unshift" {
+                return Err("array.unshift cannot yet be lowered to runtime execution".into());
+            }
+            if matches!(method, "push" | "pop" | "shift" | "splice") {
+                let encoded = value_to_runtime_array_encoding(&Value::Array(values))?;
+                file_actions.push(CompiledAction::LoadRuntimeString {
+                    name: receiver_key.clone(),
+                    source: RuntimeStringSource::Literal(encoded),
+                });
+                variables.insert(
+                    receiver_key.clone(),
+                    Value::RuntimeArray(RuntimeStringSource::Variable(receiver_key)),
+                );
+                return evaluate(expression, variables, constants, functions, file_actions, in_function, return_value);
+            }
             let mut evaluated = Vec::with_capacity(arguments.len());
             for argument in arguments {
                 evaluated.push(evaluate(argument, variables, constants, functions, file_actions, in_function, return_value)?);

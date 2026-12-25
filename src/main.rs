@@ -1273,7 +1273,13 @@ fn infer_runtime_string_parameters(
                 mark_non_string(receiver, parameters, others);
                 for argument in arguments { mark_non_string(argument, parameters, others); }
             }
-            parser::Expression::Property { receiver, .. } | parser::Expression::FileRead(receiver) => mark_non_string(receiver, parameters, others),
+            parser::Expression::Property { receiver, .. } => mark_non_string(receiver, parameters, others),
+            parser::Expression::FileRead(receiver) => {
+                if let parser::Expression::Variable(name) = &**receiver {
+                    if parameters.contains(name) { strings.insert(name.clone()); }
+                }
+                visit_expression(receiver, parameters, strings, others);
+            }
             _ => {}
         }
     }
@@ -1553,7 +1559,7 @@ fn infer_function_return_kind(
         match expression {
             parser::Expression::Number(_) | parser::Expression::UnaryMinus(_) => Some(FunctionReturnKind::Number),
             parser::Expression::Boolean(_) => Some(FunctionReturnKind::Boolean),
-            parser::Expression::String(_) => Some(FunctionReturnKind::String),
+            parser::Expression::String(_) | parser::Expression::FileRead(_) => Some(FunctionReturnKind::String),
             parser::Expression::Variable(name) if parameters.contains(name) => Some(if string_parameters { FunctionReturnKind::String } else { FunctionReturnKind::Number }),
             parser::Expression::Variable(name) if locals.contains(name) => Some(FunctionReturnKind::Number),
             parser::Expression::Binary { op, .. } => match op {
@@ -1613,7 +1619,7 @@ fn runtime_function_body_supported(
 
     fn contains_string_expression(expression: &parser::Expression, known: &HashMap<String, FunctionReturnKind>) -> bool {
         match expression {
-            parser::Expression::String(_) => true,
+            parser::Expression::String(_) | parser::Expression::FileRead(_) => true,
             parser::Expression::Call { name, .. } => known.get(name) == Some(&FunctionReturnKind::String),
             parser::Expression::Binary { left, right, .. } => contains_string_expression(left, known) || contains_string_expression(right, known),
             parser::Expression::UnaryMinus(value) => contains_string_expression(value, known),
@@ -1624,6 +1630,7 @@ fn runtime_function_body_supported(
     fn printable_string_expression(expression: &parser::Expression, parameters: &[String], locals: &HashSet<String>, string_parameters: bool, known: &HashMap<String, FunctionReturnKind>) -> bool {
         match expression {
             parser::Expression::String(value) => value.is_ascii() && !value.chars().any(|character| character.is_ascii_control()),
+            parser::Expression::FileRead(path) => printable_string_expression(path, parameters, locals, string_parameters, known),
             parser::Expression::Variable(name) => string_parameters && parameters.contains(name),
             parser::Expression::Call { name, arguments } => known.get(name) == Some(&FunctionReturnKind::String)
                 && arguments.iter().all(|argument| expression_supported(argument, parameters, locals, string_parameters, known)),
@@ -1635,6 +1642,7 @@ fn runtime_function_body_supported(
         match expression {
             parser::Expression::Number(_) | parser::Expression::Boolean(_) => true,
             parser::Expression::String(value) => value.is_ascii() && !value.chars().any(|character| character.is_ascii_control()),
+            parser::Expression::FileRead(path) => printable_string_expression(path, parameters, locals, string_parameters, known),
             parser::Expression::Variable(name) => parameters.contains(name) || locals.contains(name),
             parser::Expression::UnaryMinus(value) => expression_supported(value, parameters, locals, string_parameters, known),
             parser::Expression::Binary { left, op, right } => {
@@ -6822,6 +6830,14 @@ fn c_runtime_expression(
 ) -> Result<String, String> {
     match expression {
         parser::Expression::Number(value) if value.is_finite() => Ok(format!("{value:?}")),
+        parser::Expression::FileRead(path) => {
+            let path_value = match &**path {
+                parser::Expression::String(value) => format!("{value:?}"),
+                parser::Expression::Variable(name) if string_parameters && parameters.contains_key(name) => format!("arg{}", parameters[name]),
+                _ => format!("cs_file_read_owned_path({})", c_runtime_expression(path, parameters, locals, string_parameters, functions)?),
+            };
+            Ok(format!("cs_file_read_text({path_value})").replace("cs_file_read_text(cs_file_read_owned_path(", "cs_file_read_owned_path("))
+        }
         parser::Expression::String(value) if value.is_ascii() && !value.chars().any(|character| character.is_ascii_control()) => Ok(format!("cs_duplicate_text({value:?})")),
         parser::Expression::Boolean(value) => Ok(if *value { "1".into() } else { "0".into() }),
         parser::Expression::Variable(name) => parameters.get(name)
@@ -6895,7 +6911,7 @@ fn c_runtime_expression(
                     functions: &HashMap<String, UserFunction>,
                 ) -> bool {
                     match expression {
-                        parser::Expression::String(_) => true,
+                        parser::Expression::String(_) | parser::Expression::FileRead(_) => true,
                         parser::Expression::Variable(variable) => string_parameters && parameters.contains_key(variable),
                         parser::Expression::Call { name, .. } => functions.get(name).is_some_and(|called| called.runtime_kind == Some(FunctionReturnKind::String)),
                         _ => false,
@@ -6975,7 +6991,7 @@ fn c_runtime_statements(
             }
             parser::Statement::Print(expression) => {
                 let value = c_runtime_expression(expression, parameters, locals, string_parameters, functions)?;
-                let is_string = matches!(expression, parser::Expression::String(_))
+                let is_string = matches!(expression, parser::Expression::String(_) | parser::Expression::FileRead(_))
                     || matches!(expression, parser::Expression::Variable(name) if string_parameters && parameters.contains_key(name))
                     || matches!(expression, parser::Expression::Call { name, .. } if functions.get(name).is_some_and(|function| function.runtime_kind == Some(FunctionReturnKind::String)));
                 let is_boolean = matches!(expression, parser::Expression::Boolean(_))

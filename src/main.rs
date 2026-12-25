@@ -4910,23 +4910,51 @@ fn execute_statements(
                     } else if matches!(then_flow, ExecutionFlow::FunctionExit) {
                         return Err("A function exit inside a runtime-dependent if branch must return a value in both branches".into());
                     }
-                    // Only declarations present in both branches are definitely initialized
-                    // after the conditional. Existing variables are merged by their runtime type.
-                    let merged_keys = then_variables.keys()
-                        .filter(|key| else_variables.contains_key(*key))
-                        .cloned()
-                        .collect::<Vec<_>>();
+                    // A branch that exits the application cannot reach the code after
+                    // the conditional. Merge from the only continuing branch in that case;
+                    // otherwise require the variable to be initialized consistently in both.
+                    let single_continuing_branch = if matches!(then_flow, ExecutionFlow::RuntimeExit)
+                        && !matches!(else_flow, ExecutionFlow::RuntimeExit) {
+                        Some(&else_variables)
+                    } else if matches!(else_flow, ExecutionFlow::RuntimeExit)
+                        && !matches!(then_flow, ExecutionFlow::RuntimeExit) {
+                        Some(&then_variables)
+                    } else {
+                        None
+                    };
+                    let merged_keys = if let Some(continuing) = single_continuing_branch {
+                        continuing.keys().cloned().collect::<Vec<_>>()
+                    } else {
+                        then_variables.keys()
+                            .filter(|key| else_variables.contains_key(*key))
+                            .cloned()
+                            .collect::<Vec<_>>()
+                    };
                     for key in merged_keys {
-                        let merged = match (then_variables.get(&key), else_variables.get(&key)) {
-                            (Some(Value::RuntimeString(RuntimeStringSource::Variable(left))), Some(Value::RuntimeString(RuntimeStringSource::Variable(right))))
-                                if left == &key && right == &key => Some(Value::RuntimeString(RuntimeStringSource::Variable(key.clone()))),
-                            (Some(Value::RuntimeArray(RuntimeStringSource::Variable(left))), Some(Value::RuntimeArray(RuntimeStringSource::Variable(right))))
-                                if left == &key && right == &key => Some(Value::RuntimeArray(RuntimeStringSource::Variable(key.clone()))),
-                            (Some(Value::RuntimeNumber(RuntimeNumberSource::Variable(left))), Some(Value::RuntimeNumber(RuntimeNumberSource::Variable(right))))
-                                if left == &key && right == &key => Some(Value::RuntimeNumber(RuntimeNumberSource::Variable(key.clone()))),
-                            (Some(Value::RuntimeBoolean(RuntimeBooleanSource::Variable(left))), Some(Value::RuntimeBoolean(RuntimeBooleanSource::Variable(right))))
-                                if left == &key && right == &key => Some(Value::RuntimeBoolean(RuntimeBooleanSource::Variable(key.clone()))),
-                            _ => None,
+                        let merged = if let Some(continuing) = single_continuing_branch {
+                            match continuing.get(&key) {
+                                Some(Value::RuntimeString(RuntimeStringSource::Variable(name))) if name == &key =>
+                                    Some(Value::RuntimeString(RuntimeStringSource::Variable(key.clone()))),
+                                Some(Value::RuntimeArray(RuntimeStringSource::Variable(name))) if name == &key =>
+                                    Some(Value::RuntimeArray(RuntimeStringSource::Variable(key.clone()))),
+                                Some(Value::RuntimeNumber(RuntimeNumberSource::Variable(name))) if name == &key =>
+                                    Some(Value::RuntimeNumber(RuntimeNumberSource::Variable(key.clone()))),
+                                Some(Value::RuntimeBoolean(RuntimeBooleanSource::Variable(name))) if name == &key =>
+                                    Some(Value::RuntimeBoolean(RuntimeBooleanSource::Variable(key.clone()))),
+                                _ => None,
+                            }
+                        } else {
+                            match (then_variables.get(&key), else_variables.get(&key)) {
+                                (Some(Value::RuntimeString(RuntimeStringSource::Variable(left))), Some(Value::RuntimeString(RuntimeStringSource::Variable(right))))
+                                    if left == &key && right == &key => Some(Value::RuntimeString(RuntimeStringSource::Variable(key.clone()))),
+                                (Some(Value::RuntimeArray(RuntimeStringSource::Variable(left))), Some(Value::RuntimeArray(RuntimeStringSource::Variable(right))))
+                                    if left == &key && right == &key => Some(Value::RuntimeArray(RuntimeStringSource::Variable(key.clone()))),
+                                (Some(Value::RuntimeNumber(RuntimeNumberSource::Variable(left))), Some(Value::RuntimeNumber(RuntimeNumberSource::Variable(right))))
+                                    if left == &key && right == &key => Some(Value::RuntimeNumber(RuntimeNumberSource::Variable(key.clone()))),
+                                (Some(Value::RuntimeBoolean(RuntimeBooleanSource::Variable(left))), Some(Value::RuntimeBoolean(RuntimeBooleanSource::Variable(right))))
+                                    if left == &key && right == &key => Some(Value::RuntimeBoolean(RuntimeBooleanSource::Variable(key.clone()))),
+                                _ => None,
+                            }
                         };
                         if let Some(value) = merged { variables.insert(key, value); }
                     }

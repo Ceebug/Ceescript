@@ -43,6 +43,11 @@ while counter > 0 {
     counter--;
 }
 
+staticArray = ["first", "second"];
+print staticArray.length;
+staticArray.push("third");
+print staticArray.length;
+
 runtimeArray = [args.get(14), runtimeText, 42, true, null];
 print runtimeArray.length;
 runtimeIndex = stringToNumber(args.get(15));

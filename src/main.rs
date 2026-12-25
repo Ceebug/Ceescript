@@ -2113,8 +2113,11 @@ fn collect_runtime_global_arrays(statements: &[parser::Statement]) -> HashSet<St
 }
 
 fn infer_runtime_function_kinds(functions: &mut HashMap<String, UserFunction>, statements: &[parser::Statement]) {
-    let global_types = collect_runtime_global_types(statements, functions);
+    let mut global_types = collect_runtime_global_types(statements, functions);
     let global_arrays = collect_runtime_global_arrays(statements);
+    for name in &global_arrays {
+        global_types.entry(name.clone()).or_insert(FunctionReturnKind::String);
+    }
     let (callsite_types, conflicting_calls) = infer_callsite_parameter_types(statements, functions);
     let array_parameter_types = infer_callsite_array_parameters(statements, functions);
     for (name, function) in functions.iter_mut() {
@@ -8779,7 +8782,7 @@ fn c_runtime_statements(
             parser::Statement::Assign { name, value, .. }
             | parser::Statement::PrivateAssign { name, value } => {
                 if let Some(global_type) = locals.get(name).filter(|local| local.starts_with("@globalstring:") || local.starts_with("@globalarray:") || local.starts_with("@globalnumber:") || local.starts_with("@globalboolean:")) {
-                    if global_type.starts_with("@globalstring:") {
+                    if global_type.starts_with("@globalstring:") || global_type.starts_with("@globalarray:") {
                         let (value_code, owned) = c_runtime_string_coercion(value, parameters, locals, string_parameters, functions)?;
                         output.push_str(&format!("{pad}{{ char *next_global = {value_code}; cs_global_set_string({name:?}, next_global); {} }}\n",
                             if owned { "free(next_global);" } else { "" }));

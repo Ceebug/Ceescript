@@ -2026,17 +2026,6 @@ fn runtime_function_body_supported(
                     && numeric_expression_supported(&arguments[1], parameters, locals, string_parameters, known)
                     && printable_string_expression(&arguments[2], parameters, locals, string_parameters, known),
             parser::Expression::Call { name, arguments } if name == "bluetooth.scan" => arguments.is_empty(),
-            parser::Expression::Call { name, arguments } if matches!(name.as_str(), "file.watch" | "bluetooth.pair" | "signal.wait") =>
-                arguments.len() == 1 && printable_string_expression(&arguments[0], parameters, locals, string_parameters, known),
-            parser::Expression::Call { name, arguments } if name == "serial.read" =>
-                arguments.len() == 3 && printable_string_expression(&arguments[0], parameters, locals, string_parameters, known)
-                    && numeric_expression_supported(&arguments[1], parameters, locals, string_parameters, known)
-                    && numeric_expression_supported(&arguments[2], parameters, locals, string_parameters, known),
-            parser::Expression::Call { name, arguments } if name == "serial.write" =>
-                arguments.len() == 3 && printable_string_expression(&arguments[0], parameters, locals, string_parameters, known)
-                    && numeric_expression_supported(&arguments[1], parameters, locals, string_parameters, known)
-                    && printable_string_expression(&arguments[2], parameters, locals, string_parameters, known),
-            parser::Expression::Call { name, arguments } if name == "bluetooth.scan" => arguments.is_empty(),
             parser::Expression::Call { name, arguments } if name == "getkey" => arguments.is_empty(),
             parser::Expression::Call { name, arguments } if name == "stringtonumber" || name == "hexstringtonumber" =>
                 arguments.len() == 1 && printable_string_expression(&arguments[0], parameters, locals, string_parameters, known),

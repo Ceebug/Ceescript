@@ -2057,7 +2057,7 @@ fn evaluate(
                 }
                 ExecutionFlow::Break => return Err("break cannot cross a function boundary".into()),
                 ExecutionFlow::ContinueLoop => {
-                    return Err("continue cannot cross a function boundary".into()),
+                    return Err("continue cannot cross a function boundary".into());
                 }
             }
             Ok(function_return.unwrap_or(Value::Number(0.0)))

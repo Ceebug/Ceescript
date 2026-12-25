@@ -47,6 +47,8 @@ runtimeArray = [args.get(14), runtimeText, 42, true, null];
 print runtimeArray.length;
 runtimeIndex = stringToNumber(args.get(15));
 print runtimeArray[runtimeIndex];
+runtimeArray.push(args.get(16));
+print runtimeArray.length;
 
 entries = file.list(runtimeDirectory);
 print entries.length;

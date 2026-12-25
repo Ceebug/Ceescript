@@ -172,6 +172,7 @@ fn run() -> Result<(), String> {
     #[cfg(not(all(target_os = "windows", target_arch = "aarch64")))]
     {
         let source_path = input.ok_or_else(usage)?;
+    let spinner = CompilationSpinner::start();
 
     let source = fs::read_to_string(&source_path)
         .map_err(|e| format!("Could not read '{}': {e}", source_path.display()))?;
@@ -212,7 +213,6 @@ fn run() -> Result<(), String> {
     let (output_path, executable_path) = (requested_output.clone(), requested_output);
 
     let object_path = executable_path.with_extension(if cfg!(windows) { "obj" } else { "o" });
-    let spinner = CompilationSpinner::start();
     emit_object(&program, &object_path, &opt_level)?;
     let (runtime_source_path, runtime_object_path) = compile_runtime_support(&object_path, &program)?;
 

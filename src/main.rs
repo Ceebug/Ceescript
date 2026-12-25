@@ -1056,6 +1056,7 @@ enum RuntimeNumberOperand {
 #[derive(Clone)]
 enum RuntimeFunctionArgument {
     String(StringOperand),
+    Array(StringOperand),
     Number(RuntimeNumberOperand),
 }
 
@@ -3623,7 +3624,13 @@ fn evaluate(
                     let mut runtime_arguments = Vec::with_capacity(arguments.len());
                     for (index, argument) in arguments.iter().enumerate() {
                         let value = evaluate(argument, variables, constants, functions, file_actions, in_function, return_value)?;
-                        if function.runtime_string_parameters.get(index).copied().unwrap_or(false) {
+                        if function.runtime_array_parameters.get(index).copied().unwrap_or(false) {
+                            runtime_arguments.push(RuntimeFunctionArgument::Array(match value {
+                                Value::Array(value) => StringOperand::Static(value_to_runtime_array_encoding(&Value::Array(value))?),
+                                Value::RuntimeArray(source) => StringOperand::Runtime(source),
+                                _ => return Err(format!("Runtime function '{name}' argument {} must be an array", index + 1)),
+                            }));
+                        } else if function.runtime_string_parameters.get(index).copied().unwrap_or(false) {
                             runtime_arguments.push(RuntimeFunctionArgument::String(match value {
                                 Value::String(value) => StringOperand::Static(value),
                                 Value::Number(value) => StringOperand::Static(value.to_string()),
@@ -5087,6 +5094,20 @@ fn emit_runtime_function_arguments(
     for (argument_index, argument) in arguments.iter().enumerate() {
         match argument {
             RuntimeFunctionArgument::String(value) => {
+                parameters.push(AbiParam::new(pointer_type));
+                let source = match value {
+                    StringOperand::Static(value) => RuntimeStringSource::Literal(value.clone()),
+                    StringOperand::Runtime(source) => source.clone(),
+                };
+                let (address, should_free) = emit_runtime_string_source(
+                    &source, index * 100 + argument_index, module, builder, pointer_type,
+                    long_type, imports, argc, argv, runtime_strings, runtime_numbers,
+                    network_handles,
+                )?;
+                values.push(address);
+                if should_free { owned.push(address); }
+            }
+            RuntimeFunctionArgument::Array(value) => {
                 parameters.push(AbiParam::new(pointer_type));
                 let source = match value {
                     StringOperand::Static(value) => RuntimeStringSource::Literal(value.clone()),

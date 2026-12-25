@@ -824,6 +824,7 @@ enum RuntimeStringSource {
     SecureRandom(u32),
     SecureRandomFrom(Box<RuntimeStringSource>),
     ArrayBuild(Vec<StringOperand>),
+    ArrayAppend { source: Box<RuntimeStringSource>, values: Vec<StringOperand> },
     ArrayItemDynamic { source: Box<RuntimeStringSource>, index: Box<RuntimeNumberSource> },
     NativeCall {
         operation: u32,
@@ -1949,6 +1950,28 @@ fn evaluate(
             for argument in arguments { evaluated.push(evaluate(argument, variables, constants, functions, file_actions, in_function, return_value)?); }
             match method {
                 "length" if evaluated.is_empty() => Ok(Value::RuntimeNumber(RuntimeNumberSource::ArrayLength(Box::new(source)))),
+                "push" if !evaluated.is_empty() => {
+                    let values = evaluated.into_iter().map(|value| match value {
+                        Value::String(value) => Ok(StringOperand::Static(value)),
+                        Value::Number(value) => Ok(StringOperand::Static(value.to_string())),
+                        Value::Boolean(value) => Ok(StringOperand::Static(value.to_string())),
+                        Value::Null => Ok(StringOperand::Static("null".into())),
+                        Value::RuntimeString(source) => Ok(StringOperand::Runtime(source)),
+                        Value::RuntimeNumber(source) => Ok(StringOperand::Runtime(RuntimeStringSource::NumberToString(Box::new(source)))),
+                        _ => Err("Runtime array.push accepts scalar values only".into()),
+                    }).collect::<Result<Vec<_>, String>>()?;
+                    let updated = RuntimeStringSource::ArrayAppend { source: Box::new(source), values };
+                    let key = if variables.contains_key(&format!("\0private:{receiver}")) {
+                        format!("\0private:{receiver}")
+                    } else if variables.contains_key(&format!("\0fileprivate:{receiver}")) {
+                        format!("\0fileprivate:{receiver}")
+                    } else {
+                        receiver.to_owned()
+                    };
+                    file_actions.push(CompiledAction::LoadRuntimeString { name: key.clone(), source: updated.clone() });
+                    variables.insert(key.clone(), Value::RuntimeArray(RuntimeStringSource::Variable(key)));
+                    Ok(Value::RuntimeNumber(RuntimeNumberSource::ArrayLength(Box::new(updated))))
+                }
                 "includes" if evaluated.len() == 1 => {
                     let value = match evaluated.remove(0) { Value::String(value) => StringOperand::Static(value), Value::RuntimeString(source) => StringOperand::Runtime(source), _ => return Err("array.includes expects a string".into()) };
                     Ok(Value::RuntimeBoolean(RuntimeBooleanSource::ArrayIncludes { source: Box::new(source), value }))

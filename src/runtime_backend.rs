@@ -140,16 +140,24 @@ pub fn emit_c_tables(program: &RuntimeProgram) -> Result<String, String> {
         }
     }
     output.push_str("static const CsVmFunction cs_vm_functions[] = {\n");
-    for (index, function) in program.functions.iter().enumerate() {
-        output.push_str(&format!(
-            "    {{{}, cs_vm_parameters_{index}, {}, cs_vm_function_code_{index}, {}}},\n",
-            c_string(&function.name), function.parameters.len(), function.code.len()
-        ));
+    if program.functions.is_empty() {
+        output.push_str("    {NULL, NULL, 0, NULL, 0},\n");
+    } else {
+        for (index, function) in program.functions.iter().enumerate() {
+            output.push_str(&format!(
+                "    {{{}, cs_vm_parameters_{index}, {}, cs_vm_function_code_{index}, {}}},\n",
+                c_string(&function.name), function.parameters.len(), function.code.len()
+            ));
+        }
     }
     output.push_str("};\n");
     output.push_str("static const CsVmAlias cs_vm_aliases[] = {\n");
-    for (alias, target) in &program.aliases {
-        output.push_str(&format!("    {{{}, {}}},\n", c_string(alias), c_string(target)));
+    if program.aliases.is_empty() {
+        output.push_str("    {NULL, NULL},\n");
+    } else {
+        for (alias, target) in &program.aliases {
+            output.push_str(&format!("    {{{}, {}}},\n", c_string(alias), c_string(target)));
+        }
     }
     output.push_str("};\n");
     output.push_str(&format!(

@@ -1359,6 +1359,8 @@ char *cs_utf8_substring(const char *text, size_t start, size_t end) {
     return cs_utf8_slice(text, start, end);
 }
 
+char *cs_array_build(const char *const *items, size_t count);
+
 char *cs_array_build_owned(char **items, size_t count) {
     char *result = cs_array_build((const char *const *)items, count);
     if (items != NULL) {

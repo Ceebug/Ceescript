@@ -852,10 +852,17 @@ enum RuntimeStringSource {
     CaseConvert { source: Box<RuntimeStringSource>, uppercase: bool },
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FunctionReturnKind {
+    Number,
+    Boolean,
+}
+
 #[derive(Clone)]
 struct UserFunction {
     parameters: Vec<String>,
     body: Vec<parser::Statement>,
+    runtime_kind: Option<FunctionReturnKind>,
 }
 
 #[derive(Clone)]
@@ -1116,6 +1123,7 @@ fn collect_functions(
                         UserFunction {
                             parameters: parameters.clone(),
                             body: body.clone(),
+                            runtime_kind: None,
                         },
                     )
                     .is_some()
@@ -1156,7 +1164,120 @@ fn collect_functions(
         }
         pending = unresolved;
     }
+    infer_runtime_function_kinds(&mut functions);
     Ok(functions)
+}
+
+fn infer_runtime_function_kinds(functions: &mut HashMap<String, UserFunction>) {
+    let mut inferred = HashMap::<String, FunctionReturnKind>::new();
+    for _ in 0..functions.len().max(1) {
+        let snapshot = inferred.clone();
+        let mut changed = false;
+        for (name, function) in functions.iter() {
+            if inferred.contains_key(name) { continue; }
+            if let Some(kind) = infer_function_return_kind(&function.body, &function.parameters, &snapshot) {
+                inferred.insert(name.clone(), kind);
+                changed = true;
+            }
+        }
+        if !changed { break; }
+    }
+
+    loop {
+        let mut rejected = Vec::new();
+        for (name, function) in functions.iter() {
+            if inferred.contains_key(name) && !runtime_function_body_supported(&function.body, &function.parameters, &inferred) {
+                rejected.push(name.clone());
+            }
+        }
+        if rejected.is_empty() { break; }
+        for name in rejected { inferred.remove(&name); }
+    }
+
+    for (name, function) in functions.iter_mut() {
+        function.runtime_kind = inferred.get(name).copied();
+    }
+}
+
+fn infer_function_return_kind(
+    statements: &[parser::Statement],
+    parameters: &[String],
+    known: &HashMap<String, FunctionReturnKind>,
+) -> Option<FunctionReturnKind> {
+    fn infer_expression(expression: &parser::Expression, parameters: &[String], known: &HashMap<String, FunctionReturnKind>) -> Option<FunctionReturnKind> {
+        match expression {
+            parser::Expression::Number(_) | parser::Expression::UnaryMinus(_) => Some(FunctionReturnKind::Number),
+            parser::Expression::Boolean(_) => Some(FunctionReturnKind::Boolean),
+            parser::Expression::Variable(name) if parameters.contains(name) => Some(FunctionReturnKind::Number),
+            parser::Expression::Binary { op, .. } => match op {
+                parser::BinaryOp::Equal | parser::BinaryOp::NotEqual | parser::BinaryOp::Greater
+                | parser::BinaryOp::Less | parser::BinaryOp::GreaterEqual | parser::BinaryOp::LessEqual
+                | parser::BinaryOp::And | parser::BinaryOp::Or => Some(FunctionReturnKind::Boolean),
+                _ => Some(FunctionReturnKind::Number),
+            },
+            parser::Expression::Call { name, .. } => known.get(name).copied().or_else(|| {
+                matches!(name.as_str(), "abs" | "round" | "floor" | "ceil" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "sqrt" | "pow")
+                    .then_some(FunctionReturnKind::Number)
+            }),
+            _ => None,
+        }
+    }
+
+    fn visit(statements: &[parser::Statement], parameters: &[String], known: &HashMap<String, FunctionReturnKind>, found: &mut Vec<FunctionReturnKind>) {
+        for statement in statements {
+            match statement {
+                parser::Statement::Return(expression) => {
+                    if let Some(kind) = infer_expression(expression, parameters, known) { found.push(kind); }
+                }
+                parser::Statement::If { then_branch, else_branch, .. } => {
+                    visit(then_branch, parameters, known, found);
+                    visit(else_branch, parameters, known, found);
+                }
+                parser::Statement::While { body, .. } => visit(body, parameters, known, found),
+                _ => {}
+            }
+        }
+    }
+
+    let mut found = Vec::new();
+    visit(statements, parameters, known, &mut found);
+    let first = *found.first()?;
+    found.iter().all(|kind| *kind == first).then_some(first)
+}
+
+fn runtime_function_body_supported(
+    statements: &[parser::Statement],
+    parameters: &[String],
+    known: &HashMap<String, FunctionReturnKind>,
+) -> bool {
+    fn expression_supported(expression: &parser::Expression, parameters: &[String], known: &HashMap<String, FunctionReturnKind>) -> bool {
+        match expression {
+            parser::Expression::Number(_) | parser::Expression::Boolean(_) => true,
+            parser::Expression::Variable(name) => parameters.contains(name),
+            parser::Expression::UnaryMinus(value) => expression_supported(value, parameters, known),
+            parser::Expression::Binary { left, right, .. } => expression_supported(left, parameters, known) && expression_supported(right, parameters, known),
+            parser::Expression::Call { name, arguments } => {
+                (known.contains_key(name) || matches!(name.as_str(), "abs" | "round" | "floor" | "ceil" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "sqrt" | "pow"))
+                    && arguments.iter().all(|argument| expression_supported(argument, parameters, known))
+            }
+            _ => false,
+        }
+    }
+
+    statements.iter().all(|statement| match statement {
+        parser::Statement::Return(expression) => expression_supported(expression, parameters, known),
+        parser::Statement::Exit(_) | parser::Statement::Break | parser::Statement::Continue => true,
+        parser::Statement::If { condition, then_branch, else_branch } =>
+            expression_supported(condition, parameters, known)
+                && runtime_function_body_supported(then_branch, parameters, known)
+                && runtime_function_body_supported(else_branch, parameters, known),
+        parser::Statement::While { condition, body } =>
+            expression_supported(condition, parameters, known)
+                && runtime_function_body_supported(body, parameters, known),
+        parser::Statement::Expression(parser::Expression::Call { name, arguments }) =>
+            known.contains_key(name) && arguments.iter().all(|argument| expression_supported(argument, parameters, known)),
+        _ => false,
+    })
 }
 
 thread_local! {

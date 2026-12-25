@@ -2321,6 +2321,33 @@ fn runtime_function_return_type_summary(
     if kinds.is_empty() { "no recognized return expressions".into() } else { kinds.join(", ") }
 }
 
+fn contains_string_expression(
+    expression: &parser::Expression,
+    known: &HashMap<String, FunctionReturnKind>,
+) -> bool {
+    match expression {
+        parser::Expression::String(_)
+        | parser::Expression::FileRead(_)
+        | parser::Expression::Array(_)
+        | parser::Expression::Index(_, _) => true,
+        parser::Expression::Variable(name) => known.get(name) == Some(&FunctionReturnKind::String),
+        parser::Expression::Binary { left, op: parser::BinaryOp::Add, right } =>
+            contains_string_expression(left, known) || contains_string_expression(right, known),
+        parser::Expression::MethodCall { name, .. } =>
+            matches!(name.as_str(), "slice" | "tolowercase" | "touppercase" | "indexof"),
+        parser::Expression::Call { name, .. } =>
+            matches!(name.as_str(),
+                "input" | "env.get" | "env.set" | "env.remove" | "stdin.read"
+                | "numbertostring" | "numbertohexstring" | "random.secure"
+                | "system.info" | "terminal.info" | "cursor.hide" | "cursor.show"
+                | "cls" | "clear" | "warn" | "info" | "listInput"
+                | "file.list" | "getkey" | "file.watch" | "serial.read"
+                | "serial.write" | "bluetooth.scan" | "bluetooth.pair" | "signal.wait")
+                || known.get(name) == Some(&FunctionReturnKind::String),
+        _ => false,
+    }
+}
+
 fn runtime_function_rejection_reason(
     function: &UserFunction,
     functions: &HashMap<String, UserFunction>,

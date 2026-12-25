@@ -1556,6 +1556,13 @@ int32_t cs_file_is_dir(const char *path) {
 #endif
 }
 
+int32_t cs_file_is_dir_owned_path(char *path) {
+    if (path == NULL) return 0;
+    int32_t result = cs_file_is_dir(path);
+    free(path);
+    return result;
+}
+
 static int cs_append_key(char **buffer, size_t *length, size_t *capacity, const char *key) {
     size_t key_length = strlen(key);
     size_t encoded_length = key_length == 0 ? 1u : key_length;

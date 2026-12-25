@@ -9182,7 +9182,7 @@ fn c_runtime_expression(
 }
 
 fn c_runtime_local_name(locals: &HashMap<String, String>, name: &str) -> Option<String> {
-    locals.get(name).map(|local| local.strip_prefix("@string:").or_else(|| local.strip_prefix("@array:")).unwrap_or(local).to_owned())
+    locals.get(name).map(|local| local.strip_prefix("@string:").or_else(|| local.strip_prefix("@array:")).or_else(|| local.strip_prefix("@boolean:")).unwrap_or(local).to_owned())
 }
 
 fn c_runtime_statements(
@@ -9463,6 +9463,7 @@ fn generate_runtime_function_source(program: &parser::Program) -> Result<String,
         let string_local_names = collect_runtime_string_private_names(
             &function.body, &function.parameters, &function.runtime_string_parameters, &known,
         );
+        let boolean_local_names = collect_runtime_boolean_private_names(&function.body, &known);
         let mut array_return_names = functions.iter()
             .filter_map(|(function_name, function)| function.runtime_array_return.then_some(function_name.clone()))
             .collect::<HashSet<_>>();
@@ -9475,6 +9476,7 @@ fn generate_runtime_function_source(program: &parser::Program) -> Result<String,
                 local.clone(),
                 if array_local_names.contains(local) { format!("@array:local{index}") }
                 else if string_local_names.contains(local) { format!("@string:local{index}") }
+                else if boolean_local_names.contains(local) { format!("@boolean:local{index}") }
                 else { format!("local{index}") },
             ))
             .collect::<HashMap<_, _>>();
@@ -9510,6 +9512,8 @@ fn generate_runtime_function_source(program: &parser::Program) -> Result<String,
             let local_name = local.strip_prefix("@string:").or_else(|| local.strip_prefix("@array:")).unwrap_or(local);
             if local.starts_with("@string:") || local.starts_with("@array:") {
                 source.push_str(&format!("    char *{local_name} = NULL;\n"));
+            } else if local.starts_with("@boolean:") {
+                source.push_str(&format!("    int32_t {local_name} = 0;\n"));
             } else {
                 source.push_str(&format!("    double {local_name} = 0.0;\n"));
             }

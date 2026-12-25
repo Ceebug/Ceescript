@@ -1639,6 +1639,25 @@ fn runtime_function_body_supported(
         }
     }
 
+    fn numeric_expression_supported(expression: &parser::Expression, parameters: &[String], locals: &HashSet<String>, string_parameters: bool, known: &HashMap<String, FunctionReturnKind>) -> bool {
+        match expression {
+            parser::Expression::Number(_) => true,
+            parser::Expression::Variable(name) => locals.contains(name) || (!string_parameters && parameters.contains(name)),
+            parser::Expression::UnaryMinus(value) => numeric_expression_supported(value, parameters, locals, string_parameters, known),
+            parser::Expression::Binary { left, op, right } if matches!(op,
+                parser::BinaryOp::Add | parser::BinaryOp::Subtract | parser::BinaryOp::Multiply
+                | parser::BinaryOp::Divide | parser::BinaryOp::Remainder
+            ) => numeric_expression_supported(left, parameters, locals, string_parameters, known)
+                && numeric_expression_supported(right, parameters, locals, string_parameters, known),
+            parser::Expression::Call { name, arguments } => {
+                (known.get(name) == Some(&FunctionReturnKind::Number)
+                    || matches!(name.as_str(), "abs" | "round" | "floor" | "ceil" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "sqrt" | "pow"))
+                    && arguments.iter().all(|argument| numeric_expression_supported(argument, parameters, locals, string_parameters, known))
+            }
+            _ => false,
+        }
+    }
+
     fn printable_string_expression(expression: &parser::Expression, parameters: &[String], locals: &HashSet<String>, string_parameters: bool, known: &HashMap<String, FunctionReturnKind>) -> bool {
         match expression {
             parser::Expression::String(value) => value.is_ascii() && !value.chars().any(|character| character.is_ascii_control()),
@@ -1648,8 +1667,7 @@ fn runtime_function_body_supported(
                 arguments.len() == 1 && printable_string_expression(&arguments[0], parameters, locals, string_parameters, known),
             parser::Expression::Call { name, arguments } if name == "stdin.read" => arguments.is_empty(),
             parser::Expression::Call { name, arguments } if name == "numbertostring" || name == "numbertohexstring" =>
-                arguments.len() == 1 && expression_supported(&arguments[0], parameters, locals, string_parameters, known)
-                    && !contains_string_expression(&arguments[0], known),
+                arguments.len() == 1 && numeric_expression_supported(&arguments[0], parameters, locals, string_parameters, known),
             parser::Expression::Call { name, arguments } => known.get(name) == Some(&FunctionReturnKind::String)
                 && arguments.iter().all(|argument| expression_supported(argument, parameters, locals, string_parameters, known)),
             _ => false,
@@ -1682,8 +1700,7 @@ fn runtime_function_body_supported(
                 arguments.len() == 1 && printable_string_expression(&arguments[0], parameters, locals, string_parameters, known),
             parser::Expression::Call { name, arguments } if name == "stdin.read" => arguments.is_empty(),
             parser::Expression::Call { name, arguments } if name == "numbertostring" || name == "numbertohexstring" =>
-                arguments.len() == 1 && expression_supported(&arguments[0], parameters, locals, string_parameters, known)
-                    && !contains_string_expression(&arguments[0], known),
+                arguments.len() == 1 && numeric_expression_supported(&arguments[0], parameters, locals, string_parameters, known),
             parser::Expression::Call { name, arguments } => {
                 (known.get(name).is_some_and(|kind| *kind != FunctionReturnKind::String) || (!known.contains_key(name) && matches!(name.as_str(), "abs" | "round" | "floor" | "ceil" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "sqrt" | "pow")))
                     && arguments.iter().all(|argument| !contains_string_expression(argument, known) && expression_supported(argument, parameters, locals, string_parameters, known))

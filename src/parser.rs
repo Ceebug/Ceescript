@@ -416,6 +416,12 @@ impl Parser {
             }
             parameters.push(parameter);
             self.take();
+            if self.peek() == Token::Comma {
+                self.take();
+                if !matches!(self.peek(), Token::Identifier(_)) {
+                    return Err("Expected a function parameter after ','".into());
+                }
+            }
         }
         let body = self.block()?;
         Ok(Statement::Function {

@@ -7864,7 +7864,7 @@ fn c_runtime_expression_is_string(
     match expression {
         parser::Expression::String(_) | parser::Expression::FileRead(_) | parser::Expression::Array(_) | parser::Expression::Index(_, _) => true,
         parser::Expression::Variable(name) => runtime_c_parameter_is_string(parameters, string_parameters, name)
-            || locals.get(name).is_some_and(|local| local.starts_with("@string:") || local.starts_with("@array:")),
+            || locals.get(name).is_some_and(|local| local.starts_with("@string:") || local.starts_with("@array:") || local.starts_with("@globalstring:")),
         parser::Expression::Binary { left, op: parser::BinaryOp::Add, right } =>
             c_runtime_expression_is_string(left, parameters, locals, string_parameters, functions)
                 || c_runtime_expression_is_string(right, parameters, locals, string_parameters, functions),
@@ -8097,9 +8097,17 @@ fn c_runtime_expression(
         parser::Expression::Variable(name) => parameters.get(name)
             .map(|index| format!("arg{index}"))
             .or_else(|| locals.get(name).map(|local| {
-                local.strip_prefix("@string:").or_else(|| local.strip_prefix("@array:"))
-                    .map(|value| format!("cs_duplicate_text({value})"))
-                    .unwrap_or_else(|| local.clone())
+                if local.starts_with("@globalstring:") {
+                    format!("cs_global_get_string_owned({name:?})")
+                } else if local.starts_with("@globalboolean:") {
+                    format!("cs_global_get_boolean({name:?})")
+                } else if local.starts_with("@globalnumber:") {
+                    format!("cs_global_get_number({name:?})")
+                } else {
+                    local.strip_prefix("@string:").or_else(|| local.strip_prefix("@array:"))
+                        .map(|value| format!("cs_duplicate_text({value})"))
+                        .unwrap_or_else(|| local.clone())
+                }
             }))
             .ok_or_else(|| format!("Runtime-native function references unsupported variable '{name}'")),
         parser::Expression::MethodCall { receiver, name, arguments } => {
@@ -8776,6 +8784,15 @@ fn generate_runtime_function_source(program: &parser::Program) -> Result<String,
                 else { format!("local{index}") },
             ))
             .collect::<HashMap<_, _>>();
+        for (global, kind) in &function.runtime_global_types {
+            if locals.contains_key(global) { continue; }
+            let marker = match kind {
+                FunctionReturnKind::String => format!("@globalstring:{global}"),
+                FunctionReturnKind::Boolean => format!("@globalboolean:{global}"),
+                FunctionReturnKind::Number => format!("@globalnumber:{global}"),
+            };
+            locals.insert(global.clone(), marker);
+        }
         for (index, parameter) in function.parameters.iter().enumerate() {
             if function.runtime_array_parameters.get(index).copied().unwrap_or(false) {
                 locals.insert(parameter.clone(), format!("@array:arg{index}"));

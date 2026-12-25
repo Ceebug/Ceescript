@@ -1306,6 +1306,32 @@ char *cs_array_build(const char *const *items, size_t count) {
     return result;
 }
 
+char *cs_array_append(const char *encoded, const char *const *items, size_t count) {
+    if (encoded == NULL) return NULL;
+    size_t existing_length = strlen(encoded);
+    size_t existing_count = cs_array_count(encoded);
+    size_t total = existing_length + 1;
+    for (size_t index = 0; index < count; index++) {
+        if (items == NULL || items[index] == NULL || strchr(items[index], '\x1f') != NULL) return NULL;
+        size_t separator = existing_count + index != 0 ? 1u : 0u;
+        size_t length = strlen(items[index]);
+        if (separator > SIZE_MAX - total || length > SIZE_MAX - total - separator) return NULL;
+        total += separator + length;
+    }
+    char *result = (char *)malloc(total);
+    if (result == NULL) return NULL;
+    memcpy(result, encoded, existing_length);
+    size_t offset = existing_length;
+    for (size_t index = 0; index < count; index++) {
+        if (existing_count + index != 0) result[offset++] = '\x1f';
+        size_t length = strlen(items[index]);
+        memcpy(result + offset, items[index], length);
+        offset += length;
+    }
+    result[offset] = '\0';
+    return result;
+}
+
 int32_t cs_file_is_dir(const char *path) {
     if (path == NULL) return 0;
 #ifdef _WIN32

@@ -876,6 +876,20 @@ enum Value {
     NetworkHandle(String),
 }
 
+fn encode_runtime_array_item(value: &str) -> String {
+    if value.is_empty() {
+        return "\u{1e}".to_owned();
+    }
+    let mut encoded = String::with_capacity(value.len());
+    for character in value.chars() {
+        if matches!(character, '\u{1d}' | '\u{1e}' | '\u{1f}') {
+            encoded.push('\u{1d}');
+        }
+        encoded.push(character);
+    }
+    encoded
+}
+
 fn value_to_runtime_array_encoding(value: &Value) -> Result<String, String> {
     let Value::Array(values) = value else {
         return Err("Only arrays can be encoded as runtime arrays".into());
@@ -885,11 +899,10 @@ fn value_to_runtime_array_encoding(value: &Value) -> Result<String, String> {
         Value::Boolean(value) => Ok(value.to_string()),
         Value::Number(value) if value.is_finite() => Ok(value.to_string()),
         Value::Number(_) => Err("Runtime arrays cannot contain non-finite numbers".into()),
-        Value::String(value) if !value.contains('\u{1f}') => Ok(value.clone()),
-        Value::String(_) => Err("Runtime array strings cannot contain the reserved unit-separator character".into()),
+        Value::String(value) => Ok(value.clone()),
         _ => Err("Nested or unresolved values cannot yet be encoded in runtime arrays".into()),
     }).collect::<Result<Vec<_>, String>>()?;
-    Ok(items.join("\u{1f}"))
+    Ok(items.iter().map(|item| encode_runtime_array_item(item)).collect::<Vec<_>>().join("\u{1f}"))
 }
 
 #[derive(Clone)]

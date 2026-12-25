@@ -71,6 +71,21 @@ while counter > 0 {
     counter--;
 }
 
+outerCounter = stringToNumber(args.get(50));
+while outerCounter > 0 {
+    innerCounter = stringToNumber(args.get(51));
+    while innerCounter > 0 {
+        innerCounter--;
+        if innerCounter = 2 {
+            continue;
+        }
+        if innerCounter = 1 {
+            break;
+        }
+    }
+    outerCounter--;
+}
+
 emptyStringArray = [""];
 print emptyStringArray.length;
 print emptyStringArray[0];

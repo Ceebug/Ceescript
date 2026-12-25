@@ -6792,7 +6792,7 @@ fn generate_runtime_function_source(program: &parser::Program) -> Result<String,
             FunctionReturnKind::String => "char *",
         };
         let parameters = (0..function.parameters.len())
-            .map(|index| format!("double arg{index}"))
+            .map(|index| if function.runtime_string_parameters { format!("const char *arg{index}") } else { format!("double arg{index}") })
             .collect::<Vec<_>>()
             .join(", ");
         source.push_str(&format!("{return_type} {}({});\n", runtime_function_symbol(name), if parameters.is_empty() { "void" } else { parameters.as_str() }));
@@ -6822,7 +6822,7 @@ fn generate_runtime_function_source(program: &parser::Program) -> Result<String,
         for local in locals.values() {
             source.push_str(&format!("    double {local} = 0.0;\n"));
         }
-        source.push_str(&c_runtime_statements(&function.body, &parameters, &locals, &functions, 1)?);
+        source.push_str(&c_runtime_statements(&function.body, &parameters, &locals, function.runtime_string_parameters, &functions, 1)?);
         source.push_str("    return result;\n}\n");
     }
     Ok(source)

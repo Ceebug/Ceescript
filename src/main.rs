@@ -1329,14 +1329,19 @@ fn infer_callsite_parameter_types(
     statements: &[parser::Statement],
     functions: &HashMap<String, UserFunction>,
 ) -> (HashMap<String, Vec<Option<bool>>>, HashSet<String>) {
-    fn expression_type(expression: &parser::Expression, functions: &HashMap<String, UserFunction>) -> Option<bool> {
+    fn expression_type(
+        expression: &parser::Expression,
+        functions: &HashMap<String, UserFunction>,
+        variables: &HashMap<String, bool>,
+    ) -> Option<bool> {
         match expression {
             parser::Expression::String(_) | parser::Expression::FileRead(_) => Some(true),
             parser::Expression::Number(_) => Some(false),
-            parser::Expression::UnaryMinus(value) => (expression_type(value, functions) == Some(false)).then_some(false),
+            parser::Expression::Variable(name) => variables.get(name).copied(),
+            parser::Expression::UnaryMinus(value) => (expression_type(value, functions, variables) == Some(false)).then_some(false),
             parser::Expression::Binary { left, op, right } => {
-                let left_type = expression_type(left, functions);
-                let right_type = expression_type(right, functions);
+                let left_type = expression_type(left, functions, variables);
+                let right_type = expression_type(right, functions, variables);
                 match op {
                     parser::BinaryOp::Add if left_type == Some(true) && right_type == Some(true) => Some(true),
                     parser::BinaryOp::Add if left_type == Some(false) && right_type == Some(false) => Some(false),
@@ -1365,9 +1370,40 @@ fn infer_callsite_parameter_types(
         }
     }
 
+    fn collect_top_level_variable_types(
+        statements: &[parser::Statement],
+        functions: &HashMap<String, UserFunction>,
+    ) -> HashMap<String, bool> {
+        let mut variables = HashMap::new();
+        let mut conflicts = HashSet::new();
+        for statement in statements {
+            let assignment = match statement {
+                parser::Statement::Assign { name, value, .. } | parser::Statement::PrivateAssign { name, value } => Some((name, value)),
+                _ => None,
+            };
+            if let Some((name, value)) = assignment {
+                let Some(value_type) = expression_type(value, functions, &variables) else {
+                    variables.remove(name);
+                    conflicts.insert(name.clone());
+                    continue;
+                };
+                if conflicts.contains(name) { continue; }
+                match variables.get(name) {
+                    Some(previous) if *previous != value_type => {
+                        variables.remove(name);
+                        conflicts.insert(name.clone());
+                    }
+                    _ => { variables.insert(name.clone(), value_type); }
+                }
+            }
+        }
+        variables
+    }
+
     fn visit_expression(
         expression: &parser::Expression,
         functions: &HashMap<String, UserFunction>,
+        variables: &HashMap<String, bool>,
         hints: &mut HashMap<String, Vec<Option<bool>>>,
         conflicts: &mut HashSet<String>,
     ) {
@@ -1376,7 +1412,7 @@ fn infer_callsite_parameter_types(
                 if let Some(function) = functions.get(name) {
                     let entry = hints.entry(name.clone()).or_insert_with(|| vec![None; function.parameters.len()]);
                     for (index, argument) in arguments.iter().enumerate().take(entry.len()) {
-                        if let Some(argument_type) = expression_type(argument, functions) {
+                        if let Some(argument_type) = expression_type(argument, functions, variables) {
                             match entry[index] {
                                 None => entry[index] = Some(argument_type),
                                 Some(previous) if previous != argument_type => { conflicts.insert(name.clone()); }
@@ -1386,27 +1422,27 @@ fn infer_callsite_parameter_types(
                     }
                 }
                 for argument in arguments {
-                    visit_expression(argument, functions, hints, conflicts);
+                    visit_expression(argument, functions, variables, hints, conflicts);
                 }
             }
             parser::Expression::Array(items) => {
-                for item in items { visit_expression(item, functions, hints, conflicts); }
+                for item in items { visit_expression(item, functions, variables, hints, conflicts); }
             }
             parser::Expression::Index(receiver, index) => {
-                visit_expression(receiver, functions, hints, conflicts);
-                visit_expression(index, functions, hints, conflicts);
+                visit_expression(receiver, functions, variables, hints, conflicts);
+                visit_expression(index, functions, variables, hints, conflicts);
             }
             parser::Expression::FileRead(path) | parser::Expression::UnaryMinus(path) => {
-                visit_expression(path, functions, hints, conflicts);
+                visit_expression(path, functions, variables, hints, conflicts);
             }
             parser::Expression::MethodCall { receiver, arguments, .. } => {
-                visit_expression(receiver, functions, hints, conflicts);
-                for argument in arguments { visit_expression(argument, functions, hints, conflicts); }
+                visit_expression(receiver, functions, variables, hints, conflicts);
+                for argument in arguments { visit_expression(argument, functions, variables, hints, conflicts); }
             }
-            parser::Expression::Property { receiver, .. } => visit_expression(receiver, functions, hints, conflicts),
+            parser::Expression::Property { receiver, .. } => visit_expression(receiver, functions, variables, hints, conflicts),
             parser::Expression::Binary { left, right, .. } => {
-                visit_expression(left, functions, hints, conflicts);
-                visit_expression(right, functions, hints, conflicts);
+                visit_expression(left, functions, variables, hints, conflicts);
+                visit_expression(right, functions, variables, hints, conflicts);
             }
             _ => {}
         }
@@ -1415,6 +1451,7 @@ fn infer_callsite_parameter_types(
     fn visit_statements(
         statements: &[parser::Statement],
         functions: &HashMap<String, UserFunction>,
+        variables: &HashMap<String, bool>,
         hints: &mut HashMap<String, Vec<Option<bool>>>,
         conflicts: &mut HashSet<String>,
     ) {
@@ -1422,36 +1459,41 @@ fn infer_callsite_parameter_types(
             match statement {
                 parser::Statement::Print(expression) | parser::Statement::Expression(expression)
                 | parser::Statement::Return(expression) | parser::Statement::Exit(expression)
-                | parser::Statement::ExitApp(expression) => visit_expression(expression, functions, hints, conflicts),
-                parser::Statement::Assign { value, .. } | parser::Statement::PrivateAssign { value, .. } => visit_expression(value, functions, hints, conflicts),
-                parser::Statement::CompoundAssign { value, .. } => visit_expression(value, functions, hints, conflicts),
+                | parser::Statement::ExitApp(expression) => visit_expression(expression, functions, variables, hints, conflicts),
+                parser::Statement::Assign { value, .. } | parser::Statement::PrivateAssign { value, .. } => visit_expression(value, functions, variables, hints, conflicts),
+                parser::Statement::CompoundAssign { value, .. } => visit_expression(value, functions, variables, hints, conflicts),
                 parser::Statement::FileWrite { path, contents, .. } => {
-                    visit_expression(path, functions, hints, conflicts);
-                    visit_expression(contents, functions, hints, conflicts);
+                    visit_expression(path, functions, variables, hints, conflicts);
+                    visit_expression(contents, functions, variables, hints, conflicts);
                 }
-                parser::Statement::FileCreate(path) | parser::Statement::FileDelete(path) => visit_expression(path, functions, hints, conflicts),
+                parser::Statement::FileCreate(path) | parser::Statement::FileDelete(path) => visit_expression(path, functions, variables, hints, conflicts),
                 parser::Statement::FileRename { source, destination } => {
-                    visit_expression(source, functions, hints, conflicts);
-                    visit_expression(destination, functions, hints, conflicts);
+                    visit_expression(source, functions, variables, hints, conflicts);
+                    visit_expression(destination, functions, variables, hints, conflicts);
                 }
                 parser::Statement::If { condition, then_branch, else_branch } => {
-                    visit_expression(condition, functions, hints, conflicts);
-                    visit_statements(then_branch, functions, hints, conflicts);
-                    visit_statements(else_branch, functions, hints, conflicts);
+                    visit_expression(condition, functions, variables, hints, conflicts);
+                    visit_statements(then_branch, functions, variables, hints, conflicts);
+                    visit_statements(else_branch, functions, variables, hints, conflicts);
                 }
                 parser::Statement::While { condition, body } => {
-                    visit_expression(condition, functions, hints, conflicts);
-                    visit_statements(body, functions, hints, conflicts);
+                    visit_expression(condition, functions, variables, hints, conflicts);
+                    visit_statements(body, functions, variables, hints, conflicts);
                 }
-                parser::Statement::Function { body, .. } => visit_statements(body, functions, hints, conflicts),
+                parser::Statement::Function { parameters: function_parameters, body, .. } => {
+                    let mut function_variables = variables.clone();
+                    for parameter in function_parameters { function_variables.remove(parameter); }
+                    visit_statements(body, functions, &function_variables, hints, conflicts);
+                }
                 _ => {}
             }
         }
     }
 
+    let variables = collect_top_level_variable_types(statements, functions);
     let mut hints = HashMap::new();
     let mut conflicts = HashSet::new();
-    visit_statements(statements, functions, &mut hints, &mut conflicts);
+    visit_statements(statements, functions, &variables, &mut hints, &mut conflicts);
     (hints, conflicts)
 }
 

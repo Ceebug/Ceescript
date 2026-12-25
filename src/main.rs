@@ -5622,6 +5622,29 @@ StreamKind::Stderr => stderr_write_id,
                     network_handles.insert(variable.clone(), handle);
                     None
                 }
+                CompiledAction::UdpSendRuntime { variable, contents, host, port } => {
+                    let handle = *network_handles.get(variable).ok_or_else(|| format!("UDP socket '{variable}' was used before it was opened"))?;
+                    let imports = RuntimeImports { fopen: fopen_id, fclose: fclose_id, getenv: getenv_id, fseek: fseek_id, ftell: ftell_id, calloc: calloc_id, fread: fread_id, strlen: strlen_id, memcpy: memcpy_id, stdin_read: stdin_read_id, tcp_receive: tcp_receive_id, udp_receive: udp_receive_id, secure_random: secure_random_id };
+                    let (contents_address, contents_should_free) = match contents {
+                        StringOperand::Static(value) => (declare_string("udp_send_data", value, &mut module, &mut builder)?, false),
+                        StringOperand::Runtime(source) => emit_runtime_string_source(source, index, &mut module, &mut builder, pointer_type, long_type, &imports, argc, argv, &runtime_strings, &runtime_numbers, &network_handles)?,
+                    };
+                    let (host_address, host_should_free) = emit_runtime_string_source(host, index + 1, &mut module, &mut builder, pointer_type, long_type, &imports, argc, argv, &runtime_strings, &runtime_numbers, &network_handles)?;
+                    let port = emit_runtime_number(port, index + 2, &mut module, &mut builder, pointer_type, long_type, &imports, argc, argv, &runtime_strings, &runtime_numbers, &network_handles)?;
+                    let mut signature = module.make_signature();
+                    signature.params.push(AbiParam::new(pointer_type));
+                    signature.params.push(AbiParam::new(pointer_type));
+                    signature.params.push(AbiParam::new(pointer_type));
+                    signature.params.push(AbiParam::new(types::F64));
+                    signature.returns.push(AbiParam::new(types::I32));
+                    let function = module.declare_function("cs_udp_send_dynamic", Linkage::Import, &signature).map_err(|error| error.to_string())?;
+                    let function_ref = module.declare_func_in_func(function, builder.func);
+                    let call = builder.ins().call(function_ref, &[handle, contents_address, host_address, port]);
+                    let free_ref = module.declare_func_in_func(free_id, builder.func);
+                    if contents_should_free { builder.ins().call(free_ref, &[contents_address]); }
+                    if host_should_free { builder.ins().call(free_ref, &[host_address]); }
+                    Some(call)
+                }
                 CompiledAction::UdpSend {
                     variable,
                     contents,

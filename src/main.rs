@@ -1237,6 +1237,11 @@ fn infer_runtime_string_parameters(function: &UserFunction) -> Option<bool> {
                         (parser::Expression::Variable(name), parser::Expression::String(_))
                         | (parser::Expression::String(_), parser::Expression::Variable(name))
                             if parameters.contains(name) => { strings.insert(name.clone()); }
+                        (parser::Expression::Variable(left), parser::Expression::Variable(right))
+                            if parameters.contains(left) && parameters.contains(right) => {
+                                strings.insert(left.clone());
+                                strings.insert(right.clone());
+                            }
                         _ => mark_non_string(expression, parameters, others),
                     }
                 } else {

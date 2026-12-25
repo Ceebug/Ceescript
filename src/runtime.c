@@ -1442,6 +1442,64 @@ char *cs_array_slice(const char *encoded, double start_value, double end_value) 
     return result;
 }
 
+char *cs_array_splice(const char *encoded, double start_value, double delete_value,
+                      const char *const *inserted, size_t insert_count, char **updated) {
+    if (encoded == NULL || updated == NULL || !isfinite(start_value) || !isfinite(delete_value) ||
+        trunc(start_value) != start_value || trunc(delete_value) != delete_value ||
+        start_value < 0.0 || delete_value < 0.0 ||
+        start_value >= (double)SIZE_MAX || delete_value >= (double)SIZE_MAX) return NULL;
+    size_t count = cs_array_count(encoded);
+    size_t start = (size_t)start_value;
+    size_t remove_count = (size_t)delete_value;
+    if (start > count) start = count;
+    if (remove_count > count - start) remove_count = count - start;
+    if (insert_count > SIZE_MAX - (count - remove_count)) return NULL;
+    size_t removed_count = remove_count;
+    char **removed_items = removed_count == 0 ? NULL : (char **)calloc(removed_count, sizeof(char *));
+    if (removed_count != 0 && removed_items == NULL) return NULL;
+    for (size_t index = 0; index < removed_count; index++) {
+        removed_items[index] = cs_array_get(encoded, start + index);
+        if (removed_items[index] == NULL) {
+            for (size_t cleanup = 0; cleanup < index; cleanup++) free(removed_items[cleanup]);
+            free(removed_items);
+            return NULL;
+        }
+    }
+    char *removed = cs_array_build((const char *const *)removed_items, removed_count);
+    for (size_t index = 0; index < removed_count; index++) free(removed_items[index]);
+    free(removed_items);
+    if (removed == NULL) return NULL;
+
+    size_t updated_count = count - remove_count + insert_count;
+    char **updated_items = updated_count == 0 ? NULL : (char **)calloc(updated_count, sizeof(char *));
+    if (updated_count != 0 && updated_items == NULL) { free(removed); return NULL; }
+    size_t output_index = 0;
+    for (size_t index = 0; index < start; index++) {
+        updated_items[output_index] = cs_array_get(encoded, index);
+        if (updated_items[output_index++] == NULL) goto splice_failure;
+    }
+    for (size_t index = 0; index < insert_count; index++) {
+        if (inserted == NULL || inserted[index] == NULL || strchr(inserted[index], '\x1f') != NULL) goto splice_failure;
+        updated_items[output_index] = cs_duplicate_text(inserted[index]);
+        if (updated_items[output_index++] == NULL) goto splice_failure;
+    }
+    for (size_t index = start + remove_count; index < count; index++) {
+        updated_items[output_index] = cs_array_get(encoded, index);
+        if (updated_items[output_index++] == NULL) goto splice_failure;
+    }
+    *updated = cs_array_build((const char *const *)updated_items, updated_count);
+    for (size_t index = 0; index < updated_count; index++) free(updated_items[index]);
+    free(updated_items);
+    if (*updated == NULL) { free(removed); return NULL; }
+    return removed;
+
+splice_failure:
+    for (size_t index = 0; index < output_index; index++) free(updated_items[index]);
+    free(updated_items);
+    free(removed);
+    return NULL;
+}
+
 int32_t cs_file_is_dir(const char *path) {
     if (path == NULL) return 0;
 #ifdef _WIN32

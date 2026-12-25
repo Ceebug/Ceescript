@@ -8092,7 +8092,10 @@ fn c_runtime_statements(
         match statement {
             parser::Statement::Return(expression) => {
                 let mut value = c_runtime_expression(expression, parameters, locals, string_parameters, functions)?;
-                if string_return && matches!(expression, parser::Expression::Variable(name) if parameters.contains_key(name)) {
+                if string_return && (
+                    matches!(expression, parser::Expression::String(_))
+                        || !c_runtime_expression_is_owned_string(expression, parameters, locals, string_parameters, functions)
+                ) {
                     value = format!("cs_duplicate_text({value})");
                 }
                 if string_return {

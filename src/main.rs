@@ -876,6 +876,7 @@ struct UserFunction {
     body: Vec<parser::Statement>,
     runtime_kind: Option<FunctionReturnKind>,
     runtime_string_parameters: Vec<bool>,
+    runtime_array_parameters: Vec<bool>,
     runtime_parameters_known: bool,
 }
 
@@ -1233,6 +1234,7 @@ fn collect_functions(
                             body: body.clone(),
                             runtime_kind: None,
                             runtime_string_parameters: Vec::new(),
+                            runtime_array_parameters: Vec::new(),
                             runtime_parameters_known: false,
                         },
                     )
@@ -1816,9 +1818,111 @@ fn infer_callsite_parameter_types(
     (hints, conflicts)
 }
 
+fn infer_callsite_array_parameters(
+    statements: &[parser::Statement],
+    functions: &HashMap<String, UserFunction>,
+) -> HashMap<String, Vec<bool>> {
+    fn is_array(expression: &parser::Expression, arrays: &HashSet<String>) -> bool {
+        match expression {
+            parser::Expression::Array(_) => true,
+            parser::Expression::Call { name, .. } => matches!(name.as_str(), "file.list" | "getkey"),
+            parser::Expression::Variable(name) => arrays.contains(name),
+            parser::Expression::MethodCall { receiver, name, .. } if matches!(name.as_str(), "slice" | "splice") => is_array(receiver, arrays),
+            _ => false,
+        }
+    }
+    fn collect_expression(
+        expression: &parser::Expression,
+        arrays: &HashSet<String>,
+        functions: &HashMap<String, UserFunction>,
+        observations: &mut HashMap<String, Vec<Vec<bool>>>,
+    ) {
+        match expression {
+            parser::Expression::Call { name, arguments } => {
+                if let Some(function) = functions.get(name) {
+                    let values = arguments.iter().map(|argument| is_array(argument, arrays)).collect::<Vec<_>>();
+                    observations.entry(name.clone()).or_default().push(values);
+                }
+                for argument in arguments { collect_expression(argument, arrays, functions, observations); }
+            }
+            parser::Expression::MethodCall { receiver, arguments, .. } => {
+                collect_expression(receiver, arrays, functions, observations);
+                for argument in arguments { collect_expression(argument, arrays, functions, observations); }
+            }
+            parser::Expression::Array(items) => for item in items { collect_expression(item, arrays, functions, observations); },
+            parser::Expression::Index(array, index) | parser::Expression::Binary { left: array, right: index, .. } => {
+                collect_expression(array, arrays, functions, observations);
+                collect_expression(index, arrays, functions, observations);
+            }
+            parser::Expression::FileRead(path) | parser::Expression::UnaryMinus(path) => collect_expression(path, arrays, functions, observations),
+            parser::Expression::Property { receiver, .. } => collect_expression(receiver, arrays, functions, observations),
+            _ => {}
+        }
+    }
+    fn collect_statements(
+        statements: &[parser::Statement],
+        arrays: &HashSet<String>,
+        functions: &HashMap<String, UserFunction>,
+        observations: &mut HashMap<String, Vec<Vec<bool>>>,
+    ) {
+        for statement in statements {
+            match statement {
+                parser::Statement::Print(value) | parser::Statement::Expression(value)
+                | parser::Statement::Exit(value) | parser::Statement::ExitApp(value)
+                | parser::Statement::Return(value) | parser::Statement::FileCreate(value)
+                | parser::Statement::FileDelete(value) => collect_expression(value, arrays, functions, observations),
+                parser::Statement::FileWrite { path, contents, .. } => {
+                    collect_expression(path, arrays, functions, observations);
+                    collect_expression(contents, arrays, functions, observations);
+                }
+                parser::Statement::FileRename { source, destination } => {
+                    collect_expression(source, arrays, functions, observations);
+                    collect_expression(destination, arrays, functions, observations);
+                }
+                parser::Statement::Assign { value, .. } | parser::Statement::PrivateAssign { value, .. }
+                | parser::Statement::CompoundAssign { value, .. } => collect_expression(value, arrays, functions, observations),
+                parser::Statement::If { condition, then_branch, else_branch } => {
+                    collect_expression(condition, arrays, functions, observations);
+                    collect_statements(then_branch, arrays, functions, observations);
+                    collect_statements(else_branch, arrays, functions, observations);
+                }
+                parser::Statement::While { condition, body } => {
+                    collect_expression(condition, arrays, functions, observations);
+                    collect_statements(body, arrays, functions, observations);
+                }
+                _ => {}
+            }
+        }
+    }
+    let mut arrays = HashSet::new();
+    for statement in statements {
+        match statement {
+            parser::Statement::Assign { name, value, .. } | parser::Statement::PrivateAssign { name, value } => {
+                if is_array(value, &arrays) { arrays.insert(name.clone()); } else { arrays.remove(name); }
+            }
+            _ => {}
+        }
+    }
+    let mut observations = HashMap::new();
+    collect_statements(statements, &arrays, functions, &mut observations);
+    for function in functions.values() {
+        collect_statements(&function.body, &arrays, functions, &mut observations);
+    }
+    observations.into_iter().map(|(name, calls)| {
+        let count = functions.get(&name).map_or(0, |function| function.parameters.len());
+        let mut result = vec![false; count];
+        for index in 0..count {
+            result[index] = !calls.is_empty() && calls.iter().all(|call| call.get(index).copied().unwrap_or(false));
+        }
+        (name, result)
+    }).collect()
+}
+
 fn infer_runtime_function_kinds(functions: &mut HashMap<String, UserFunction>, statements: &[parser::Statement]) {
     let (callsite_types, conflicting_calls) = infer_callsite_parameter_types(statements, functions);
+    let array_parameter_types = infer_callsite_array_parameters(statements, functions);
     for (name, function) in functions.iter_mut() {
+        function.runtime_array_parameters = array_parameter_types.get(name).cloned().unwrap_or_else(|| vec![false; function.parameters.len()]);
         if let Some(string_parameters) = infer_runtime_string_parameters(
             function,
             callsite_types.get(name),

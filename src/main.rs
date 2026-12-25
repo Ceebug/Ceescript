@@ -1305,8 +1305,8 @@ fn runtime_function_body_supported(
 
     statements.iter().all(|statement| match statement {
         parser::Statement::Return(expression) => expression_supported(expression, parameters, locals, known),
-        parser::Statement::Assign { name, value, .. } =>
-            (parameters.contains(name) || locals.contains(name)) && expression_supported(value, parameters, locals, known),
+        parser::Statement::Assign { name, value, constant } =>
+            !constant && (parameters.contains(name) || locals.contains(name)) && expression_supported(value, parameters, locals, known),
         parser::Statement::PrivateAssign { name, value } =>
             locals.contains(name) && expression_supported(value, parameters, locals, known),
         parser::Statement::Increment { name, .. } => parameters.contains(name) || locals.contains(name),

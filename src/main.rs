@@ -2218,6 +2218,16 @@ fn infer_runtime_function_kinds(functions: &mut HashMap<String, UserFunction>, s
     for (name, function) in functions.iter_mut() {
         function.runtime_kind = inferred.get(name).copied();
     }
+
+    // Re-evaluate global assignments now that user-function return types are known.
+    // This is required for globals initialized from a runtime function call; the
+    // first pass cannot classify those calls before function inference completes.
+    let refined_global_types = collect_runtime_global_types(statements, functions);
+    let refined_global_arrays = collect_runtime_global_arrays(statements);
+    for function in functions.values_mut() {
+        function.runtime_global_types = refined_global_types.clone();
+        function.runtime_global_arrays = refined_global_arrays.clone();
+    }
 }
 
 fn runtime_function_return_type_summary(

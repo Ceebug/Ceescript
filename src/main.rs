@@ -9350,8 +9350,6 @@ fn first_unsupported_runtime_statement_shape(
                 parser::Statement::Assign { name, value, constant } => {
                     let value_kind = if contains_string_expression(value, known_functions) {
                         "string"
-                    } else if expression_returns_boolean(value, known_functions) {
-                        "boolean"
                     } else {
                         "number-or-other"
                     };

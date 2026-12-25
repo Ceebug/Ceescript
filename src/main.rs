@@ -9349,17 +9349,7 @@ fn first_unsupported_runtime_statement_shape(
     ) {
         locals.insert(format!("@array:{local}"));
     }
-    for global in &function.runtime_global_arrays {
-        locals.insert(format!("@array:{global}"));
-    }
-    for (global, kind) in &function.runtime_global_types {
-        locals.insert(global.clone());
-        match kind {
-            FunctionReturnKind::String => { locals.insert(format!("@string:{global}")); }
-            FunctionReturnKind::Boolean => { locals.insert(format!("@globalboolean:{global}")); }
-            FunctionReturnKind::Number => {}
-        }
-    }
+    add_runtime_global_locals(&mut locals, &function.runtime_global_types, &function.runtime_global_arrays, &function.parameters);
     fn find(
         statements: &[parser::Statement],
         function: &UserFunction,

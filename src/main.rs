@@ -1188,7 +1188,7 @@ fn collect_functions(
         }
         pending = unresolved;
     }
-    infer_runtime_function_kinds(&mut functions);
+    infer_runtime_function_kinds(&mut functions, statements);
     Ok(functions)
 }
 
@@ -1208,7 +1208,12 @@ fn collect_runtime_private_names(statements: &[parser::Statement]) -> HashSet<St
     names
 }
 
-fn infer_runtime_string_parameters(function: &UserFunction) -> Option<bool> {
+fn infer_runtime_string_parameters(
+    function: &UserFunction,
+    callsite_types: Option<&Vec<Option<bool>>>,
+    conflicting_calls: bool,
+) -> Option<bool> {
+    if conflicting_calls { return None; }
     if function.parameters.is_empty() { return Some(false); }
     let mut string_parameters = HashSet::new();
     let mut other_parameters = HashSet::new();
@@ -1311,18 +1316,131 @@ fn infer_runtime_string_parameters(function: &UserFunction) -> Option<bool> {
 
     visit_statements(&function.body, &function.parameters, &mut string_parameters, &mut other_parameters);
     let mut all_strings = true;
-    for parameter in &function.parameters {
-        let is_string = string_parameters.contains(parameter);
-        let is_other = other_parameters.contains(parameter);
+    for (index, parameter) in function.parameters.iter().enumerate() {
+        let callsite_type = callsite_types.and_then(|types| types.get(index)).copied().flatten();
+        let is_string = string_parameters.contains(parameter) || callsite_type == Some(true);
+        let is_other = other_parameters.contains(parameter) || callsite_type == Some(false);
         if is_string && is_other { return None; }
         if !is_string { all_strings = false; }
     }
     Some(all_strings)
 }
 
-fn infer_runtime_function_kinds(functions: &mut HashMap<String, UserFunction>) {
-    for function in functions.values_mut() {
-        if let Some(string_parameters) = infer_runtime_string_parameters(function) {
+fn infer_callsite_parameter_types(
+    statements: &[parser::Statement],
+    functions: &HashMap<String, UserFunction>,
+) -> (HashMap<String, Vec<Option<bool>>>, HashSet<String>) {
+    fn expression_type(expression: &parser::Expression, functions: &HashMap<String, UserFunction>) -> Option<bool> {
+        match expression {
+            parser::Expression::String(_) | parser::Expression::FileRead(_) => Some(true),
+            parser::Expression::Number(_) | parser::Expression::Boolean(_) | parser::Expression::UnaryMinus(_) => Some(false),
+            parser::Expression::Binary { .. } | parser::Expression::Property { .. } => Some(false),
+            parser::Expression::Call { name, .. } => functions.get(name)
+                .and_then(|function| function.runtime_kind)
+                .map(|kind| kind == FunctionReturnKind::String)
+                .or_else(|| matches!(name.as_str(), "abs" | "round" | "floor" | "ceil" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "sqrt" | "pow" | "stringtonumber" | "hexstringtonumber").then_some(false)),
+            _ => None,
+        }
+    }
+
+    fn visit_expression(
+        expression: &parser::Expression,
+        functions: &HashMap<String, UserFunction>,
+        hints: &mut HashMap<String, Vec<Option<bool>>>,
+        conflicts: &mut HashSet<String>,
+    ) {
+        match expression {
+            parser::Expression::Call { name, arguments } => {
+                if let Some(function) = functions.get(name) {
+                    let entry = hints.entry(name.clone()).or_insert_with(|| vec![None; function.parameters.len()]);
+                    for (index, argument) in arguments.iter().enumerate().take(entry.len()) {
+                        if let Some(argument_type) = expression_type(argument, functions) {
+                            match entry[index] {
+                                None => entry[index] = Some(argument_type),
+                                Some(previous) if previous != argument_type => { conflicts.insert(name.clone()); }
+                                _ => {}
+                            }
+                        }
+                    }
+                }
+                for argument in arguments {
+                    visit_expression(argument, functions, hints, conflicts);
+                }
+            }
+            parser::Expression::Array(items) => {
+                for item in items { visit_expression(item, functions, hints, conflicts); }
+            }
+            parser::Expression::Index(receiver, index) => {
+                visit_expression(receiver, functions, hints, conflicts);
+                visit_expression(index, functions, hints, conflicts);
+            }
+            parser::Expression::FileRead(path) | parser::Expression::UnaryMinus(path) => {
+                visit_expression(path, functions, hints, conflicts);
+            }
+            parser::Expression::MethodCall { receiver, arguments, .. } => {
+                visit_expression(receiver, functions, hints, conflicts);
+                for argument in arguments { visit_expression(argument, functions, hints, conflicts); }
+            }
+            parser::Expression::Property { receiver, .. } => visit_expression(receiver, functions, hints, conflicts),
+            parser::Expression::Binary { left, right, .. } => {
+                visit_expression(left, functions, hints, conflicts);
+                visit_expression(right, functions, hints, conflicts);
+            }
+            _ => {}
+        }
+    }
+
+    fn visit_statements(
+        statements: &[parser::Statement],
+        functions: &HashMap<String, UserFunction>,
+        hints: &mut HashMap<String, Vec<Option<bool>>>,
+        conflicts: &mut HashSet<String>,
+    ) {
+        for statement in statements {
+            match statement {
+                parser::Statement::Print(expression) | parser::Statement::Expression(expression)
+                | parser::Statement::Return(expression) | parser::Statement::Exit(expression)
+                | parser::Statement::ExitApp(expression) => visit_expression(expression, functions, hints, conflicts),
+                parser::Statement::Assign { value, .. } | parser::Statement::PrivateAssign { value, .. } => visit_expression(value, functions, hints, conflicts),
+                parser::Statement::CompoundAssign { value, .. } => visit_expression(value, functions, hints, conflicts),
+                parser::Statement::FileWrite { path, contents, .. } => {
+                    visit_expression(path, functions, hints, conflicts);
+                    visit_expression(contents, functions, hints, conflicts);
+                }
+                parser::Statement::FileCreate(path) | parser::Statement::FileDelete(path) => visit_expression(path, functions, hints, conflicts),
+                parser::Statement::FileRename { source, destination } => {
+                    visit_expression(source, functions, hints, conflicts);
+                    visit_expression(destination, functions, hints, conflicts);
+                }
+                parser::Statement::If { condition, then_branch, else_branch } => {
+                    visit_expression(condition, functions, hints, conflicts);
+                    visit_statements(then_branch, functions, hints, conflicts);
+                    visit_statements(else_branch, functions, hints, conflicts);
+                }
+                parser::Statement::While { condition, body } => {
+                    visit_expression(condition, functions, hints, conflicts);
+                    visit_statements(body, functions, hints, conflicts);
+                }
+                parser::Statement::Function { body, .. } => visit_statements(body, functions, hints, conflicts),
+                _ => {}
+            }
+        }
+    }
+
+    let mut hints = HashMap::new();
+    let mut conflicts = HashSet::new();
+    visit_statements(statements, functions, &mut hints, &mut conflicts);
+    (hints, conflicts)
+}
+
+fn infer_runtime_function_kinds(functions: &mut HashMap<String, UserFunction>, statements: &[parser::Statement]) {
+    let (callsite_types, conflicting_calls) = infer_callsite_parameter_types(statements, functions);
+    for (name, function) in functions.iter_mut() {
+        if let Some(string_parameters) = infer_runtime_string_parameters(
+            function,
+            callsite_types.get(name),
+            conflicting_calls.contains(name),
+        ) {
             function.runtime_string_parameters = string_parameters;
             function.runtime_parameters_known = true;
         }

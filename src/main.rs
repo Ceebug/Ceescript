@@ -1679,7 +1679,7 @@ fn infer_function_return_kind(
             parser::Expression::MethodCall { name, .. } if matches!(name.as_str(), "slice" | "tolowercase" | "touppercase") => Some(FunctionReturnKind::String),
             parser::Expression::MethodCall { name, .. } if matches!(name.as_str(), "length" | "indexof") => Some(FunctionReturnKind::Number),
             parser::Expression::Call { name, .. } if name == "file.isdir" => Some(FunctionReturnKind::Boolean),
-            parser::Expression::Call { name, .. } if matches!(name.as_str(), "input" | "env.get" | "stdin.read" | "numbertostring" | "numbertohexstring" | "random.secure" | "system.info" | "terminal.info" | "cursor.hide" | "cursor.show" | "cls" | "clear" | "warn" | "info" | "random.secure") => Some(FunctionReturnKind::String),
+            parser::Expression::Call { name, .. } if matches!(name.as_str(), "input" | "env.get" | "stdin.read" | "numbertostring" | "numbertohexstring" | "random.secure" | "system.info" | "terminal.info" | "cursor.hide" | "cursor.show" | "cls" | "clear" | "warn" | "info" | "listInput") => Some(FunctionReturnKind::String),
             parser::Expression::Call { name, .. } if name == "stringtonumber" || name == "hexstringtonumber" || name == "time.sleep" => Some(FunctionReturnKind::Number),
             parser::Expression::Call { name, .. } => known.get(name).copied().or_else(|| {
                 matches!(name.as_str(), "abs" | "round" | "floor" | "ceil" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "sqrt" | "pow")
@@ -1777,7 +1777,7 @@ fn runtime_function_body_supported(
             parser::Expression::Binary { left, op: parser::BinaryOp::Add, right } =>
                 printable_string_expression(left, parameters, locals, string_parameters, known)
                     && printable_string_expression(right, parameters, locals, string_parameters, known),
-            parser::Expression::Call { name, arguments } if name == "input" || name == "env.get" || name == "warn" || name == "info" =>
+            parser::Expression::Call { name, arguments } if name == "input" || name == "env.get" || name == "warn" || name == "info" || name == "listInput" =>
                 arguments.len() == 1 && printable_string_expression(&arguments[0], parameters, locals, string_parameters, known),
             parser::Expression::Call { name, arguments } if name == "stringtonumber" || name == "hexstringtonumber" =>
                 arguments.len() == 1 && printable_string_expression(&arguments[0], parameters, locals, string_parameters, known),
@@ -7190,7 +7190,7 @@ fn c_runtime_expression_is_string(
             matches!(name.as_str(),
                 "input" | "env.get" | "stdin.read" | "numbertostring" | "numbertohexstring"
                 | "random.secure" | "system.info" | "terminal.info" | "cursor.hide"
-                | "cursor.show" | "cls" | "clear" | "warn" | "info")
+                | "cursor.show" | "cls" | "clear" | "warn" | "info" | "listInput")
                 || functions.get(name).is_some_and(|function| function.runtime_kind == Some(FunctionReturnKind::String)),
         _ => false,
     }
@@ -7451,6 +7451,16 @@ fn c_runtime_expression(
                 Ok(format!("fmod(({left}), ({right}))"))
             } else {
                 Ok(format!("(({left}) {operator} ({right}))"))
+            }
+        }
+        parser::Expression::Call { name, arguments } if name == "listInput" => {
+            if arguments.len() != 1 { return Err("listInput expects exactly one array argument".into()); }
+            let argument = &arguments[0];
+            match argument {
+                parser::Expression::String(value) => Ok(format!("cs_list_input({value:?})")),
+                parser::Expression::Variable(variable) if runtime_c_parameter_is_string(parameters, string_parameters, variable) =>
+                    Ok(format!("cs_list_input(arg{})", parameters[variable])),
+                expression => Ok(format!("cs_list_input_owned({})", c_runtime_expression(expression, parameters, locals, string_parameters, functions)?)),
             }
         }
         parser::Expression::Call { name, arguments } if name == "stringtonumber" || name == "hexstringtonumber" => {

@@ -1307,19 +1307,24 @@ fn collect_runtime_private_names(statements: &[parser::Statement]) -> HashSet<St
 fn add_runtime_global_locals(
     locals: &mut HashSet<String>,
     global_types: &HashMap<String, FunctionReturnKind>,
+    global_arrays: &HashSet<String>,
 ) {
     for (name, kind) in global_types {
         locals.insert(name.clone());
-        match kind {
-            FunctionReturnKind::String => { locals.insert(format!("@globalstring:{name}")); }
-            FunctionReturnKind::Boolean => { locals.insert(format!("@globalboolean:{name}")); }
-            FunctionReturnKind::Number => { locals.insert(format!("@globalnumber:{name}")); }
+        if global_arrays.contains(name) {
+            locals.insert(format!("@globalarray:{name}"));
+        } else {
+            match kind {
+                FunctionReturnKind::String => { locals.insert(format!("@globalstring:{name}")); }
+                FunctionReturnKind::Boolean => { locals.insert(format!("@globalboolean:{name}")); }
+                FunctionReturnKind::Number => { locals.insert(format!("@globalnumber:{name}")); }
+            }
         }
     }
 }
 
 fn runtime_local_is_string(locals: &HashSet<String>, name: &str) -> bool {
-    locals.contains(&format!("@string:{name}")) || locals.contains(&format!("@array:{name}")) || locals.contains(&format!("@globalstring:{name}"))
+    locals.contains(&format!("@string:{name}")) || locals.contains(&format!("@array:{name}")) || locals.contains(&format!("@globalarray:{name}")) || locals.contains(&format!("@globalstring:{name}")) || locals.contains(&format!("@globalarray:{name}"))
 }
 
 fn runtime_local_is_array(locals: &HashSet<String>, name: &str) -> bool {
@@ -2161,7 +2166,7 @@ fn infer_runtime_function_kinds(functions: &mut HashMap<String, UserFunction>, s
             for local in collect_runtime_array_private_names(&function.body, &function.parameters, &function.runtime_string_parameters, &snapshot, &known_arrays) {
                 locals.insert(format!("@array:{local}"));
             }
-            add_runtime_global_locals(&mut locals, &function.runtime_global_types);
+            add_runtime_global_locals(&mut locals, &function.runtime_global_types, &function.runtime_global_arrays);
             if let Some(kind) = infer_function_return_kind(&function.body, &function.parameters, &locals, &function.runtime_string_parameters, &snapshot) {
                 inferred.insert(name.clone(), kind);
                 changed = true;
@@ -2180,7 +2185,7 @@ fn infer_runtime_function_kinds(functions: &mut HashMap<String, UserFunction>, s
             for local in collect_runtime_array_private_names(&function.body, &function.parameters, &function.runtime_string_parameters, &inferred, &known_arrays) {
                 locals.insert(format!("@array:{local}"));
             }
-            add_runtime_global_locals(&mut locals, &function.runtime_global_types);
+            add_runtime_global_locals(&mut locals, &function.runtime_global_types, &function.runtime_global_arrays);
             let shadows_parameter = locals.iter().any(|local| function.parameters.contains(local));
             if inferred.contains_key(name) && (!function.runtime_parameters_known || shadows_parameter || !runtime_function_body_supported(&function.body, &function.parameters, &locals, &function.runtime_string_parameters, &inferred)) {
                 rejected.push(name.clone());
@@ -2272,7 +2277,7 @@ fn runtime_function_rejection_reason(
     for local in collect_runtime_array_private_names(&function.body, &function.parameters, &function.runtime_string_parameters, &known, &array_returns) {
         locals.insert(format!("@array:{local}"));
     }
-    add_runtime_global_locals(&mut locals, &function.runtime_global_types);
+    add_runtime_global_locals(&mut locals, &function.runtime_global_types, &function.runtime_global_arrays);
     if locals.iter().any(|local| function.parameters.contains(local)) {
         return "a private local shadows a function parameter".into();
     }
@@ -7986,7 +7991,7 @@ fn c_runtime_expression_is_string(
     match expression {
         parser::Expression::String(_) | parser::Expression::FileRead(_) | parser::Expression::Array(_) | parser::Expression::Index(_, _) => true,
         parser::Expression::Variable(name) => runtime_c_parameter_is_string(parameters, string_parameters, name)
-            || locals.get(name).is_some_and(|local| local.starts_with("@string:") || local.starts_with("@array:") || local.starts_with("@globalstring:")),
+            || locals.get(name).is_some_and(|local| local.starts_with("@string:") || local.starts_with("@array:") || local.starts_with("@globalstring:") || local.starts_with("@globalarray:")),
         parser::Expression::Binary { left, op: parser::BinaryOp::Add, right } =>
             c_runtime_expression_is_string(left, parameters, locals, string_parameters, functions)
                 || c_runtime_expression_is_string(right, parameters, locals, string_parameters, functions),
@@ -8220,7 +8225,7 @@ fn c_runtime_expression(
         parser::Expression::Variable(name) => parameters.get(name)
             .map(|index| format!("arg{index}"))
             .or_else(|| locals.get(name).map(|local| {
-                if local.starts_with("@globalstring:") {
+                if local.starts_with("@globalstring:") || local.starts_with("@globalarray:") {
                     format!("cs_global_get_string_owned({name:?})")
                 } else if local.starts_with("@globalboolean:") {
                     format!("cs_global_get_boolean({name:?})")
@@ -8629,7 +8634,7 @@ fn c_runtime_expression(
                         parser::Expression::Number(_) => true,
                         parser::Expression::Variable(variable) => locals.get(variable).is_some_and(|local|
                             !local.starts_with("@string:") && !local.starts_with("@array:")
-                                && !local.starts_with("@globalstring:") && !local.starts_with("@globalboolean:"))
+                                && !local.starts_with("@globalstring:") && !local.starts_with("@globalarray:") && !local.starts_with("@globalboolean:"))
                             || (parameters.contains_key(variable) && !runtime_c_parameter_is_string(parameters, string_parameters, variable)),
                         parser::Expression::UnaryMinus(value) => argument_is_number(value, parameters, locals, string_parameters, functions),
                         parser::Expression::Binary { left, op, right } if matches!(op,
@@ -8773,7 +8778,7 @@ fn c_runtime_statements(
             },
             parser::Statement::Assign { name, value, .. }
             | parser::Statement::PrivateAssign { name, value } => {
-                if let Some(global_type) = locals.get(name).filter(|local| local.starts_with("@globalstring:") || local.starts_with("@globalnumber:") || local.starts_with("@globalboolean:")) {
+                if let Some(global_type) = locals.get(name).filter(|local| local.starts_with("@globalstring:") || local.starts_with("@globalarray:") || local.starts_with("@globalnumber:") || local.starts_with("@globalboolean:")) {
                     if global_type.starts_with("@globalstring:") {
                         let (value_code, owned) = c_runtime_string_coercion(value, parameters, locals, string_parameters, functions)?;
                         output.push_str(&format!("{pad}{{ char *next_global = {value_code}; cs_global_set_string({name:?}, next_global); {} }}\n",
@@ -8950,6 +8955,7 @@ fn generate_runtime_function_source(program: &parser::Program) -> Result<String,
         for (global, kind) in &function.runtime_global_types {
             if locals.contains_key(global) { continue; }
             let marker = match kind {
+                FunctionReturnKind::String if function.runtime_global_arrays.contains(global) => format!("@globalarray:{global}"),
                 FunctionReturnKind::String => format!("@globalstring:{global}"),
                 FunctionReturnKind::Boolean => format!("@globalboolean:{global}"),
                 FunctionReturnKind::Number => format!("@globalnumber:{global}"),

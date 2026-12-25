@@ -1722,6 +1722,9 @@ char *cs_global_array_remove_owned_ref(const char *name, int32_t from_start) {
     return removed;
 }
 
+char *cs_array_splice(const char *encoded, double start_value, double delete_value,
+                      const char *const *inserted, size_t insert_count, char **updated);
+
 char *cs_global_array_splice_owned_ref(const char *name, double start, double remove_count, char **items, size_t count) {
     char *encoded = cs_global_get_string_owned(name);
     if (encoded == NULL) {

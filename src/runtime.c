@@ -1790,6 +1790,22 @@ static int cs_append_key(char **buffer, size_t *length, size_t *capacity, const 
 }
 
 #ifdef _WIN32
+char *cs_array_splice_owned_ref(char **encoded, double start, double remove_count, char **items, size_t count) {
+    if (encoded == NULL || *encoded == NULL) return NULL;
+    char *updated = NULL;
+    char *removed = cs_array_splice(*encoded, start, remove_count, (const char *const *)items, count, &updated);
+    if (items != NULL) for (size_t index = 0; index < count; index++) free(items[index]);
+    if (removed == NULL || updated == NULL) {
+        free(removed);
+        free(updated);
+        return NULL;
+    }
+    free(*encoded);
+    *encoded = updated;
+    return removed;
+}
+
+
 char *cs_get_key(void) {
     if (GetForegroundWindow() != GetConsoleWindow()) return cs_duplicate_text("");
     static const struct { int code; const char *name; } keys[] = {

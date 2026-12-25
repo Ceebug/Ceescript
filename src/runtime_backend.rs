@@ -252,13 +252,28 @@ fn verify_program(program: &RuntimeProgram) -> Result<(), String> {
         }
         verify_code(&format!("function '{}'", function.name), &function.code)?;
     }
+    let mut aliases = std::collections::HashMap::new();
     for (alias, target) in &program.aliases {
-        if !names.contains(target.as_str())
-            && !program.aliases.iter().any(|(candidate, _)| candidate == target)
-        {
-            return Err(format!(
-                "Function alias '{alias}' refers to unknown function '{target}'"
-            ));
+        if names.contains(alias.as_str()) || aliases.insert(alias.as_str(), target.as_str()).is_some() {
+            return Err(format!("Duplicate runtime function alias '{alias}'"));
+        }
+    }
+    for (alias, target) in &program.aliases {
+        let mut current = target.as_str();
+        let mut visited = std::collections::HashSet::from([alias.as_str()]);
+        loop {
+            if names.contains(current) {
+                break;
+            }
+            if !visited.insert(current) {
+                return Err(format!("Function alias cycle detected at '{current}'"));
+            }
+            let Some(next) = aliases.get(current) else {
+                return Err(format!(
+                    "Function alias '{alias}' refers to unknown function '{current}'"
+                ));
+            };
+            current = next;
         }
     }
     Ok(())

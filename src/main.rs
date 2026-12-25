@@ -2870,6 +2870,44 @@ fn evaluate(
                 return_value,
             )?;
             match op {
+                BinaryOp::Add => match (left, right) {
+                    (Value::String(left), Value::String(right)) => Ok(Value::String(left + &right)),
+                    (Value::String(left), Value::RuntimeString(right)) =>
+                        Ok(Value::RuntimeString(RuntimeStringSource::Concat(vec![
+                            RuntimeStringPart::Static(left),
+                            RuntimeStringPart::Dynamic(right),
+                        ]))),
+                    (Value::RuntimeString(left), Value::String(right)) =>
+                        Ok(Value::RuntimeString(RuntimeStringSource::Concat(vec![
+                            RuntimeStringPart::Dynamic(left),
+                            RuntimeStringPart::Static(right),
+                        ]))),
+                    (Value::RuntimeString(left), Value::RuntimeString(right)) =>
+                        Ok(Value::RuntimeString(RuntimeStringSource::Concat(vec![
+                            RuntimeStringPart::Dynamic(left),
+                            RuntimeStringPart::Dynamic(right),
+                        ]))),
+                    (Value::Number(left), Value::Number(right)) => Ok(Value::Number(left + right)),
+                    (Value::RuntimeNumber(left), Value::RuntimeNumber(right)) =>
+                        Ok(Value::RuntimeNumber(RuntimeNumberSource::Binary {
+                            left: RuntimeNumberOperand::Runtime(Box::new(left)),
+                            operator: BinaryOp::Add,
+                            right: RuntimeNumberOperand::Runtime(Box::new(right)),
+                        })),
+                    (Value::RuntimeNumber(left), Value::Number(right)) =>
+                        Ok(Value::RuntimeNumber(RuntimeNumberSource::Binary {
+                            left: RuntimeNumberOperand::Runtime(Box::new(left)),
+                            operator: BinaryOp::Add,
+                            right: RuntimeNumberOperand::Static(right),
+                        })),
+                    (Value::Number(left), Value::RuntimeNumber(right)) =>
+                        Ok(Value::RuntimeNumber(RuntimeNumberSource::Binary {
+                            left: RuntimeNumberOperand::Static(left),
+                            operator: BinaryOp::Add,
+                            right: RuntimeNumberOperand::Runtime(Box::new(right)),
+                        })),
+                    _ => Err("Addition requires two numbers or two strings".into()),
+                },
                 BinaryOp::And | BinaryOp::Or => match (left, right) {
                     (Value::Boolean(a), Value::Boolean(b)) => Ok(Value::Boolean(if matches!(op, BinaryOp::And) { a && b } else { a || b })),
                     (left, right) if matches!(left, Value::RuntimeBoolean(_)) || matches!(right, Value::RuntimeBoolean(_)) => {

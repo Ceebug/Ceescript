@@ -1667,7 +1667,12 @@ fn evaluate(
                 Value::RuntimeString(source) => {
                     return Ok(Value::RuntimeString(RuntimeStringSource::SecureRandomFrom(Box::new(source))));
                 }
-                _ => return Err("random.secure byte count must be a number or a numeric runtime string".into()),
+                Value::RuntimeNumber(source) => {
+                    return Ok(Value::RuntimeString(RuntimeStringSource::SecureRandomFrom(Box::new(
+                        RuntimeStringSource::NumberToString(Box::new(source)),
+                    ))));
+                }
+                _ => return Err("random.secure byte count must be a number or a numeric runtime value".into()),
             };
             Ok(Value::RuntimeString(RuntimeStringSource::SecureRandom(byte_count)))
         }

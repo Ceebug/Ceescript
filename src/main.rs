@@ -7404,7 +7404,7 @@ fn c_runtime_expression_is_string(
             c_runtime_expression_is_string(left, parameters, locals, string_parameters, functions)
                 && c_runtime_expression_is_string(right, parameters, locals, string_parameters, functions),
         parser::Expression::MethodCall { receiver, name, .. } =>
-            matches!(name.as_str(), "slice" | "tolowercase" | "touppercase")
+            matches!(name.as_str(), "slice" | "tolowercase" | "touppercase" | "pop" | "shift")
                 || (matches!(name.as_str(), "append" | "prepend" | "push" | "unshift") && c_runtime_expression_is_array(receiver, locals)),
         parser::Expression::Call { name, .. } =>
             matches!(name.as_str(),
@@ -7451,7 +7451,7 @@ fn c_runtime_expression_is_boolean(
             | parser::BinaryOp::And | parser::BinaryOp::Or),
         parser::Expression::Call { name, .. } => name == "file.isdir"
             || functions.get(name).is_some_and(|function| function.runtime_kind == Some(FunctionReturnKind::Boolean)),
-        parser::Expression::MethodCall { name, .. } => name == "contains",
+        parser::Expression::MethodCall { name, .. } => matches!(name.as_str(), "contains" | "includes"),
         _ => false,
     }
 }

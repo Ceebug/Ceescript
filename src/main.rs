@@ -2098,7 +2098,7 @@ fn infer_function_return_kind(
         match expression {
             parser::Expression::Number(_) | parser::Expression::UnaryMinus(_) => Some(FunctionReturnKind::Number),
             parser::Expression::Boolean(_) => Some(FunctionReturnKind::Boolean),
-            parser::Expression::String(_) | parser::Expression::FileRead(_) | parser::Expression::Array(_) | parser::Expression::Index(_, _) => Some(FunctionReturnKind::String),
+            parser::Expression::Null | parser::Expression::String(_) | parser::Expression::FileRead(_) | parser::Expression::Array(_) | parser::Expression::Index(_, _) => Some(FunctionReturnKind::String),
             parser::Expression::Variable(name) if parameters.contains(name) => Some(if runtime_parameter_is_string(parameters, string_parameters, name) { FunctionReturnKind::String } else { FunctionReturnKind::Number }),
             parser::Expression::Variable(name) if locals.contains(name) => Some(if runtime_local_is_string(locals, name) { FunctionReturnKind::String } else { FunctionReturnKind::Number }),
             parser::Expression::Property { name, .. } if name == "length" => Some(FunctionReturnKind::Number),

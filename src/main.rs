@@ -1231,7 +1231,7 @@ fn infer_runtime_string_parameters(function: &UserFunction) -> Option<bool> {
     fn visit_expression(expression: &parser::Expression, parameters: &[String], strings: &mut HashSet<String>, others: &mut HashSet<String>) {
         match expression {
             parser::Expression::Binary { left, op, right } => {
-                let string_comparison = matches!(op, parser::BinaryOp::Equal | parser::BinaryOp::NotEqual);
+                let string_comparison = matches!(op, parser::BinaryOp::Equal | parser::BinaryOp::NotEqual | parser::BinaryOp::Greater | parser::BinaryOp::Less | parser::BinaryOp::GreaterEqual | parser::BinaryOp::LessEqual);
                 if string_comparison {
                     match (&**left, &**right) {
                         (parser::Expression::Variable(name), parser::Expression::String(_))
@@ -1445,9 +1445,10 @@ fn runtime_function_body_supported(
             parser::Expression::UnaryMinus(value) => expression_supported(value, parameters, locals, string_parameters, known),
             parser::Expression::Binary { left, op, right } => {
                 let string_comparison = string_parameters
-                    && matches!(op, parser::BinaryOp::Equal | parser::BinaryOp::NotEqual)
+                    && matches!(op, parser::BinaryOp::Equal | parser::BinaryOp::NotEqual | parser::BinaryOp::Greater | parser::BinaryOp::Less | parser::BinaryOp::GreaterEqual | parser::BinaryOp::LessEqual)
                     && ((matches!(&**left, parser::Expression::String(_)) && matches!(&**right, parser::Expression::Variable(name) if parameters.contains(name)))
-                        || (matches!(&**right, parser::Expression::String(_)) && matches!(&**left, parser::Expression::Variable(name) if parameters.contains(name))));
+                        || (matches!(&**right, parser::Expression::String(_)) && matches!(&**left, parser::Expression::Variable(name) if parameters.contains(name)))
+                        || (matches!(&**left, parser::Expression::Variable(name) if parameters.contains(name)) && matches!(&**right, parser::Expression::Variable(name) if parameters.contains(name))));
                 if string_comparison {
                     expression_supported(left, parameters, locals, string_parameters, known)
                         && expression_supported(right, parameters, locals, string_parameters, known)
@@ -6742,7 +6743,7 @@ fn c_runtime_expression(
             .ok_or_else(|| format!("Runtime-native function references unsupported variable '{name}'")),
         parser::Expression::UnaryMinus(value) => Ok(format!("(-{})", c_runtime_expression(value, parameters, locals, string_parameters, functions)?)),
         parser::Expression::Binary { left, op, right } => {
-            if string_parameters && matches!(op, parser::BinaryOp::Equal | parser::BinaryOp::NotEqual) {
+            if string_parameters && matches!(op, parser::BinaryOp::Equal | parser::BinaryOp::NotEqual | parser::BinaryOp::Greater | parser::BinaryOp::Less | parser::BinaryOp::GreaterEqual | parser::BinaryOp::LessEqual) {
                 let string_operand = |expression: &parser::Expression| -> Option<String> {
                     match expression {
                         parser::Expression::Variable(name) => parameters.get(name)
@@ -6753,11 +6754,16 @@ fn c_runtime_expression(
                 };
                 if let (Some(left), Some(right)) = (string_operand(left), string_operand(right)) {
                     let comparison = format!("strcmp({left}, {right})");
-                    return Ok(if *op == parser::BinaryOp::Equal {
-                        format!("({comparison} == 0)")
-                    } else {
-                        format!("({comparison} != 0)")
-                    });
+                    let operator = match op {
+                        parser::BinaryOp::Equal => "== 0",
+                        parser::BinaryOp::NotEqual => "!= 0",
+                        parser::BinaryOp::Greater => "> 0",
+                        parser::BinaryOp::Less => "< 0",
+                        parser::BinaryOp::GreaterEqual => ">= 0",
+                        parser::BinaryOp::LessEqual => "<= 0",
+                        _ => unreachable!(),
+                    };
+                    return Ok(format!("({comparison} {operator})"));
                 }
             }
             let left = c_runtime_expression(left, parameters, locals, string_parameters, functions)?;

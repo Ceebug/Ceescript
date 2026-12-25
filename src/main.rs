@@ -1702,6 +1702,7 @@ fn runtime_function_body_supported(
             parser::Expression::Call { name, .. } => matches!(name.as_str(), "input" | "env.get" | "stdin.read" | "numbertostring" | "numbertohexstring" | "random.secure" | "system.info" | "terminal.info" | "cursor.hide" | "cursor.show" | "cls" | "clear" | "warn" | "info" | "random.secure")
                 || known.get(name) == Some(&FunctionReturnKind::String),
             parser::Expression::Binary { left, right, .. } => contains_string_expression(left, known) || contains_string_expression(right, known),
+            parser::Expression::MethodCall { name, .. } if matches!(name.as_str(), "slice" | "tolowercase" | "touppercase") => true,
             parser::Expression::UnaryMinus(value) => contains_string_expression(value, known),
             _ => false,
         }
@@ -1717,6 +1718,11 @@ fn runtime_function_body_supported(
                 | parser::BinaryOp::Divide | parser::BinaryOp::Remainder
             ) => numeric_expression_supported(left, parameters, locals, string_parameters, known)
                 && numeric_expression_supported(right, parameters, locals, string_parameters, known),
+            parser::Expression::MethodCall { receiver, name, arguments } if name == "length" =>
+                arguments.is_empty() && printable_string_expression(receiver, parameters, locals, string_parameters, known),
+            parser::Expression::MethodCall { receiver, name, arguments } if name == "indexof" =>
+                arguments.len() == 1 && printable_string_expression(receiver, parameters, locals, string_parameters, known)
+                    && printable_string_expression(&arguments[0], parameters, locals, string_parameters, known),
             parser::Expression::Property { receiver, name } if name == "length" => {
                 match &**receiver {
                     parser::Expression::String(_) => true,
@@ -1750,19 +1756,17 @@ fn runtime_function_body_supported(
                 arguments.len() == 1 && printable_string_expression(&arguments[0], parameters, locals, string_parameters, known),
             parser::Expression::Call { name, arguments } if name == "stringtonumber" || name == "hexstringtonumber" =>
                 arguments.len() == 1 && printable_string_expression(&arguments[0], parameters, locals, string_parameters, known),
-            parser::Expression::MethodCall { receiver, name, arguments } if name == "length" =>
-                arguments.is_empty() && printable_string_expression(receiver, parameters, locals, string_parameters, known),
-            parser::Expression::MethodCall { receiver, name, arguments } if name == "indexof" =>
-                arguments.len() == 1 && printable_string_expression(receiver, parameters, locals, string_parameters, known)
-                    && printable_string_expression(&arguments[0], parameters, locals, string_parameters, known),
             parser::Expression::Call { name, arguments } if name == "time.sleep" =>
                 arguments.len() == 1 && numeric_expression_supported(&arguments[0], parameters, locals, string_parameters, known),
             parser::Expression::Call { name, arguments } if matches!(name.as_str(), "stdin.read" | "system.info" | "terminal.info" | "cursor.hide" | "cursor.show" | "cls" | "clear") => arguments.is_empty(),
             parser::Expression::Call { name, arguments } if name == "numbertostring" || name == "numbertohexstring" || name == "random.secure" =>
                 arguments.len() == 1 && numeric_expression_supported(&arguments[0], parameters, locals, string_parameters, known),
-            parser::Expression::MethodCall { receiver, name, arguments } if matches!(name.as_str(), "slice" | "tolowercase" | "touppercase") =>
-                printable_string_expression(receiver, parameters, locals, string_parameters, known)
-                    && arguments.iter().all(|argument| expression_supported(argument, parameters, locals, string_parameters, known)),
+            parser::Expression::MethodCall { receiver, name, arguments } if name == "slice" =>
+                (1..=2).contains(&arguments.len())
+                    && printable_string_expression(receiver, parameters, locals, string_parameters, known)
+                    && arguments.iter().all(|argument| numeric_expression_supported(argument, parameters, locals, string_parameters, known)),
+            parser::Expression::MethodCall { receiver, name, arguments } if matches!(name.as_str(), "tolowercase" | "touppercase") =>
+                arguments.is_empty() && printable_string_expression(receiver, parameters, locals, string_parameters, known),
             parser::Expression::MethodCall { receiver, name, arguments } if matches!(name.as_str(), "length" | "indexof") =>
                 expression_supported(receiver, parameters, locals, string_parameters, known)
                     && arguments.iter().all(|argument| expression_supported(argument, parameters, locals, string_parameters, known)),

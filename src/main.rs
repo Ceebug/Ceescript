@@ -2009,7 +2009,10 @@ fn infer_runtime_function_kinds(functions: &mut HashMap<String, UserFunction>, s
 
     let mut inferred = HashMap::<String, FunctionReturnKind>::new();
     for _ in 0..functions.len().max(1) {
-        let snapshot = inferred.clone();
+        let mut snapshot = inferred.clone();
+        for name in &known_arrays {
+            snapshot.entry(name.clone()).or_insert(FunctionReturnKind::String);
+        }
         let mut changed = false;
         for (name, function) in functions.iter() {
             if inferred.contains_key(name) { continue; }

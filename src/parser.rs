@@ -437,9 +437,11 @@ impl Parser {
             &format!("Expected '(' after file.{operation}"),
         )?;
         let first = self.expression(0)?;
+        if self.peek() == Token::Comma { self.take(); }
         let statement = match operation.as_str() {
             "write" => {
                 let contents = self.expression(0)?;
+                if self.peek() == Token::Comma { self.take(); }
                 let mode = match self.take() {
                     Token::Identifier(mode) if mode == "overwrite" => WriteMode::Overwrite,
                     Token::Identifier(mode) if mode == "append" => WriteMode::Append,

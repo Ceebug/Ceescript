@@ -4229,6 +4229,23 @@ fn emit_runtime_string_source(
             emit_return_if(builder, failed);
             Ok((argument, false))
         }
+        RuntimeStringSource::ArgumentDynamic(index_source) => {
+            let argument_index = emit_runtime_number(index_source, index, module, builder, pointer_type, long_type, imports, argc, argv, runtime_strings, runtime_numbers, network_handles)?;
+            let mut signature = module.make_signature();
+            signature.params.push(AbiParam::new(types::I32));
+            signature.params.push(AbiParam::new(pointer_type));
+            signature.params.push(AbiParam::new(types::F64));
+            signature.returns.push(AbiParam::new(pointer_type));
+            let function = module.declare_function("cs_argument_at_dynamic", Linkage::Import, &signature)
+                .map_err(|error| error.to_string())?;
+            let function_ref = module.declare_func_in_func(function, builder.func);
+            let call = builder.ins().call(function_ref, &[argc, argv, argument_index]);
+            let argument = builder.inst_results(call)[0];
+            let null_pointer = builder.ins().iconst(pointer_type, 0);
+            let failed = builder.ins().icmp(IntCC::Equal, argument, null_pointer);
+            emit_return_if(builder, failed);
+            Ok((argument, false))
+        }
         RuntimeStringSource::EnvironmentGet(name) => {
             let name_address = declare_runtime_string(
                 module,

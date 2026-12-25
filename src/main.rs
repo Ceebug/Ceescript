@@ -8741,12 +8741,30 @@ fn c_runtime_statements(
                 }
             }
             parser::Statement::Increment { name, amount } => {
+                if locals.get(name).is_some_and(|local| local.starts_with("@globalnumber:")) {
+                    output.push_str(&format!("{pad}cs_global_set_number({name:?}, cs_global_get_number({name:?}) + ({amount:?}));\n"));
+                    continue;
+                }
                 let target = parameters.get(name).map(|index| format!("arg{index}"))
                     .or_else(|| c_runtime_local_name(locals, name))
                     .ok_or_else(|| format!("Unsupported runtime-native increment target '{name}'"))?;
                 output.push_str(&format!("{pad}{target} += ({amount:?});\n"));
             }
             parser::Statement::CompoundAssign { name, op, value } => {
+                if locals.get(name).is_some_and(|local| local.starts_with("@globalnumber:")) {
+                    let value_code = c_runtime_expression(value, parameters, locals, string_parameters, functions)?;
+                    let current = format!("cs_global_get_number({name:?})");
+                    let next = match op {
+                        parser::BinaryOp::Add => format!("{current} + ({value_code})"),
+                        parser::BinaryOp::Subtract => format!("{current} - ({value_code})"),
+                        parser::BinaryOp::Multiply => format!("{current} * ({value_code})"),
+                        parser::BinaryOp::Divide => format!("{current} / ({value_code})"),
+                        parser::BinaryOp::Remainder => format!("fmod({current}, ({value_code}))"),
+                        _ => return Err("Unsupported runtime-native compound assignment operator".into()),
+                    };
+                    output.push_str(&format!("{pad}cs_global_set_number({name:?}, {next});\n"));
+                    continue;
+                }
                 let target = parameters.get(name).map(|index| format!("arg{index}"))
                     .or_else(|| c_runtime_local_name(locals, name))
                     .ok_or_else(|| format!("Unsupported runtime-native compound assignment target '{name}'"))?;

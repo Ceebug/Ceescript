@@ -60,6 +60,101 @@ struct LoopPatches {
     continue_target: usize,
 }
 
+
+/// Serialize the lowered program as static C data for the standalone native VM.
+/// No source expression is evaluated while producing this representation.
+pub fn emit_c_tables(program: &RuntimeProgram) -> Result<String, String> {
+    fn c_string(value: &str) -> String {
+        let mut output = String::from("\"");
+        for byte in value.as_bytes() {
+            match *byte {
+                b'\\\\' => output.push_str("\\\\\\\\"),
+                b'\"' => output.push_str("\\\\\""),
+                b'\\n' => output.push_str("\\\\n"),
+                b'\\r' => output.push_str("\\\\r"),
+                b'\\t' => output.push_str("\\\\t"),
+                0x20..=0x7e => output.push(*byte as char),
+                byte => output.push_str(&format!("\\\\{byte:03o}")),
+            }
+        }
+        output.push('"');
+        output
+    }
+
+    fn opcode(instruction: &Instruction) -> (&'static str, String, String, String) {
+        use Instruction::*;
+        match instruction {
+            PushNumber(value) => ("CS_VM_PUSH_NUMBER", format!("{value:.17e}"), "NULL".into(), "0".into()),
+            PushBoolean(value) => ("CS_VM_PUSH_BOOLEAN", "0.0".into(), "NULL".into(), if *value { "1" } else { "0" }.into()),
+            PushNull => ("CS_VM_PUSH_NULL", "0.0".into(), "NULL".into(), "0".into()),
+            PushString(value) => ("CS_VM_PUSH_STRING", "0.0".into(), c_string(value), "0".into()),
+            Load(name) => ("CS_VM_LOAD", "0.0".into(), c_string(name), "0".into()),
+            MakeArray(count) => ("CS_VM_MAKE_ARRAY", "0.0".into(), "NULL".into(), count.to_string()),
+            Index => ("CS_VM_INDEX", "0.0".into(), "NULL".into(), "0".into()),
+            FileRead => ("CS_VM_FILE_READ", "0.0".into(), "NULL".into(), "0".into()),
+            Call { name, arguments } => ("CS_VM_CALL", "0.0".into(), c_string(name), arguments.to_string()),
+            MethodCall { name, arguments } => ("CS_VM_METHOD_CALL", "0.0".into(), c_string(name), arguments.to_string()),
+            Property(name) => ("CS_VM_PROPERTY", "0.0".into(), c_string(name), "0".into()),
+            Negate => ("CS_VM_NEGATE", "0.0".into(), "NULL".into(), "0".into()),
+            Binary(operator) => ("CS_VM_BINARY", "0.0".into(), "NULL".into(), format!("{}", *operator as u8)),
+            Print => ("CS_VM_PRINT", "0.0".into(), "NULL".into(), "0".into()),
+            Pop => ("CS_VM_POP", "0.0".into(), "NULL".into(), "0".into()),
+            FileWrite(mode) => ("CS_VM_FILE_WRITE", "0.0".into(), "NULL".into(), if *mode == WriteMode::Append { "1" } else { "0" }.into()),
+            FileCreate => ("CS_VM_FILE_CREATE", "0.0".into(), "NULL".into(), "0".into()),
+            FileDelete => ("CS_VM_FILE_DELETE", "0.0".into(), "NULL".into(), "0".into()),
+            FileRename => ("CS_VM_FILE_RENAME", "0.0".into(), "NULL".into(), "0".into()),
+            Store { name, constant } => ("CS_VM_STORE", "0.0".into(), c_string(name), if *constant { "1" } else { "0" }.into()),
+            StorePrivate(name) => ("CS_VM_STORE_PRIVATE", "0.0".into(), c_string(name), "0".into()),
+            Exit => ("CS_VM_EXIT", "0.0".into(), "NULL".into(), "0".into()),
+            ExitApp => ("CS_VM_EXIT_APP", "0.0".into(), "NULL".into(), "0".into()),
+            Return => ("CS_VM_RETURN", "0.0".into(), "NULL".into(), "0".into()),
+            Increment { name, amount } => ("CS_VM_INCREMENT", format!("{amount:.17e}"), c_string(name), "0".into()),
+            CompoundAssign { name, op } => ("CS_VM_COMPOUND_ASSIGN", "0.0".into(), c_string(name), format!("{}", *op as u8)),
+            Jump(target) => ("CS_VM_JUMP", "0.0".into(), "NULL".into(), target.to_string()),
+            JumpIfFalse(target) => ("CS_VM_JUMP_IF_FALSE", "0.0".into(), "NULL".into(), target.to_string()),
+        }
+    }
+
+    fn emit_code(name: &str, code: &[Instruction], output: &mut String) {
+        output.push_str(&format!("static const CsVmInstruction {name}[] = {{\\n"));
+        for instruction in code {
+            let (op, number, text, argument) = opcode(instruction);
+            output.push_str(&format!("    {{{op}, {number}, {text}, {argument}}},\\n"));
+        }
+        output.push_str("};\\n");
+    }
+
+    let mut output = String::from("#include \"runtime_vm.h\"\\n");
+    emit_code("cs_vm_main_code", &program.code, &mut output);
+    for (index, function) in program.functions.iter().enumerate() {
+        emit_code(&format!("cs_vm_function_code_{index}"), &function.code, &mut output);
+        if function.parameters.is_empty() {
+            output.push_str(&format!("static const char *const cs_vm_parameters_{index}[] = {{NULL}};\\n"));
+        } else {
+            output.push_str(&format!("static const char *const cs_vm_parameters_{index}[] = {{{}}};\\n",
+                function.parameters.iter().map(|parameter| c_string(parameter)).collect::<Vec<_>>().join(", ")));
+        }
+    }
+    output.push_str("static const CsVmFunction cs_vm_functions[] = {\\n");
+    for (index, function) in program.functions.iter().enumerate() {
+        output.push_str(&format!(
+            "    {{{}, cs_vm_parameters_{index}, {}, cs_vm_function_code_{index}, {}}},\\n",
+            c_string(&function.name), function.parameters.len(), function.code.len()
+        ));
+    }
+    output.push_str("};\\n");
+    output.push_str("static const CsVmAlias cs_vm_aliases[] = {\\n");
+    for (alias, target) in &program.aliases {
+        output.push_str(&format!("    {{{}, {}}},\\n", c_string(alias), c_string(target)));
+    }
+    output.push_str("};\\n");
+    output.push_str(&format!(
+        "int main(int argc, char **argv) {{ return cs_vm_run(cs_vm_main_code, {}, cs_vm_functions, {}, cs_vm_aliases, {} , argc, argv); }}\\n",
+        program.code.len(), program.functions.len(), program.aliases.len()
+    ));
+    Ok(output)
+}
+
 pub fn lower(program: &parser::Program) -> Result<RuntimeProgram, String> {
     let mut result = RuntimeProgram {
         code: Vec::new(),

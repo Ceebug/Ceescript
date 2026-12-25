@@ -8652,8 +8652,8 @@ fn c_runtime_statements(
                     let value_code = c_runtime_expression(value, parameters, locals, string_parameters, functions)?;
                     if global_type.starts_with("@globalstring:") {
                         let owned = c_runtime_expression_is_owned_string(value, parameters, locals, string_parameters, functions);
-                        output.push_str(&format!("{pad}cs_global_set_string({name:?}, {value_code});\\n"));
-                        if owned { output.push_str(&format!("{pad}free({value_code});\\n")); }
+                        output.push_str(&format!("{pad}{{ char *next_global = {value_code}; cs_global_set_string({name:?}, next_global); {} }}\\n",
+                            if owned { "free(next_global);" } else { "" }));
                     } else if global_type.starts_with("@globalboolean:") {
                         output.push_str(&format!("{pad}cs_global_set_boolean({name:?}, (int32_t)({value_code}));\\n"));
                     } else {

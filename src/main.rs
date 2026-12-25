@@ -877,6 +877,7 @@ struct UserFunction {
     runtime_kind: Option<FunctionReturnKind>,
     runtime_string_parameters: Vec<bool>,
     runtime_array_parameters: Vec<bool>,
+    runtime_array_return: bool,
     runtime_parameters_known: bool,
 }
 
@@ -1235,6 +1236,7 @@ fn collect_functions(
                             runtime_kind: None,
                             runtime_string_parameters: Vec::new(),
                             runtime_array_parameters: Vec::new(),
+                            runtime_array_return: false,
                             runtime_parameters_known: false,
                         },
                     )
@@ -1918,6 +1920,62 @@ fn infer_callsite_array_parameters(
     }).collect()
 }
 
+fn infer_function_array_return(
+    function: &UserFunction,
+    known_arrays: &HashSet<String>,
+) -> bool {
+    fn expression_is_array(
+        expression: &parser::Expression,
+        parameters: &[String],
+        array_parameters: &[bool],
+        locals: &HashSet<String>,
+        known_arrays: &HashSet<String>,
+    ) -> bool {
+        match expression {
+            parser::Expression::Array(_) => true,
+            parser::Expression::Variable(name) => {
+                runtime_parameter_is_string(parameters, array_parameters, name)
+                    && parameters.iter().position(|parameter| parameter == name).is_some_and(|index| array_parameters.get(index).copied().unwrap_or(false))
+                    || locals.contains(&format!("@array:{name}"))
+            }
+            parser::Expression::Call { name, .. } => matches!(name.as_str(), "file.list" | "getkey") || known_arrays.contains(name),
+            parser::Expression::MethodCall { receiver, name, .. } if matches!(name.as_str(), "slice" | "splice") =>
+                expression_is_array(receiver, parameters, array_parameters, locals, known_arrays),
+            _ => false,
+        }
+    }
+    fn collect(
+        statements: &[parser::Statement],
+        parameters: &[String],
+        array_parameters: &[bool],
+        locals: &HashSet<String>,
+        known_arrays: &HashSet<String>,
+        values: &mut Vec<bool>,
+    ) {
+        for statement in statements {
+            match statement {
+                parser::Statement::Return(expression) =>
+                    values.push(expression_is_array(expression, parameters, array_parameters, locals, known_arrays)),
+                parser::Statement::If { then_branch, else_branch, .. } => {
+                    collect(then_branch, parameters, array_parameters, locals, known_arrays, values);
+                    collect(else_branch, parameters, array_parameters, locals, known_arrays, values);
+                }
+                parser::Statement::While { body, .. } =>
+                    collect(body, parameters, array_parameters, locals, known_arrays, values),
+                _ => {}
+            }
+        }
+    }
+    let locals = collect_runtime_private_names(&function.body);
+    let mut typed_locals = locals.clone();
+    for local in collect_runtime_array_private_names(&function.body, &function.parameters, &function.runtime_string_parameters, &HashMap::new()) {
+        typed_locals.insert(format!("@array:{local}"));
+    }
+    let mut returns = Vec::new();
+    collect(&function.body, &function.parameters, &function.runtime_array_parameters, &typed_locals, known_arrays, &mut returns);
+    !returns.is_empty() && returns.iter().all(|is_array| *is_array)
+}
+
 fn infer_runtime_function_kinds(functions: &mut HashMap<String, UserFunction>, statements: &[parser::Statement]) {
     let (callsite_types, conflicting_calls) = infer_callsite_parameter_types(statements, functions);
     let array_parameter_types = infer_callsite_array_parameters(statements, functions);
@@ -1974,6 +2032,20 @@ fn infer_runtime_function_kinds(functions: &mut HashMap<String, UserFunction>, s
 
     for (name, function) in functions.iter_mut() {
         function.runtime_kind = inferred.get(name).copied();
+    }
+    let mut known_arrays = HashSet::new();
+    for _ in 0..functions.len().max(1) {
+        let mut changed = false;
+        for (name, function) in functions.iter() {
+            if !known_arrays.contains(name) && infer_function_array_return(function, &known_arrays) {
+                known_arrays.insert(name.clone());
+                changed = true;
+            }
+        }
+        if !changed { break; }
+    }
+    for (name, function) in functions.iter_mut() {
+        function.runtime_array_return = known_arrays.contains(name);
     }
 }
 

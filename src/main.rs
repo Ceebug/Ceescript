@@ -7072,7 +7072,7 @@ fn c_runtime_expression(
                             && argument_is_number(right, parameters, locals, string_parameters, functions),
                         parser::Expression::Property { .. } => true,
                         parser::Expression::Call { name, .. } => functions.get(name).is_some_and(|called| called.runtime_kind == Some(FunctionReturnKind::Number))
-                            || matches!(name.as_str(), "abs" | "round" | "floor" | "ceil" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "sqrt" | "pow" | "stringtonumber" | "hexstringtonumber"),
+                            || matches!(name.as_str(), "abs" | "round" | "floor" | "ceil" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "sqrt" | "pow" | "stringtonumber" | "hexstringtonumber" | "time.sleep"),
                         _ => false,
                     }
                 }

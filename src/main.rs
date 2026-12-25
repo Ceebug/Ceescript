@@ -9138,6 +9138,9 @@ fn c_runtime_expression(
             Ok(format!("cs_udp_receive_dynamic((intptr_t)({handle}), {maximum})"))
         }
         parser::Expression::Call { name, arguments } => {
+            if let Some(method) = runtime_dotted_method_expression(name, arguments) {
+                return c_runtime_expression(&method, parameters, locals, string_parameters, functions);
+            }
             let args = arguments.iter()
                 .map(|argument| match argument {
                     parser::Expression::String(value) => Ok(format!("{value:?}")),

@@ -2749,7 +2749,7 @@ fn runtime_function_body_supported(
         },
         parser::Statement::FileWrite { path, contents, .. } =>
             printable_string_expression(path, parameters, locals, string_parameters, known)
-                && printable_string_expression(contents, parameters, locals, string_parameters, known),
+                && expression_supported(contents, parameters, locals, string_parameters, known),
         parser::Statement::FileCreate(path) | parser::Statement::FileDelete(path) =>
             printable_string_expression(path, parameters, locals, string_parameters, known),
         parser::Statement::FileRename { source, destination } =>

@@ -1293,6 +1293,22 @@ fn collect_functions(
     Ok(functions)
 }
 
+fn collect_runtime_constant_names(statements: &[parser::Statement]) -> HashSet<String> {
+    let mut names = HashSet::new();
+    for statement in statements {
+        match statement {
+            parser::Statement::Assign { name, constant: true, .. } => { names.insert(name.clone()); }
+            parser::Statement::If { then_branch, else_branch, .. } => {
+                names.extend(collect_runtime_constant_names(then_branch));
+                names.extend(collect_runtime_constant_names(else_branch));
+            }
+            parser::Statement::While { body, .. } => names.extend(collect_runtime_constant_names(body)),
+            _ => {}
+        }
+    }
+    names
+}
+
 fn collect_runtime_private_names(statements: &[parser::Statement]) -> HashSet<String> {
     let mut names = HashSet::new();
     for statement in statements {
@@ -9193,14 +9209,17 @@ fn c_runtime_statements(
                 if let Some(global_type) = locals.get(name).filter(|local| local.starts_with("@globalstring:") || local.starts_with("@globalarray:") || local.starts_with("@globalnumber:") || local.starts_with("@globalboolean:")) {
                     if global_type.starts_with("@globalstring:") || global_type.starts_with("@globalarray:") {
                         let (value_code, owned) = c_runtime_string_coercion(value, parameters, locals, string_parameters, functions)?;
-                        output.push_str(&format!("{pad}{{ char *next_global = {value_code}; cs_global_set_string({name:?}, next_global); {} }}\n",
+                        let mark_constant = if matches!(statement, parser::Statement::Assign { constant: true, .. }) { format!(" cs_global_mark_constant({name:?});") } else { String::new() };
+                        output.push_str(&format!("{pad}{{ char *next_global = {value_code}; cs_global_set_string({name:?}, next_global);{mark_constant} {} }}\n",
                             if owned { "free(next_global);" } else { "" }));
                     } else {
                         let value_code = c_runtime_expression(value, parameters, locals, string_parameters, functions)?;
                         if global_type.starts_with("@globalboolean:") {
-                            output.push_str(&format!("{pad}cs_global_set_boolean({name:?}, (int32_t)({value_code}));\n"));
+                            output.push_str(&format!("{pad}cs_global_set_boolean({name:?}, (int32_t)({value_code}));{}\n",
+                                if matches!(statement, parser::Statement::Assign { constant: true, .. }) { format!(" cs_global_mark_constant({name:?});") } else { String::new() }));
                         } else {
-                            output.push_str(&format!("{pad}cs_global_set_number({name:?}, (double)({value_code}));\n"));
+                            output.push_str(&format!("{pad}cs_global_set_number({name:?}, (double)({value_code}));{}\n",
+                                if matches!(statement, parser::Statement::Assign { constant: true, .. }) { format!(" cs_global_mark_constant({name:?});") } else { String::new() }));
                         }
                     }
                     continue;
@@ -9353,6 +9372,10 @@ fn generate_runtime_function_source(program: &parser::Program) -> Result<String,
             .map(|(index, parameter)| (parameter.clone(), index))
             .collect::<HashMap<_, _>>();
         let mut local_names = collect_runtime_private_names(&function.body).into_iter().collect::<Vec<_>>();
+        if name == "__csc_internal_program_entry" {
+            let top_level_constants = collect_runtime_constant_names(&function.body);
+            local_names.retain(|local| !top_level_constants.contains(local));
+        }
         local_names.sort();
         let string_local_names = collect_runtime_string_private_names(
             &function.body, &function.parameters, &function.runtime_string_parameters, &known,

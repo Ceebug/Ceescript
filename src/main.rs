@@ -1324,6 +1324,10 @@ fn runtime_local_is_array(locals: &HashSet<String>, name: &str) -> bool {
     locals.contains(&format!("@array:{name}"))
 }
 
+fn runtime_local_is_boolean(locals: &HashSet<String>, name: &str) -> bool {
+    locals.contains(&format!("@globalboolean:{name}"))
+}
+
 fn runtime_expression_is_string_for_function(
     expression: &parser::Expression,
     parameters: &[String],
@@ -2149,7 +2153,7 @@ fn runtime_function_return_type_summary(
             parser::Expression::Variable(name) if function.parameters.contains(name) =>
                 if runtime_parameter_is_string(&function.parameters, &function.runtime_string_parameters, name) { "string" } else { "number" },
             parser::Expression::Variable(name) if locals.contains(name) =>
-                if runtime_local_is_string(locals, name) { "string/array" } else { "number" },
+                if runtime_local_is_boolean(locals, name) { "boolean" } else if runtime_local_is_string(locals, name) { "string/array" } else { "number" },
             parser::Expression::Variable(_) => "unknown-variable",
             parser::Expression::Property { name, .. } if name == "length" => "number",
             parser::Expression::Property { .. } => "unknown-property",
@@ -2239,7 +2243,7 @@ fn infer_function_return_kind(
             parser::Expression::Boolean(_) => Some(FunctionReturnKind::Boolean),
             parser::Expression::Null | parser::Expression::String(_) | parser::Expression::FileRead(_) | parser::Expression::Array(_) | parser::Expression::Index(_, _) => Some(FunctionReturnKind::String),
             parser::Expression::Variable(name) if parameters.contains(name) => Some(if runtime_parameter_is_string(parameters, string_parameters, name) { FunctionReturnKind::String } else { FunctionReturnKind::Number }),
-            parser::Expression::Variable(name) if locals.contains(name) => Some(if runtime_local_is_string(locals, name) { FunctionReturnKind::String } else { FunctionReturnKind::Number }),
+            parser::Expression::Variable(name) if locals.contains(name) => Some(if runtime_local_is_boolean(locals, name) { FunctionReturnKind::Boolean } else if runtime_local_is_string(locals, name) { FunctionReturnKind::String } else { FunctionReturnKind::Number }),
             parser::Expression::Property { name, .. } if name == "length" => Some(FunctionReturnKind::Number),
             parser::Expression::Binary { left, op, right } => match op {
                 parser::BinaryOp::Equal | parser::BinaryOp::NotEqual | parser::BinaryOp::Greater
@@ -7979,6 +7983,7 @@ fn c_runtime_expression_is_boolean(
             parser::BinaryOp::Equal | parser::BinaryOp::NotEqual | parser::BinaryOp::Greater
             | parser::BinaryOp::Less | parser::BinaryOp::GreaterEqual | parser::BinaryOp::LessEqual
             | parser::BinaryOp::And | parser::BinaryOp::Or),
+        parser::Expression::Variable(name) => functions.values().any(|function| function.runtime_global_types.get(name) == Some(&FunctionReturnKind::Boolean)),
         parser::Expression::Call { name, .. } => name == "file.isdir"
             || functions.get(name).is_some_and(|function| function.runtime_kind == Some(FunctionReturnKind::Boolean)),
         parser::Expression::MethodCall { name, .. } => matches!(name.as_str(), "contains" | "includes"),

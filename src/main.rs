@@ -1333,12 +1333,35 @@ fn infer_callsite_parameter_types(
     fn expression_type(expression: &parser::Expression, functions: &HashMap<String, UserFunction>) -> Option<bool> {
         match expression {
             parser::Expression::String(_) | parser::Expression::FileRead(_) => Some(true),
-            parser::Expression::Number(_) | parser::Expression::Boolean(_) | parser::Expression::UnaryMinus(_) => Some(false),
-            parser::Expression::Binary { .. } | parser::Expression::Property { .. } => Some(false),
+            parser::Expression::Number(_) => Some(false),
+            parser::Expression::UnaryMinus(value) => (expression_type(value, functions) == Some(false)).then_some(false),
+            parser::Expression::Binary { left, op, right } => {
+                let left_type = expression_type(left, functions);
+                let right_type = expression_type(right, functions);
+                match op {
+                    parser::BinaryOp::Add if left_type == Some(true) && right_type == Some(true) => Some(true),
+                    parser::BinaryOp::Add if left_type == Some(false) && right_type == Some(false) => Some(false),
+                    parser::BinaryOp::Subtract | parser::BinaryOp::Multiply | parser::BinaryOp::Divide | parser::BinaryOp::Remainder
+                        if left_type == Some(false) && right_type == Some(false) => Some(false),
+                    _ => None,
+                }
+            }
+            parser::Expression::Property { .. } => Some(false),
             parser::Expression::Call { name, .. } => functions.get(name)
                 .and_then(|function| function.runtime_kind)
-                .map(|kind| kind == FunctionReturnKind::String)
-                .or_else(|| matches!(name.as_str(), "abs" | "round" | "floor" | "ceil" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "sqrt" | "pow" | "stringtonumber" | "hexstringtonumber").then_some(false)),
+                .and_then(|kind| match kind {
+                    FunctionReturnKind::String => Some(true),
+                    FunctionReturnKind::Number => Some(false),
+                    FunctionReturnKind::Boolean => None,
+                })
+                .or_else(|| matches!(name.as_str(),
+                    "abs" | "round" | "floor" | "ceil" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "sqrt" | "pow" | "stringtonumber" | "hexstringtonumber"
+                ).then_some(false))
+                .or_else(|| matches!(name.as_str(),
+                    "input" | "numbertohexstring" | "numbertostring" | "rpls" | "replacescreen" | "rplacescreen"
+                    | "system.info" | "terminal.info" | "random.secure" | "stdin.read" | "args.get" | "env.get"
+                    | "net.receive" | "net.udp.receive" | "cursor.hide" | "cursor.show"
+                ).then_some(true)),
             _ => None,
         }
     }

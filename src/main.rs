@@ -2875,12 +2875,12 @@ fn runtime_function_body_supported(
         parser::Statement::ExitApp(expression) => numeric_expression_supported(expression, parameters, locals, string_parameters, known),
         parser::Statement::If { condition, then_branch, else_branch } =>
             expression_supported(condition, parameters, locals, string_parameters, known)
-                && expression_returns_boolean(condition, known)
+                && expression_returns_boolean(condition, locals, known)
                 && runtime_function_body_supported(then_branch, parameters, locals, string_parameters, known)
                 && runtime_function_body_supported(else_branch, parameters, locals, string_parameters, known),
         parser::Statement::While { condition, body } =>
             expression_supported(condition, parameters, locals, string_parameters, known)
-                && expression_returns_boolean(condition, known)
+                && expression_returns_boolean(condition, locals, known)
                 && runtime_function_body_supported(body, parameters, locals, string_parameters, known),
         parser::Statement::Expression(expression) =>
             expression_supported(expression, parameters, locals, string_parameters, known),

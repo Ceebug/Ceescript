@@ -43,6 +43,15 @@ fn isReady value {
     exit;
 }
 
+fn choose value {
+    if value = "yes" {
+        return "one";
+    } else {
+        return "two";
+    }
+    exit;
+}
+
 decoratedText = decorate(runtimeText);
 print decoratedText;
 warnResult = warn(runtimeText);
@@ -125,6 +134,8 @@ madeArray = makeArray(runtimeText);
 print madeArray.length;
 readyResult = isReady(args.get(49));
 print readyResult;
+chosenValue = choose(args.get(52));
+print chosenValue;
 
 entries = file.list(runtimeDirectory);
 print entries.length;

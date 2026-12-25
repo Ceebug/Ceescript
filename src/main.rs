@@ -848,6 +848,7 @@ enum RuntimeStringSource {
     UserFunctionCall { symbol: String },
     UserFunctionNumberCall { symbol: String, arguments: Vec<RuntimeNumberOperand> },
     UserFunctionStringCall { symbol: String, arguments: Vec<StringOperand> },
+    UserFunctionMixedCall { symbol: String, arguments: Vec<RuntimeFunctionArgument> },
     Concat(Vec<RuntimeStringPart>),
     Boolean(Box<RuntimeComparison>),
     BooleanVariable(String),
@@ -962,12 +963,19 @@ enum RuntimeNumberSource {
     Binary { left: RuntimeNumberOperand, operator: parser::BinaryOp, right: RuntimeNumberOperand },
     UserFunctionCall { symbol: String, arguments: Vec<RuntimeNumberOperand> },
     UserFunctionStringCall { symbol: String, arguments: Vec<StringOperand> },
+    UserFunctionMixedCall { symbol: String, arguments: Vec<RuntimeFunctionArgument> },
 }
 
 #[derive(Clone)]
 enum RuntimeNumberOperand {
     Static(f64),
     Runtime(Box<RuntimeNumberSource>),
+}
+
+#[derive(Clone)]
+enum RuntimeFunctionArgument {
+    String(StringOperand),
+    Number(RuntimeNumberOperand),
 }
 
 #[derive(Clone)]
@@ -982,6 +990,7 @@ enum RuntimeBooleanSource {
     Variable(String),
     UserFunctionCall { symbol: String, arguments: Vec<RuntimeNumberOperand> },
     UserFunctionStringCall { symbol: String, arguments: Vec<StringOperand> },
+    UserFunctionMixedCall { symbol: String, arguments: Vec<RuntimeFunctionArgument> },
 }
 
 fn runtime_function_symbol(name: &str) -> String {
@@ -4271,6 +4280,71 @@ fn emit_return_if(builder: &mut FunctionBuilder, condition: IrValue) {
     builder.seal_block(failed_block);
     builder.switch_to_block(success_block);
     builder.seal_block(success_block);
+}
+
+fn emit_runtime_function_arguments(
+    arguments: &[RuntimeFunctionArgument],
+    index: usize,
+    module: &mut ObjectModule,
+    builder: &mut FunctionBuilder,
+    pointer_type: Type,
+    long_type: Type,
+    imports: &RuntimeImports,
+    argc: IrValue,
+    argv: IrValue,
+    runtime_strings: &HashMap<String, StackSlot>,
+    runtime_numbers: &HashMap<String, StackSlot>,
+    network_handles: &HashMap<String, IrValue>,
+) -> Result<(Vec<AbiParam>, Vec<IrValue>, Vec<IrValue>), String> {
+    let mut parameters = Vec::with_capacity(arguments.len());
+    let mut values = Vec::with_capacity(arguments.len());
+    let mut owned = Vec::new();
+    for (argument_index, argument) in arguments.iter().enumerate() {
+        match argument {
+            RuntimeFunctionArgument::String(value) => {
+                parameters.push(AbiParam::new(pointer_type));
+                let source = match value {
+                    StringOperand::Static(value) => RuntimeStringSource::Literal(value.clone()),
+                    StringOperand::Runtime(source) => source.clone(),
+                };
+                let (address, should_free) = emit_runtime_string_source(
+                    &source, index * 100 + argument_index, module, builder, pointer_type,
+                    long_type, imports, argc, argv, runtime_strings, runtime_numbers,
+                    network_handles,
+                )?;
+                values.push(address);
+                if should_free { owned.push(address); }
+            }
+            RuntimeFunctionArgument::Number(value) => {
+                parameters.push(AbiParam::new(types::F64));
+                values.push(match value {
+                    RuntimeNumberOperand::Static(value) => builder.ins().f64const(*value),
+                    RuntimeNumberOperand::Runtime(source) => emit_runtime_number(
+                        source, index * 100 + argument_index, module, builder, pointer_type,
+                        long_type, imports, argc, argv, runtime_strings, runtime_numbers,
+                        network_handles,
+                    )?,
+                });
+            }
+        }
+    }
+    Ok((parameters, values, owned))
+}
+
+fn free_runtime_function_arguments(
+    owned: Vec<IrValue>,
+    module: &mut ObjectModule,
+    builder: &mut FunctionBuilder,
+    pointer_type: Type,
+) -> Result<(), String> {
+    if owned.is_empty() { return Ok(()); }
+    let mut signature = module.make_signature();
+    signature.params.push(AbiParam::new(pointer_type));
+    let free = module.declare_function("free", Linkage::Import, &signature)
+        .map_err(|error| error.to_string())?;
+    let free_ref = module.declare_func_in_func(free, builder.func);
+    for address in owned { builder.ins().call(free_ref, &[address]); }
+    Ok(())
 }
 
 fn emit_runtime_string_source(

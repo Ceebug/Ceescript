@@ -1480,7 +1480,13 @@ fn runtime_function_body_supported(
 
     statements.iter().all(|statement| match statement {
         parser::Statement::Return(expression) => expression_supported(expression, parameters, locals, string_parameters, known),
-        parser::Statement::Print(expression) => printable_string_expression(expression, parameters, locals, string_parameters, known),
+        parser::Statement::Print(expression) => {
+            printable_string_expression(expression, parameters, locals, string_parameters, known)
+                || (expression_returns_boolean(expression, known)
+                    && expression_supported(expression, parameters, locals, string_parameters, known))
+                || (!contains_string_expression(expression, known)
+                    && expression_supported(expression, parameters, locals, string_parameters, known))
+        },
         parser::Statement::Assign { name, value, constant } =>
             !constant && (parameters.contains(name) || locals.contains(name)) && !contains_string_expression(value, known) && !expression_returns_boolean(value, known) && expression_supported(value, parameters, locals, string_parameters, known),
         parser::Statement::PrivateAssign { name, value } =>
@@ -6691,10 +6697,23 @@ fn c_runtime_statements(
             }
             parser::Statement::Print(expression) => {
                 let value = c_runtime_expression(expression, parameters, locals, string_parameters, functions)?;
-                if matches!(expression, parser::Expression::Variable(name) if parameters.contains_key(name)) {
+                let is_string = matches!(expression, parser::Expression::String(_))
+                    || matches!(expression, parser::Expression::Variable(name) if string_parameters && parameters.contains_key(name))
+                    || matches!(expression, parser::Expression::Call { name, .. } if functions.get(name).is_some_and(|function| function.runtime_kind == Some(FunctionReturnKind::String)));
+                let is_boolean = matches!(expression, parser::Expression::Boolean(_))
+                    || matches!(expression, parser::Expression::Binary { op, .. } if matches!(op,
+                        parser::BinaryOp::Equal | parser::BinaryOp::NotEqual | parser::BinaryOp::Greater
+                        | parser::BinaryOp::Less | parser::BinaryOp::GreaterEqual | parser::BinaryOp::LessEqual
+                        | parser::BinaryOp::And | parser::BinaryOp::Or))
+                    || matches!(expression, parser::Expression::Call { name, .. } if functions.get(name).is_some_and(|function| function.runtime_kind == Some(FunctionReturnKind::Boolean)));
+                if is_string && matches!(expression, parser::Expression::Variable(name) if parameters.contains_key(name)) {
                     output.push_str(&format!("{pad}(void)cs_print({value});\n"));
-                } else {
+                } else if is_string {
                     output.push_str(&format!("{pad}{{ char *printed = {value}; if (printed != NULL) {{ (void)cs_print(printed); free(printed); }} }}\n"));
+                } else if is_boolean {
+                    output.push_str(&format!("{pad}(void)cs_print(({value}) ? \"true\" : \"false\");\n"));
+                } else {
+                    output.push_str(&format!("{pad}{{ char *printed = cs_number_to_string({value}); if (printed != NULL) {{ (void)cs_print(printed); free(printed); }} }}\n"));
                 }
             }
             parser::Statement::Exit(_) => output.push_str(&format!("{pad}return result;\n")),

@@ -1544,7 +1544,8 @@ static int cs_append_key(char **buffer, size_t *length, size_t *capacity, const 
         }
     }
     size_t separator = *length != 0 ? 1u : 0u;
-    if (separator > SIZE_MAX - *length || encoded_length > SIZE_MAX - *length - separator - 1) return -1;
+    if (*length > SIZE_MAX - separator - 1 ||
+        encoded_length > SIZE_MAX - *length - separator - 1) return -1;
     size_t needed = *length + separator + encoded_length + 1;
     if (needed > *capacity) {
         size_t next = *capacity == 0 ? 128 : *capacity;

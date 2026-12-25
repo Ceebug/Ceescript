@@ -1236,6 +1236,22 @@ fn infer_runtime_string_parameters(
     fn visit_expression(expression: &parser::Expression, parameters: &[String], strings: &mut HashSet<String>, others: &mut HashSet<String>) {
         match expression {
             parser::Expression::Binary { left, op, right } => {
+                if *op == parser::BinaryOp::Add {
+                    match (&**left, &**right) {
+                        (parser::Expression::Variable(name), parser::Expression::String(_))
+                        | (parser::Expression::String(_), parser::Expression::Variable(name))
+                            if parameters.contains(name) => { strings.insert(name.clone()); }
+                        (parser::Expression::Variable(left), parser::Expression::Variable(right))
+                            if parameters.contains(left) && parameters.contains(right) => {
+                                strings.insert(left.clone());
+                                strings.insert(right.clone());
+                            }
+                        _ => mark_non_string(expression, parameters, others),
+                    }
+                    visit_expression(left, parameters, strings, others);
+                    visit_expression(right, parameters, strings, others);
+                    return;
+                }
                 let string_comparison = matches!(op, parser::BinaryOp::Equal | parser::BinaryOp::NotEqual | parser::BinaryOp::Greater | parser::BinaryOp::Less | parser::BinaryOp::GreaterEqual | parser::BinaryOp::LessEqual);
                 if string_comparison {
                     match (&**left, &**right) {
@@ -1751,6 +1767,8 @@ fn runtime_function_body_supported(
             },
             parser::Expression::Call { name, arguments } if name == "file.isdir" || name == "input" || name == "env.get" || name == "warn" || name == "info" =>
                 arguments.len() == 1 && printable_string_expression(&arguments[0], parameters, locals, string_parameters, known),
+            parser::Expression::Call { name, arguments } if known.get(name) == Some(&FunctionReturnKind::String) =>
+                arguments.iter().all(|argument| expression_supported(argument, parameters, locals, string_parameters, known)),
             parser::Expression::Call { name, arguments } if matches!(name.as_str(), "stdin.read" | "system.info" | "terminal.info" | "cursor.hide" | "cursor.show" | "cls" | "clear") => arguments.is_empty(),
             parser::Expression::Call { name, arguments } if name == "numbertostring" || name == "numbertohexstring" || name == "random.secure" =>
                 arguments.len() == 1 && numeric_expression_supported(&arguments[0], parameters, locals, string_parameters, known),

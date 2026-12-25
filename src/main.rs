@@ -1828,7 +1828,7 @@ fn infer_function_return_kind(
             parser::Expression::MethodCall { name, .. } if matches!(name.as_str(), "contains" | "includes") => Some(FunctionReturnKind::Boolean),
             parser::Expression::MethodCall { name, .. } if matches!(name.as_str(), "length" | "indexof") => Some(FunctionReturnKind::Number),
             parser::Expression::Call { name, .. } if name == "file.isdir" => Some(FunctionReturnKind::Boolean),
-            parser::Expression::Call { name, .. } if matches!(name.as_str(), "input" | "env.get" | "stdin.read" | "numbertostring" | "numbertohexstring" | "random.secure" | "system.info" | "terminal.info" | "cursor.hide" | "cursor.show" | "cls" | "clear" | "warn" | "info" | "listInput") => Some(FunctionReturnKind::String),
+            parser::Expression::Call { name, .. } if matches!(name.as_str(), "input" | "env.get" | "stdin.read" | "numbertostring" | "numbertohexstring" | "random.secure" | "system.info" | "terminal.info" | "cursor.hide" | "cursor.show" | "cls" | "clear" | "warn" | "info" | "listInput" | "file.list" | "getkey") => Some(FunctionReturnKind::String),
             parser::Expression::Call { name, .. } if name == "stringtonumber" || name == "hexstringtonumber" || name == "time.sleep" => Some(FunctionReturnKind::Number),
             parser::Expression::Call { name, .. } => known.get(name).copied().or_else(|| {
                 matches!(name.as_str(), "abs" | "round" | "floor" | "ceil" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "sqrt" | "pow")
@@ -1883,7 +1883,7 @@ fn runtime_function_body_supported(
     fn contains_string_expression(expression: &parser::Expression, known: &HashMap<String, FunctionReturnKind>) -> bool {
         match expression {
             parser::Expression::String(_) | parser::Expression::FileRead(_) | parser::Expression::Array(_) | parser::Expression::Index(_, _) => true,
-            parser::Expression::Call { name, .. } => matches!(name.as_str(), "input" | "env.get" | "stdin.read" | "numbertostring" | "numbertohexstring" | "random.secure" | "system.info" | "terminal.info" | "cursor.hide" | "cursor.show" | "cls" | "clear" | "warn" | "info")
+            parser::Expression::Call { name, .. } => matches!(name.as_str(), "input" | "env.get" | "stdin.read" | "numbertostring" | "numbertohexstring" | "random.secure" | "system.info" | "terminal.info" | "cursor.hide" | "cursor.show" | "cls" | "clear" | "warn" | "info" | "file.list" | "getkey")
                 || known.get(name) == Some(&FunctionReturnKind::String),
             parser::Expression::Binary { left, right, .. } => contains_string_expression(left, known) || contains_string_expression(right, known),
             parser::Expression::MethodCall { name, .. } if matches!(name.as_str(), "slice" | "tolowercase" | "touppercase") => true,
@@ -1943,7 +1943,9 @@ fn runtime_function_body_supported(
                 arguments.len() == 1 && printable_string_expression(&arguments[0], parameters, locals, string_parameters, known),
             parser::Expression::Call { name, arguments } if name == "time.sleep" =>
                 arguments.len() == 1 && numeric_expression_supported(&arguments[0], parameters, locals, string_parameters, known),
-            parser::Expression::Call { name, arguments } if matches!(name.as_str(), "stdin.read" | "system.info" | "terminal.info" | "cursor.hide" | "cursor.show" | "cls" | "clear") => arguments.is_empty(),
+            parser::Expression::Call { name, arguments } if matches!(name.as_str(), "stdin.read" | "system.info" | "terminal.info" | "cursor.hide" | "cursor.show" | "cls" | "clear" | "getkey") => arguments.is_empty(),
+            parser::Expression::Call { name, arguments } if name == "file.list" =>
+                arguments.len() == 1 && printable_string_expression(&arguments[0], parameters, locals, string_parameters, known),
             parser::Expression::Call { name, arguments } if name == "numbertostring" || name == "numbertohexstring" || name == "random.secure" =>
                 arguments.len() == 1 && numeric_expression_supported(&arguments[0], parameters, locals, string_parameters, known),
             parser::Expression::MethodCall { receiver, name, arguments } if name == "slice" =>
@@ -7414,7 +7416,7 @@ fn c_runtime_expression_is_string(
                 || (matches!(name.as_str(), "append" | "prepend" | "push" | "unshift" | "splice") && c_runtime_expression_is_array(receiver, locals)),
         parser::Expression::Call { name, .. } =>
             matches!(name.as_str(),
-                "input" | "env.get" | "stdin.read" | "numbertostring" | "numbertohexstring" | "file.list" | "getkey" | "file.list" | "getkey"
+                "input" | "env.get" | "stdin.read" | "numbertostring" | "numbertohexstring" | "file.list" | "getkey"
                 | "random.secure" | "system.info" | "terminal.info" | "cursor.hide"
                 | "cursor.show" | "cls" | "clear" | "warn" | "info" | "listInput")
                 || functions.get(name).is_some_and(|function| function.runtime_kind == Some(FunctionReturnKind::String)),

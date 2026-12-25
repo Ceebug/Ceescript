@@ -7217,7 +7217,22 @@ fn c_runtime_statements(
             parser::Statement::Break => output.push_str(&format!("{pad}break;\n")),
             parser::Statement::Continue => output.push_str(&format!("{pad}continue;\n")),
             parser::Statement::Expression(parser::Expression::Call { name, arguments }) => {
-                output.push_str(&format!("{pad}(void){};\n", c_runtime_expression(&parser::Expression::Call { name: name.clone(), arguments: arguments.clone() }, parameters, locals, string_parameters, functions)?));
+                let value = c_runtime_expression(
+                    &parser::Expression::Call { name: name.clone(), arguments: arguments.clone() },
+                    parameters,
+                    locals,
+                    string_parameters,
+                    functions,
+                )?;
+                let returns_string = matches!(name.as_str(),
+                    "input" | "env.get" | "stdin.read" | "numbertostring" | "numbertohexstring"
+                    | "system.info" | "terminal.info" | "cursor.hide" | "cursor.show" | "cls" | "clear" | "warn" | "info"
+                ) || functions.get(name).is_some_and(|function| function.runtime_kind == Some(FunctionReturnKind::String));
+                if returns_string {
+                    output.push_str(&format!("{pad}{{ char *discarded_result = {value}; free(discarded_result); }}\n"));
+                } else {
+                    output.push_str(&format!("{pad}(void){value};\n"));
+                }
             }
             _ => return Err("Statement is not supported in a runtime-native function".into()),
         }

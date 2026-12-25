@@ -1255,44 +1255,54 @@ char *cs_utf8_substring(const char *text, size_t start, size_t end) {
 static size_t cs_array_count(const char *encoded) {
     if (encoded == NULL || *encoded == '\0') return 0;
     size_t count = 1;
-    for (const char *cursor = encoded; *cursor != '\0'; cursor++) if (*cursor == '\x1f') count++;
+    for (const char *cursor = encoded; *cursor != '\0'; cursor++) {
+        if (*cursor == '\x1d' && cursor[1] != '\0') { cursor++; continue; }
+        if (*cursor == '\x1f') count++;
+    }
     return count;
 }
 size_t cs_array_length(const char *encoded) { return cs_array_count(encoded); }
-static const char *cs_array_item(const char *encoded, size_t wanted, size_t *length) {
+char *cs_array_get(const char *encoded, size_t wanted) {
     if (encoded == NULL || *encoded == '\0') return NULL;
-    const char *start = encoded;
+    const char *cursor = encoded;
     size_t index = 0;
-    for (const char *cursor = encoded;; cursor++) {
-        if (*cursor == '\x1f' || *cursor == '\0') {
-            if (index == wanted) { *length = (size_t)(cursor - start); return start; }
-            if (*cursor == '\0') return NULL;
-            start = cursor + 1;
-            index++;
-        }
+    while (index < wanted) {
         if (*cursor == '\0') return NULL;
+        if (*cursor == '\x1d' && cursor[1] != '\0') { cursor += 2; continue; }
+        if (*cursor == '\x1f') index++;
+        cursor++;
     }
+    const char *start = cursor;
+    while (*cursor != '\0') {
+        if (*cursor == '\x1d' && cursor[1] != '\0') { cursor += 2; continue; }
+        if (*cursor == '\x1f') break;
+        cursor++;
+    }
+    size_t encoded_length = (size_t)(cursor - start);
+    if (encoded_length == 1 && start[0] == '\x1e') return cs_duplicate_text("");
+    char *result = (char *)malloc(encoded_length + 1);
+    if (result == NULL) return NULL;
+    size_t output_length = 0;
+    for (const char *item = start; item < cursor; item++) {
+        if (*item == '\x1d' && item + 1 < cursor) item++;
+        result[output_length++] = *item;
+    }
+    result[output_length] = '\0';
+    return result;
 }
 int64_t cs_array_index_of(const char *encoded, const char *needle) {
     if (needle == NULL) return -1;
     size_t count = cs_array_count(encoded);
     for (size_t index = 0; index < count; index++) {
-        size_t length = 0;
-        const char *item = cs_array_item(encoded, index, &length);
-        if (item != NULL && strlen(needle) == length && memcmp(item, needle, length) == 0) return (int64_t)index;
+        char *item = cs_array_get(encoded, index);
+        if (item == NULL) continue;
+        int matches = strcmp(item, needle) == 0;
+        free(item);
+        if (matches) return (int64_t)index;
     }
     return -1;
 }
 int32_t cs_array_contains(const char *encoded, const char *needle) { return cs_array_index_of(encoded, needle) >= 0; }
-char *cs_array_get(const char *encoded, size_t wanted) {
-    size_t length = 0;
-    const char *item = cs_array_item(encoded, wanted, &length);
-    if (item == NULL) return NULL;
-    char *result = (char *)malloc(length + 1);
-    if (result == NULL) return NULL;
-    memcpy(result, item, length); result[length] = '\0';
-    return result;
-}
 
 char *cs_array_get_dynamic(const char *encoded, double wanted) {
     if (!isfinite(wanted) || wanted < 0.0 || trunc(wanted) != wanted || wanted >= (double)SIZE_MAX) return NULL;
@@ -1302,20 +1312,35 @@ char *cs_array_get_dynamic(const char *encoded, double wanted) {
 char *cs_array_build(const char *const *items, size_t count) {
     size_t total = 1;
     for (size_t index = 0; index < count; index++) {
-        if (items == NULL || items[index] == NULL || strchr(items[index], '\x1f') != NULL) return NULL;
+        if (items == NULL || items[index] == NULL) return NULL;
         size_t length = strlen(items[index]);
+        size_t escaped_length = length == 0 ? 1u : length;
+        if (length != 0) {
+            for (const unsigned char *cursor = (const unsigned char *)items[index]; *cursor != 0; cursor++) {
+                if (*cursor == 0x1d || *cursor == 0x1e || *cursor == 0x1f) {
+                    if (escaped_length == SIZE_MAX) return NULL;
+                    escaped_length++;
+                }
+            }
+        }
         size_t separator = index != 0 ? 1u : 0u;
-        if (separator > SIZE_MAX - total || length > SIZE_MAX - total - separator) return NULL;
-        total += length + separator;
+        if (separator > SIZE_MAX - total || escaped_length > SIZE_MAX - total - separator) return NULL;
+        total += escaped_length + separator;
     }
     char *result = (char *)malloc(total);
     if (result == NULL) return NULL;
     size_t offset = 0;
     for (size_t index = 0; index < count; index++) {
         if (index != 0) result[offset++] = '\x1f';
-        size_t length = strlen(items[index]);
-        memcpy(result + offset, items[index], length);
-        offset += length;
+        const unsigned char *cursor = (const unsigned char *)items[index];
+        if (*cursor == 0) {
+            result[offset++] = '\x1e';
+            continue;
+        }
+        while (*cursor != 0) {
+            if (*cursor == 0x1d || *cursor == 0x1e || *cursor == 0x1f) result[offset++] = '\x1d';
+            result[offset++] = (char)*cursor++;
+        }
     }
     result[offset] = '\0';
     return result;

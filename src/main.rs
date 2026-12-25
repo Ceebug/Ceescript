@@ -4292,6 +4292,40 @@ fn emit_runtime_string_source(
             emit_return_if(builder, failed);
             Ok((address, true))
         }
+        RuntimeStringSource::UserFunctionStringCall { symbol, arguments } => {
+            let mut signature = module.make_signature();
+            let mut values = Vec::with_capacity(arguments.len());
+            let mut owned_arguments = Vec::new();
+            for (argument, argument_index) in arguments.iter().zip(0..) {
+                signature.params.push(AbiParam::new(pointer_type));
+                let source = match argument {
+                    StringOperand::Static(value) => RuntimeStringSource::Literal(value.clone()),
+                    StringOperand::Runtime(source) => source.clone(),
+                };
+                let (address, should_free) = emit_runtime_string_source(
+                    &source, index + argument_index, module, builder, pointer_type, long_type,
+                    imports, argc, argv, runtime_strings, runtime_numbers, network_handles,
+                )?;
+                values.push(address);
+                if should_free { owned_arguments.push(address); }
+            }
+            signature.returns.push(AbiParam::new(pointer_type));
+            let function = module.declare_function(symbol, Linkage::Import, &signature).map_err(|error| error.to_string())?;
+            let function_ref = module.declare_func_in_func(function, builder.func);
+            let call = builder.ins().call(function_ref, &values);
+            if !owned_arguments.is_empty() {
+                let mut free_signature = module.make_signature();
+                free_signature.params.push(AbiParam::new(pointer_type));
+                let free = module.declare_function("free", Linkage::Import, &free_signature).map_err(|error| error.to_string())?;
+                let free_ref = module.declare_func_in_func(free, builder.func);
+                for address in owned_arguments { builder.ins().call(free_ref, &[address]); }
+            }
+            let address = builder.inst_results(call)[0];
+            let null = builder.ins().iconst(pointer_type, 0);
+            let failed = builder.ins().icmp(IntCC::Equal, address, null);
+            emit_return_if(builder, failed);
+            Ok((address, true))
+        }
         RuntimeStringSource::CharacterAt { source, index: character } | RuntimeStringSource::ArrayItem { source, index: character } => {
             let is_array = matches!(source.as_ref(), RuntimeStringSource::NativeCall { operation: 17 | 18, .. } | RuntimeStringSource::NativeCallRuntime { operation: 17 | 18, .. });
             let (input, should_free) = emit_runtime_string_source(source, index, module, builder, pointer_type, long_type, imports, argc, argv, runtime_strings, runtime_numbers, network_handles)?;

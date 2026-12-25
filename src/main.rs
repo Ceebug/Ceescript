@@ -1316,7 +1316,7 @@ fn collect_runtime_array_private_names(
                         parser::Expression::Array(_) => true,
                         parser::Expression::Call { name, .. } => matches!(name.as_str(), "file.list" | "getkey"),
                         parser::Expression::Variable(variable) => arrays.contains(variable),
-                        parser::Expression::MethodCall { receiver, name, .. } if matches!(name.as_str(), "slice" | "append" | "prepend" | "push" | "unshift" | "splice") => {
+                        parser::Expression::MethodCall { receiver, name, .. } if matches!(name.as_str(), "slice" | "splice") => {
                             if let parser::Expression::Variable(variable) = &**receiver { arrays.contains(variable) } else { matches!(&**receiver, parser::Expression::Array(_)) }
                         }
                         _ => false,
@@ -1906,9 +1906,6 @@ fn runtime_function_body_supported(
             parser::Expression::MethodCall { receiver, name, arguments } if matches!(name.as_str(), "contains" | "includes") =>
                 arguments.len() == 1 && printable_string_expression(receiver, parameters, locals, string_parameters, known)
                     && expression_supported(&arguments[0], parameters, locals, string_parameters, known),
-            parser::Expression::MethodCall { receiver, name, arguments } if matches!(name.as_str(), "append" | "prepend" | "push" | "unshift") =>
-                !arguments.is_empty() && printable_string_expression(receiver, parameters, locals, string_parameters, known)
-                    && arguments.iter().all(|argument| expression_supported(argument, parameters, locals, string_parameters, known)),
             parser::Expression::MethodCall { receiver, name, arguments } if matches!(name.as_str(), "append" | "prepend" | "push" | "unshift") =>
                 !arguments.is_empty() && printable_string_expression(receiver, parameters, locals, string_parameters, known)
                     && arguments.iter().all(|argument| expression_supported(argument, parameters, locals, string_parameters, known)),

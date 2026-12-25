@@ -1904,6 +1904,8 @@ fn runtime_function_body_supported(
                         && expression_supported(right, parameters, locals, string_parameters, known)
                 } else {
                     !contains_string_expression(left, known) && !contains_string_expression(right, known)
+                        && !matches!(&**left, parser::Expression::Variable(name) if runtime_local_is_string(locals, name))
+                        && !matches!(&**right, parser::Expression::Variable(name) if runtime_local_is_string(locals, name))
                         && expression_supported(left, parameters, locals, string_parameters, known)
                         && expression_supported(right, parameters, locals, string_parameters, known)
                 }
@@ -1957,7 +1959,9 @@ fn runtime_function_body_supported(
                     && !expression_returns_boolean(value, known)
                     && expression_supported(value, parameters, locals, string_parameters, known)
             },
-        parser::Statement::Increment { name, .. } => parameters.contains(name) || locals.contains(name),
+        parser::Statement::Increment { name, .. } =>
+            (parameters.contains(name) && !runtime_parameter_is_string(parameters, string_parameters, name))
+                || (locals.contains(name) && !runtime_local_is_string(locals, name)),
         parser::Statement::CompoundAssign { name, op, value } =>
             (parameters.contains(name) || locals.contains(name))
                 && if runtime_parameter_is_string(parameters, string_parameters, name) || runtime_local_is_string(locals, name) {

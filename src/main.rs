@@ -4028,6 +4028,7 @@ fn execute_statements(
                                 operator: parser::BinaryOp::Add,
                                 right: RuntimeNumberOperand::Static(*amount),
                             },
+                            global: !in_function,
                         });
                         variables.insert(target.clone(), Value::RuntimeNumber(RuntimeNumberSource::Variable(target.clone())));
                     }
@@ -4069,6 +4070,7 @@ fn execute_statements(
                                 operator: *op,
                                 right,
                             },
+                            global: !in_function,
                         });
                         variables.insert(target.clone(), Value::RuntimeNumber(RuntimeNumberSource::Variable(target.clone())));
                     }

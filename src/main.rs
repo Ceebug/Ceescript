@@ -9070,7 +9070,7 @@ fn c_runtime_statements(
                     if let Some(local) = locals.get(name).filter(|local| !local.starts_with("@global")) {
                         let local_name = local.strip_prefix("@string:").or_else(|| local.strip_prefix("@array:")).unwrap_or(local);
                         let escaped_name = name.replace('\\', "\\\\").replace('"', "\\\"");
-                        output.push_str(&format!("{pad}if ({local_name}_initialized) {{ (void)cs_stderr_write(\"Ceescript runtime error: constant '{escaped_name}' cannot be reassigned\n\"); exit(EXIT_FAILURE); }} {local_name}_initialized = 1;\n"));
+                        output.push_str(&format!("{pad}if ({local_name}_initialized) {{ (void)cs_stderr_write(\"Ceescript runtime error: constant '{escaped_name}' cannot be reassigned\\n\"); exit(EXIT_FAILURE); }} {local_name}_initialized = 1;\n"));
                     }
                 }
                 if let Some(global_type) = locals.get(name).filter(|local| local.starts_with("@globalstring:") || local.starts_with("@globalarray:") || local.starts_with("@globalnumber:") || local.starts_with("@globalboolean:")) {
@@ -9405,7 +9405,7 @@ fn first_unsupported_runtime_statement_shape(
                     } else {
                         "number-or-untyped"
                     };
-                    return Some(format!("assign[value={value_kind},constant={constant},target={target_kind}]"));
+                    return Some(format!("assign[name={name},value={value_kind},constant={constant},target={target_kind},known_globals={:?}]", function.runtime_global_types.keys().collect::<Vec<_>>()));
                 }
                 _ => {}
             }

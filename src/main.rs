@@ -6846,7 +6846,7 @@ fn c_runtime_statements(
                 }
             }
             parser::Statement::While { condition, body } => {
-                output.push_str(&format!("{pad}while ({}) {{\n", c_runtime_expression(condition, parameters, locals, functions)?));
+                output.push_str(&format!("{pad}while ({}) {{\n", c_runtime_expression(condition, parameters, locals, string_parameters, functions)?));
                 output.push_str(&c_runtime_statements(body, parameters, locals, string_parameters, functions, indent + 1)?);
                 output.push_str(&format!("{pad}}}\n"));
             }

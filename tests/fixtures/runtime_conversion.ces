@@ -93,6 +93,14 @@ if runtimeMode = "append" {
     file.write(runtimeDestination runtimeText overwrite);
 }
 
+if runtimeMode = "append" & runtimeMode != "skip" {
+    print "and";
+}
+
+if runtimeMode = "append" | runtimeMode = "skip" {
+    print "or";
+}
+
 runtimeSleep = stringToNumber(args.get(9));
 time.sleep(runtimeSleep);
 runtimeRandomCount = stringToNumber(args.get(10));

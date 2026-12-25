@@ -1218,7 +1218,11 @@ fn collect_runtime_private_names(statements: &[parser::Statement]) -> HashSet<St
 }
 
 fn runtime_local_is_string(locals: &HashSet<String>, name: &str) -> bool {
-    locals.contains(&format!("@string:{name}"))
+    locals.contains(&format!("@string:{name}")) || locals.contains(&format!("@array:{name}"))
+}
+
+fn runtime_local_is_array(locals: &HashSet<String>, name: &str) -> bool {
+    locals.contains(&format!("@array:{name}"))
 }
 
 fn runtime_expression_is_string_for_function(
@@ -1286,6 +1290,50 @@ fn collect_runtime_string_private_names(
     visit(statements, &private_names, parameters, parameter_types, known, &mut string_names, &mut other_names);
     string_names.retain(|name| !other_names.contains(name));
     string_names
+}
+
+fn collect_runtime_array_private_names(
+    statements: &[parser::Statement],
+    parameters: &[String],
+    parameter_types: &[bool],
+    known: &HashMap<String, FunctionReturnKind>,
+) -> HashSet<String> {
+    let private_names = collect_runtime_private_names(statements);
+    let mut arrays = HashSet::new();
+    fn visit(
+        statements: &[parser::Statement],
+        private_names: &HashSet<String>,
+        parameters: &[String],
+        parameter_types: &[bool],
+        known: &HashMap<String, FunctionReturnKind>,
+        arrays: &mut HashSet<String>,
+    ) {
+        for statement in statements {
+            match statement {
+                parser::Statement::PrivateAssign { name, value }
+                | parser::Statement::Assign { name, value, .. } if private_names.contains(name) => {
+                    let is_array = match value {
+                        parser::Expression::Array(_) => true,
+                        parser::Expression::Variable(variable) => arrays.contains(variable),
+                        parser::Expression::MethodCall { receiver, name, .. } if name == "slice" => {
+                            if let parser::Expression::Variable(variable) = &**receiver { arrays.contains(variable) } else { matches!(&**receiver, parser::Expression::Array(_)) }
+                        }
+                        _ => false,
+                    };
+                    if is_array { arrays.insert(name.clone()); } else { arrays.remove(name); }
+                }
+                parser::Statement::If { then_branch, else_branch, .. } => {
+                    visit(then_branch, private_names, parameters, parameter_types, known, arrays);
+                    visit(else_branch, private_names, parameters, parameter_types, known, arrays);
+                }
+                parser::Statement::While { body, .. } =>
+                    visit(body, private_names, parameters, parameter_types, known, arrays),
+                _ => {}
+            }
+        }
+    }
+    visit(statements, &private_names, parameters, parameter_types, known, &mut arrays);
+    arrays
 }
 
 fn runtime_parameter_is_string(parameters: &[String], parameter_types: &[bool], name: &str) -> bool {
@@ -1701,6 +1749,9 @@ fn infer_runtime_function_kinds(functions: &mut HashMap<String, UserFunction>, s
             for local in collect_runtime_string_private_names(&function.body, &function.parameters, &function.runtime_string_parameters, &snapshot) {
                 locals.insert(format!("@string:{local}"));
             }
+            for local in collect_runtime_array_private_names(&function.body, &function.parameters, &function.runtime_string_parameters, &snapshot) {
+                locals.insert(format!("@array:{local}"));
+            }
             if let Some(kind) = infer_function_return_kind(&function.body, &function.parameters, &locals, &function.runtime_string_parameters, &snapshot) {
                 inferred.insert(name.clone(), kind);
                 changed = true;
@@ -1715,6 +1766,9 @@ fn infer_runtime_function_kinds(functions: &mut HashMap<String, UserFunction>, s
             let mut locals = collect_runtime_private_names(&function.body);
             for local in collect_runtime_string_private_names(&function.body, &function.parameters, &function.runtime_string_parameters, &inferred) {
                 locals.insert(format!("@string:{local}"));
+            }
+            for local in collect_runtime_array_private_names(&function.body, &function.parameters, &function.runtime_string_parameters, &inferred) {
+                locals.insert(format!("@array:{local}"));
             }
             let shadows_parameter = locals.iter().any(|local| function.parameters.contains(local));
             if inferred.contains_key(name) && (!function.runtime_parameters_known || shadows_parameter || !runtime_function_body_supported(&function.body, &function.parameters, &locals, &function.runtime_string_parameters, &inferred)) {
@@ -7293,7 +7347,7 @@ fn c_runtime_expression_is_string(
     match expression {
         parser::Expression::String(_) | parser::Expression::FileRead(_) | parser::Expression::Array(_) | parser::Expression::Index(_, _) => true,
         parser::Expression::Variable(name) => runtime_c_parameter_is_string(parameters, string_parameters, name)
-            || locals.get(name).is_some_and(|local| local.starts_with("@string:")),
+            || locals.get(name).is_some_and(|local| local.starts_with("@string:") || local.starts_with("@array:")),
         parser::Expression::Binary { left, op: parser::BinaryOp::Add, right } =>
             c_runtime_expression_is_string(left, parameters, locals, string_parameters, functions)
                 && c_runtime_expression_is_string(right, parameters, locals, string_parameters, functions),
@@ -7485,7 +7539,7 @@ fn c_runtime_expression(
         parser::Expression::Variable(name) => parameters.get(name)
             .map(|index| format!("arg{index}"))
             .or_else(|| locals.get(name).map(|local| {
-                local.strip_prefix("@string:")
+                local.strip_prefix("@string:").or_else(|| local.strip_prefix("@array:"))
                     .map(|value| format!("cs_duplicate_text({value})"))
                     .unwrap_or_else(|| local.clone())
             }))
@@ -7758,7 +7812,7 @@ fn c_runtime_expression(
 }
 
 fn c_runtime_local_name(locals: &HashMap<String, String>, name: &str) -> Option<String> {
-    locals.get(name).map(|local| local.strip_prefix("@string:").unwrap_or(local).to_owned())
+    locals.get(name).map(|local| local.strip_prefix("@string:").or_else(|| local.strip_prefix("@array:")).unwrap_or(local).to_owned())
 }
 
 fn c_runtime_statements(
@@ -7968,10 +8022,15 @@ fn generate_runtime_function_source(program: &parser::Program) -> Result<String,
         let string_local_names = collect_runtime_string_private_names(
             &function.body, &function.parameters, &function.runtime_string_parameters, &known,
         );
+        let array_local_names = collect_runtime_array_private_names(
+            &function.body, &function.parameters, &function.runtime_string_parameters, &known,
+        );
         let locals = local_names.iter().enumerate()
             .map(|(index, local)| (
                 local.clone(),
-                if string_local_names.contains(local) { format!("@string:local{index}") } else { format!("local{index}") },
+                if array_local_names.contains(local) { format!("@array:local{index}") }
+                else if string_local_names.contains(local) { format!("@string:local{index}") }
+                else { format!("local{index}") },
             ))
             .collect::<HashMap<_, _>>();
         let parameter_list = (0..function.parameters.len())

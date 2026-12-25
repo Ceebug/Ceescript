@@ -1199,6 +1199,7 @@ fn evaluate(
             let mut values = Vec::with_capacity(elements.len());
             let mut runtime_items = Vec::with_capacity(elements.len());
             let mut has_runtime_items = false;
+            let mut has_nested_items = false;
             for element in elements {
                 let value = evaluate(element, variables, constants, functions, file_actions, in_function, return_value)?;
                 let item = match &value {
@@ -1206,9 +1207,17 @@ fn evaluate(
                     Value::Number(value) => StringOperand::Static(value.to_string()),
                     Value::Boolean(value) => StringOperand::Static(value.to_string()),
                     Value::Null => StringOperand::Static("null".into()),
-                    Value::Array(values) => StringOperand::Static(format_value(&Value::Array(values.clone()))),
-                    Value::RuntimeString(source) | Value::RuntimeArray(source) => {
+                    Value::Array(values) => {
+                        has_nested_items = true;
+                        StringOperand::Static(format_value(&Value::Array(values.clone())))
+                    }
+                    Value::RuntimeString(source) => {
                         has_runtime_items = true;
+                        StringOperand::Runtime(source.clone())
+                    }
+                    Value::RuntimeArray(source) => {
+                        has_runtime_items = true;
+                        has_nested_items = true;
                         StringOperand::Runtime(source.clone())
                     }
                     Value::RuntimeNumber(source) => {
@@ -1220,8 +1229,10 @@ fn evaluate(
                 runtime_items.push(item);
                 values.push(value);
             }
-            if has_runtime_items {
-                Ok(Value::RuntimeArray(RuntimeStringSource::ArrayBuild(runtime_items)))
+            if has_runtime_items && has_nested_items {
+                Err("Nested arrays cannot yet be combined with runtime array values".into())
+            } else if has_runtime_items {
+                Ok(Value::RuntimeArray(RuntimeStringSource::ArrayBuild(runtime_items))
             } else {
                 Ok(Value::Array(values))
             }

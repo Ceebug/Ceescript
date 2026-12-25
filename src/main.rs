@@ -8432,7 +8432,9 @@ fn c_runtime_expression(
                     }
                 }
                 for (index, argument) in arguments.iter().enumerate() {
-                    let matches_type = if function.runtime_string_parameters.get(index).copied().unwrap_or(false) {
+                    let matches_type = if function.runtime_array_parameters.get(index).copied().unwrap_or(false) {
+                        c_runtime_expression_is_array(argument, locals, functions)
+                    } else if function.runtime_string_parameters.get(index).copied().unwrap_or(false) {
                         c_runtime_expression_is_string(argument, parameters, locals, string_parameters, functions)
                     } else {
                         argument_is_number(argument, parameters, locals, string_parameters, functions)
@@ -8710,9 +8712,7 @@ fn generate_runtime_function_source(program: &parser::Program) -> Result<String,
         let initial = match function.runtime_kind.unwrap() { FunctionReturnKind::Boolean => "0", FunctionReturnKind::Number => "0.0", FunctionReturnKind::String => "NULL" };
         source.push_str(&format!("{return_type} {}({}) {{\n    {return_type} result = {initial};\n",
             runtime_function_symbol(name), if parameter_list.is_empty() { "void" } else { parameter_list.as_str() }));
-        for (index, is_array) in function.runtime_array_parameters.iter().enumerate() {
-            if *is_array { source.push_str(&format!("    arg{index} = cs_duplicate_text(arg{index});\n")); }
-        }
+        /* Array arguments arrive as owned values and are released at this call boundary. */
         for (name, local) in &locals {
             if parameters.contains_key(name) { continue; }
             if let Some(local_name) = local.strip_prefix("@string:").or_else(|| local.strip_prefix("@array:")) {

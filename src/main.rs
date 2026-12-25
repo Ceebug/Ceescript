@@ -8299,10 +8299,11 @@ fn c_runtime_expression(
                     let parser::Expression::Variable(variable) = receiver.as_ref() else {
                         return Err("Runtime-native array insertion requires a mutable local array receiver".into());
                     };
-                    let Some(local) = locals.get(variable).filter(|local| local.starts_with("@array:")) else {
-                        return Err("Runtime-native array insertion requires a mutable local array receiver".into());
+                    let Some(local) = locals.get(variable).filter(|local| local.starts_with("@array:") || local.starts_with("@globalarray:")) else {
+                        return Err("Runtime-native array insertion requires a mutable array receiver".into());
                     };
-                    let target = local.strip_prefix("@array:").unwrap();
+                    let target = local.strip_prefix("@array:").unwrap_or(variable);
+                    let global_array = local.starts_with("@globalarray:");
                     let items = arguments.iter().map(|argument| {
                         if matches!(argument, parser::Expression::Null) {
                             return Ok("cs_duplicate_text(\"null\")".to_owned());
@@ -8318,16 +8319,21 @@ fn c_runtime_expression(
                         }
                     }).collect::<Result<Vec<_>, String>>()?;
                     let prepend = if matches!(name.as_str(), "prepend" | "unshift") { 1 } else { 0 };
-                    Ok(format!("cs_array_insert_owned_ref(&{target}, (char *[]){{{}}}, {}, {prepend})", items.join(", "), items.len()))
+                    if global_array {
+                        Ok(format!("cs_global_array_insert_owned_ref({variable:?}, (char *[]){{{}}}, {}, {prepend})", items.join(", "), items.len()))
+                    } else {
+                        Ok(format!("cs_array_insert_owned_ref(&{target}, (char *[]){{{}}}, {}, {prepend})", items.join(", "), items.len()))
+                    }
                 }
                 "splice" if arguments.len() >= 2 => {
                     let parser::Expression::Variable(variable) = receiver.as_ref() else {
                         return Err("Runtime-native array splice requires a mutable local array receiver".into());
                     };
-                    let Some(local) = locals.get(variable).filter(|local| local.starts_with("@array:")) else {
-                        return Err("Runtime-native array splice requires a mutable local array receiver".into());
+                    let Some(local) = locals.get(variable).filter(|local| local.starts_with("@array:") || local.starts_with("@globalarray:")) else {
+                        return Err("Runtime-native array splice requires a mutable array receiver".into());
                     };
-                    let target = local.strip_prefix("@array:").unwrap();
+                    let target = local.strip_prefix("@array:").unwrap_or(variable);
+                    let global_array = local.starts_with("@globalarray:");
                     let start = c_runtime_expression(&arguments[0], parameters, locals, string_parameters, functions)?;
                     let remove_count = c_runtime_expression(&arguments[1], parameters, locals, string_parameters, functions)?;
                     let items = arguments[2..].iter().map(|argument| {
@@ -8344,17 +8350,25 @@ fn c_runtime_expression(
                             Ok(format!("cs_number_to_string({value})"))
                         }
                     }).collect::<Result<Vec<_>, String>>()?;
-                    Ok(format!("cs_array_splice_owned_ref(&{target}, {start}, {remove_count}, (char *[]){{{}}}, {})", items.join(", "), items.len()))
+                    if global_array {
+                        Ok(format!("cs_global_array_splice_owned_ref({variable:?}, {start}, {remove_count}, (char *[]){{{}}}, {})", items.join(", "), items.len()))
+                    } else {
+                        Ok(format!("cs_array_splice_owned_ref(&{target}, {start}, {remove_count}, (char *[]){{{}}}, {})", items.join(", "), items.len()))
+                    }
                 }
                 "pop" | "shift" if arguments.is_empty() => {
                     let parser::Expression::Variable(variable) = receiver.as_ref() else {
                         return Err(format!("Runtime-native array '{name}' requires a mutable local array receiver"));
                     };
-                    let Some(local) = locals.get(variable).filter(|local| local.starts_with("@array:")) else {
-                        return Err(format!("Runtime-native array '{name}' requires a mutable local array receiver"));
+                    let Some(local) = locals.get(variable).filter(|local| local.starts_with("@array:") || local.starts_with("@globalarray:")) else {
+                        return Err(format!("Runtime-native array '{name}' requires a mutable array receiver"));
                     };
-                    let target = local.strip_prefix("@array:").unwrap();
-                    Ok(format!("cs_array_remove_owned_ref(&{target}, {})", if name == "shift" { 1 } else { 0 }))
+                    if local.starts_with("@globalarray:") {
+                        Ok(format!("cs_global_array_remove_owned_ref({variable:?}, {})", if name == "shift" { 1 } else { 0 }))
+                    } else {
+                        let target = local.strip_prefix("@array:").unwrap();
+                        Ok(format!("cs_array_remove_owned_ref(&{target}, {})", if name == "shift" { 1 } else { 0 }))
+                    }
                 }
                 "indexof" if c_runtime_expression_is_array(receiver, locals, functions) && arguments.len() == 1 => {
                     let argument = &arguments[0];

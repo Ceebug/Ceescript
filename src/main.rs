@@ -7529,10 +7529,13 @@ fn c_runtime_expression(
         parser::Expression::Index(array, index) => {
             let array_value = c_runtime_expression(array, parameters, locals, string_parameters, functions)?;
             let index_value = c_runtime_expression(index, parameters, locals, string_parameters, functions)?;
-            let helper = if c_runtime_expression_is_owned_string(array, parameters, locals, string_parameters, functions) {
-                "cs_array_get_dynamic_owned"
+            let owned = c_runtime_expression_is_owned_string(array, parameters, locals, string_parameters, functions);
+            let helper = if c_runtime_expression_is_array(array, locals) {
+                if owned { "cs_array_get_dynamic_owned" } else { "cs_array_get_dynamic" }
+            } else if owned {
+                "cs_utf8_character_at_dynamic_owned"
             } else {
-                "cs_array_get_dynamic"
+                "cs_utf8_character_at_dynamic"
             };
             Ok(format!("{helper}({array_value}, {index_value})"))
         }

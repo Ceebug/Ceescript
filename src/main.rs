@@ -7905,7 +7905,7 @@ fn c_runtime_expression(
             let receiver_owned = c_runtime_expression_is_owned_string(receiver, parameters, locals, string_parameters, functions);
             match name.as_str() {
                 "length" if arguments.is_empty() => {
-                    if c_runtime_expression_is_array(receiver, locals) {
+                    if c_runtime_expression_is_array(receiver, locals, functions) {
                         if receiver_owned { Ok(format!("cs_array_length_owned({receiver_value})")) }
                         else { Ok(format!("((double)cs_array_length({receiver_value}))")) }
                     } else if receiver_owned { Ok(format!("((double)cs_utf8_length_owned({receiver_value}))")) }
@@ -7916,7 +7916,7 @@ fn c_runtime_expression(
                     let end = if arguments.len() == 2 {
                         c_runtime_expression(&arguments[1], parameters, locals, string_parameters, functions)?
                     } else { "NAN".to_owned() };
-                    if c_runtime_expression_is_array(receiver, locals) {
+                    if c_runtime_expression_is_array(receiver, locals, functions) {
                         if receiver_owned { Ok(format!("cs_array_slice_owned({receiver_value}, {start}, {end})")) }
                         else { Ok(format!("cs_array_slice({receiver_value}, {start}, {end})")) }
                     } else if receiver_owned {
@@ -7933,7 +7933,7 @@ fn c_runtime_expression(
                         Ok(format!("cs_utf8_case_convert({receiver_value}, {uppercase})"))
                     }
                 }
-                "append" | "prepend" | "push" | "unshift" if c_runtime_expression_is_array(receiver, locals) && !arguments.is_empty() => {
+                "append" | "prepend" | "push" | "unshift" if c_runtime_expression_is_array(receiver, locals, functions) && !arguments.is_empty() => {
                     let parser::Expression::Variable(variable) = receiver.as_ref() else {
                         return Err("Runtime-native array insertion requires a mutable local array receiver".into());
                     };
@@ -7994,7 +7994,7 @@ fn c_runtime_expression(
                     let target = local.strip_prefix("@array:").unwrap();
                     Ok(format!("cs_array_remove_owned_ref(&{target}, {})", if name == "shift" { 1 } else { 0 }))
                 }
-                "indexof" if c_runtime_expression_is_array(receiver, locals) && arguments.len() == 1 => {
+                "indexof" if c_runtime_expression_is_array(receiver, locals, functions) && arguments.len() == 1 => {
                     let argument = &arguments[0];
                     let (needle, needle_owned) = if matches!(argument, parser::Expression::Null) {
                         ("cs_duplicate_text(\"null\")".to_owned(), true)
@@ -8013,7 +8013,7 @@ fn c_runtime_expression(
                     };
                     Ok(format!("((double){helper}({receiver_value}, {needle}))"))
                 }
-                "contains" | "includes" if c_runtime_expression_is_array(receiver, locals) && arguments.len() == 1 => {
+                "contains" | "includes" if c_runtime_expression_is_array(receiver, locals, functions) && arguments.len() == 1 => {
                     let argument = &arguments[0];
                     let (needle, needle_owned) = if matches!(argument, parser::Expression::Null) {
                         ("cs_duplicate_text(\"null\")".to_owned(), true)
@@ -8052,7 +8052,7 @@ fn c_runtime_expression(
             }
             let value = c_runtime_expression(receiver, parameters, locals, string_parameters, functions)?;
             let owned = c_runtime_expression_is_owned_string(receiver, parameters, locals, string_parameters, functions);
-            if c_runtime_expression_is_array(receiver, locals) {
+            if c_runtime_expression_is_array(receiver, locals, functions) {
                 if owned { Ok(format!("((double)cs_array_length_owned({value}))")) }
                 else { Ok(format!("((double)cs_array_length({value}))")) }
             } else if owned {

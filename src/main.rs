@@ -1246,6 +1246,13 @@ fn infer_runtime_string_parameters(
                                 strings.insert(left.clone());
                                 strings.insert(right.clone());
                             }
+                        (parser::Expression::Variable(name), parser::Expression::Call { .. })
+                        | (parser::Expression::Call { .. }, parser::Expression::Variable(name))
+                            if parameters.contains(name) => { strings.insert(name.clone()); }
+                        (parser::Expression::Call { .. }, parser::Expression::String(_))
+                        | (parser::Expression::String(_), parser::Expression::Call { .. })
+                        | (parser::Expression::FileRead(_), parser::Expression::String(_))
+                        | (parser::Expression::String(_), parser::Expression::FileRead(_)) => {}
                         _ => mark_non_string(expression, parameters, others),
                     }
                     visit_expression(left, parameters, strings, others);
@@ -1613,8 +1620,11 @@ fn infer_function_return_kind(
                 | parser::BinaryOp::Less | parser::BinaryOp::GreaterEqual | parser::BinaryOp::LessEqual
                 | parser::BinaryOp::And | parser::BinaryOp::Or => Some(FunctionReturnKind::Boolean),
                 parser::BinaryOp::Add
-                    if infer_expression(left, parameters, locals, string_parameters, known) == Some(FunctionReturnKind::String)
-                        && infer_expression(right, parameters, locals, string_parameters, known) == Some(FunctionReturnKind::String) =>
+                    if (infer_expression(left, parameters, locals, string_parameters, known) == Some(FunctionReturnKind::String)
+                        && (infer_expression(right, parameters, locals, string_parameters, known) == Some(FunctionReturnKind::String)
+                            || matches!(&**right, parser::Expression::Call { .. })))
+                        || (infer_expression(right, parameters, locals, string_parameters, known) == Some(FunctionReturnKind::String)
+                            && matches!(&**left, parser::Expression::Call { .. })) =>
                     Some(FunctionReturnKind::String),
                 _ => Some(FunctionReturnKind::Number),
             },

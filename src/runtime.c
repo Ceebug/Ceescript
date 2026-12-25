@@ -889,6 +889,19 @@ typedef struct cs_global_value {
 } cs_global_value;
 
 static cs_global_value *cs_global_values = NULL;
+static int cs_global_cleanup_registered = 0;
+
+static void cs_global_cleanup(void) {
+    cs_global_value *slot = cs_global_values;
+    while (slot != NULL) {
+        cs_global_value *next = slot->next;
+        free(slot->name);
+        free(slot->string_value);
+        free(slot);
+        slot = next;
+    }
+    cs_global_values = NULL;
+}
 
 static cs_global_value *cs_global_slot(const char *name, int create) {
     if (name == NULL) return NULL;
@@ -896,6 +909,9 @@ static cs_global_value *cs_global_slot(const char *name, int create) {
         if (strcmp(slot->name, name) == 0) return slot;
     }
     if (!create) return NULL;
+    if (!cs_global_cleanup_registered) {
+        if (atexit(cs_global_cleanup) == 0) cs_global_cleanup_registered = 1;
+    }
     cs_global_value *slot = (cs_global_value *)calloc(1, sizeof(cs_global_value));
     if (slot == NULL) return NULL;
     slot->name = cs_duplicate_text(name);

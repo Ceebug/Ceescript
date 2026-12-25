@@ -863,6 +863,21 @@ enum RuntimeStringSource {
     CaseConvert { source: Box<RuntimeStringSource>, uppercase: bool },
 }
 
+fn runtime_dotted_method_expression(
+    name: &str,
+    arguments: &[parser::Expression],
+) -> Option<parser::Expression> {
+    let (receiver, method) = name.rsplit_once('.')?;
+    if !matches!(method, "slice" | "length" | "indexof" | "tolowercase" | "touppercase" | "contains" | "includes" | "append" | "prepend" | "pop" | "shift" | "splice" | "push" | "unshift") {
+        return None;
+    }
+    Some(parser::Expression::MethodCall {
+        receiver: Box::new(parser::Expression::Variable(receiver.to_owned())),
+        name: method.to_owned(),
+        arguments: arguments.to_vec(),
+    })
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum FunctionReturnKind {
     Number,

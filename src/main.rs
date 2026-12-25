@@ -1309,8 +1309,10 @@ fn add_runtime_global_locals(
     locals: &mut HashSet<String>,
     global_types: &HashMap<String, FunctionReturnKind>,
     global_arrays: &HashSet<String>,
+    parameters: &[String],
 ) {
     for (name, kind) in global_types {
+        if parameters.contains(name) { continue; }
         locals.insert(name.clone());
         if global_arrays.contains(name) {
             locals.insert(format!("@globalarray:{name}"));
@@ -2001,7 +2003,7 @@ fn infer_function_array_return(
     }
     let locals = collect_runtime_private_names(&function.body);
     let mut typed_locals = locals.clone();
-    add_runtime_global_locals(&mut typed_locals, &function.runtime_global_types, &function.runtime_global_arrays);
+    add_runtime_global_locals(&mut typed_locals, &function.runtime_global_types, &function.runtime_global_arrays, &function.parameters);
     for local in collect_runtime_array_private_names(&function.body, &function.parameters, &function.runtime_string_parameters, &HashMap::new(), known_arrays) {
         typed_locals.insert(format!("@array:{local}"));
     }
@@ -2173,7 +2175,7 @@ fn infer_runtime_function_kinds(functions: &mut HashMap<String, UserFunction>, s
             for local in collect_runtime_array_private_names(&function.body, &function.parameters, &function.runtime_string_parameters, &snapshot, &known_arrays) {
                 locals.insert(format!("@array:{local}"));
             }
-            add_runtime_global_locals(&mut locals, &function.runtime_global_types, &function.runtime_global_arrays);
+            add_runtime_global_locals(&mut locals, &function.runtime_global_types, &function.runtime_global_arrays, &function.parameters);
             if let Some(kind) = infer_function_return_kind(&function.body, &function.parameters, &locals, &function.runtime_string_parameters, &snapshot) {
                 inferred.insert(name.clone(), kind);
                 changed = true;
@@ -2192,7 +2194,7 @@ fn infer_runtime_function_kinds(functions: &mut HashMap<String, UserFunction>, s
             for local in collect_runtime_array_private_names(&function.body, &function.parameters, &function.runtime_string_parameters, &inferred, &known_arrays) {
                 locals.insert(format!("@array:{local}"));
             }
-            add_runtime_global_locals(&mut locals, &function.runtime_global_types, &function.runtime_global_arrays);
+            add_runtime_global_locals(&mut locals, &function.runtime_global_types, &function.runtime_global_arrays, &function.parameters);
             let shadows_parameter = locals.iter().any(|local| function.parameters.contains(local));
             if inferred.contains_key(name) && (!function.runtime_parameters_known || shadows_parameter || !runtime_function_body_supported(&function.body, &function.parameters, &locals, &function.runtime_string_parameters, &inferred)) {
                 rejected.push(name.clone());
@@ -2285,7 +2287,7 @@ fn runtime_function_rejection_reason(
     for local in collect_runtime_array_private_names(&function.body, &function.parameters, &function.runtime_string_parameters, &known, &array_returns) {
         locals.insert(format!("@array:{local}"));
     }
-    add_runtime_global_locals(&mut locals, &function.runtime_global_types, &function.runtime_global_arrays);
+    add_runtime_global_locals(&mut locals, &function.runtime_global_types, &function.runtime_global_arrays, &function.parameters);
     if locals.iter().any(|local| function.parameters.contains(local)) {
         return "a private local shadows a function parameter".into();
     }
@@ -9001,7 +9003,7 @@ fn generate_runtime_function_source(program: &parser::Program) -> Result<String,
             ))
             .collect::<HashMap<_, _>>();
         for (global, kind) in &function.runtime_global_types {
-            if locals.contains_key(global) { continue; }
+            if parameters.contains_key(global) || locals.contains_key(global) { continue; }
             let marker = match kind {
                 FunctionReturnKind::String if function.runtime_global_arrays.contains(global) => format!("@globalarray:{global}"),
                 FunctionReturnKind::String => format!("@globalstring:{global}"),

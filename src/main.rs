@@ -4660,11 +4660,18 @@ fn execute_statements(
                         source: RuntimeStringSource::Literal(value.to_string()),
                         mode: *mode,
                     }),
-                    Value::RuntimeBoolean(source) => file_actions.push(CompiledAction::WriteRuntimeString {
-                        path,
-                        source: RuntimeStringSource::Boolean(Box::new(source)),
-                        mode: *mode,
-                    }),
+                    Value::RuntimeBoolean(source) => {
+                        let contents = runtime_boolean_string_operand(source)?;
+                        let source = match contents {
+                            StringOperand::Static(value) => RuntimeStringSource::Literal(value),
+                            StringOperand::Runtime(source) => source,
+                        };
+                        file_actions.push(CompiledAction::WriteRuntimeString {
+                            path,
+                            source,
+                            mode: *mode,
+                        });
+                    }
                     Value::Null => file_actions.push(CompiledAction::WriteRuntimeString {
                         path,
                         source: RuntimeStringSource::Literal("null".into()),

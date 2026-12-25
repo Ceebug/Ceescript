@@ -1217,6 +1217,77 @@ fn collect_runtime_private_names(statements: &[parser::Statement]) -> HashSet<St
     names
 }
 
+fn runtime_local_is_string(locals: &HashSet<String>, name: &str) -> bool {
+    locals.contains(&format!("\\0string:{name}"))
+}
+
+fn runtime_expression_is_string_for_function(
+    expression: &parser::Expression,
+    parameters: &[String],
+    parameter_types: &[bool],
+    string_locals: &HashSet<String>,
+    known: &HashMap<String, FunctionReturnKind>,
+) -> bool {
+    match expression {
+        parser::Expression::String(_) | parser::Expression::FileRead(_) => true,
+        parser::Expression::Variable(name) =>
+            runtime_parameter_is_string(parameters, parameter_types, name)
+                || string_locals.contains(name),
+        parser::Expression::Binary { left, op: parser::BinaryOp::Add, right } =>
+            runtime_expression_is_string_for_function(left, parameters, parameter_types, string_locals, known)
+                && runtime_expression_is_string_for_function(right, parameters, parameter_types, string_locals, known),
+        parser::Expression::MethodCall { name, .. } =>
+            matches!(name.as_str(), "slice" | "tolowercase" | "touppercase"),
+        parser::Expression::Call { name, .. } =>
+            matches!(name.as_str(), "input" | "env.get" | "stdin.read" | "numbertostring" | "numbertohexstring" | "random.secure" | "system.info" | "terminal.info" | "cursor.hide" | "cursor.show" | "cls" | "clear" | "warn" | "info" | "listInput")
+                || known.get(name) == Some(&FunctionReturnKind::String),
+        _ => false,
+    }
+}
+
+fn collect_runtime_string_private_names(
+    statements: &[parser::Statement],
+    parameters: &[String],
+    parameter_types: &[bool],
+    known: &HashMap<String, FunctionReturnKind>,
+) -> HashSet<String> {
+    let private_names = collect_runtime_private_names(statements);
+    let mut string_names = HashSet::new();
+    let mut other_names = HashSet::new();
+    fn visit(
+        statements: &[parser::Statement],
+        private_names: &HashSet<String>,
+        parameters: &[String],
+        parameter_types: &[bool],
+        known: &HashMap<String, FunctionReturnKind>,
+        strings: &mut HashSet<String>,
+        others: &mut HashSet<String>,
+    ) {
+        for statement in statements {
+            match statement {
+                parser::Statement::PrivateAssign { name, value }
+                | parser::Statement::Assign { name, value, .. } if private_names.contains(name) => {
+                    if runtime_expression_is_string_for_function(value, parameters, parameter_types, strings, known) {
+                        strings.insert(name.clone());
+                    } else {
+                        others.insert(name.clone());
+                    }
+                }
+                parser::Statement::If { then_branch, else_branch, .. } => {
+                    visit(then_branch, private_names, parameters, parameter_types, known, strings, others);
+                    visit(else_branch, private_names, parameters, parameter_types, known, strings, others);
+                }
+                parser::Statement::While { body, .. } =>
+                    visit(body, private_names, parameters, parameter_types, known, strings, others),
+                _ => {}
+            }
+        }
+    }
+    visit(statements, &private_names, parameters, parameter_types, known, &mut string_names, &mut other_names);
+    string_names.retain(|name| !other_names.contains(name));
+    string_names
+}
+
 fn runtime_parameter_is_string(parameters: &[String], parameter_types: &[bool], name: &str) -> bool {
     parameters.iter().position(|parameter| parameter == name)
         .and_then(|index| parameter_types.get(index))

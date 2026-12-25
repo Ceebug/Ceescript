@@ -2807,6 +2807,8 @@ fn runtime_function_body_supported(
             parser::Expression::Call { name, arguments } if known.get(name) == Some(&FunctionReturnKind::String) =>
                 arguments.iter().all(|argument| expression_supported(argument, parameters, locals, string_parameters, known)),
             parser::Expression::Call { name, arguments } if matches!(name.as_str(), "stdin.read" | "system.info" | "terminal.info" | "cursor.hide" | "cursor.show" | "cls" | "clear") => arguments.is_empty(),
+            parser::Expression::Call { name, arguments } if name == "stringtonumber" || name == "hexstringtonumber" =>
+                arguments.len() == 1 && printable_string_expression(&arguments[0], parameters, locals, string_parameters, known),
             parser::Expression::Call { name, arguments } if name == "numbertostring" || name == "numbertohexstring" || name == "random.secure" =>
                 arguments.len() == 1 && numeric_expression_supported(&arguments[0], parameters, locals, string_parameters, known),
             parser::Expression::Call { name, arguments } => {

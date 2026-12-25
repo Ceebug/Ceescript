@@ -1,5 +1,4 @@
 mod parser;
-mod runtime_backend;
 
 #[cfg(target_os = "windows")]
 #[link(name = "kernel32")]
@@ -182,9 +181,6 @@ fn run() -> Result<(), String> {
     let standard_library = namespace_private_symbols(include_str!("../libs.ces"), "standard_library");
     let source = format!("{standard_library}\n{expanded_source}");
     let program = parser::parse(&source)?;
-    // Build the runtime instruction program without evaluating user expressions.
-    // The legacy native emitter remains temporarily active while runtime codegen is ported.
-    let _runtime_program = runtime_backend::lower(&program)?;
 
     let requested_output = output.unwrap_or_else(|| {
         let mut path = source_path.with_extension("");

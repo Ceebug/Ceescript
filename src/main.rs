@@ -4718,6 +4718,25 @@ fn emit_runtime_number(
                 _ => Err("This runtime numeric operator is not supported".into()),
             }
         }
+        RuntimeNumberSource::UserFunctionCall { symbol, arguments } => {
+            let mut signature = module.make_signature();
+            let mut values = Vec::with_capacity(arguments.len());
+            for (argument, argument_index) in arguments.iter().zip(0..) {
+                signature.params.push(AbiParam::new(types::F64));
+                values.push(match argument {
+                    RuntimeNumberOperand::Static(value) => builder.ins().f64const(*value),
+                    RuntimeNumberOperand::Runtime(source) => emit_runtime_number(
+                        source, index + argument_index, module, builder, pointer_type, long_type,
+                        imports, argc, argv, runtime_strings, runtime_numbers, network_handles,
+                    )?,
+                });
+            }
+            signature.returns.push(AbiParam::new(types::F64));
+            let function = module.declare_function(symbol, Linkage::Import, &signature).map_err(|e| e.to_string())?;
+            let function_ref = module.declare_func_in_func(function, builder.func);
+            let call = builder.ins().call(function_ref, &values);
+            Ok(builder.inst_results(call)[0])
+        }
     }
 }
 
@@ -4863,6 +4882,27 @@ fn emit_runtime_boolean(
             let function=module.declare_function("cs_file_is_dir",Linkage::Import,&signature).map_err(|e|e.to_string())?; let fr=module.declare_func_in_func(function,builder.func); let call=builder.ins().call(fr,&[path]);
             if should_free { let free_signature={let mut signature=module.make_signature();signature.params.push(AbiParam::new(pointer_type));signature};let free=module.declare_function("free",Linkage::Import,&free_signature).map_err(|e|e.to_string())?;let free_ref=module.declare_func_in_func(free,builder.func);builder.ins().call(free_ref,&[path]);}
             let result=builder.inst_results(call)[0]; let zero=builder.ins().iconst(types::I32,0); Ok(builder.ins().icmp(IntCC::NotEqual,result,zero))
+        }
+        RuntimeBooleanSource::UserFunctionCall { symbol, arguments } => {
+            let mut signature = module.make_signature();
+            let mut values = Vec::with_capacity(arguments.len());
+            for (argument, argument_index) in arguments.iter().zip(0..) {
+                signature.params.push(AbiParam::new(types::F64));
+                values.push(match argument {
+                    RuntimeNumberOperand::Static(value) => builder.ins().f64const(*value),
+                    RuntimeNumberOperand::Runtime(source) => emit_runtime_number(
+                        source, index + argument_index, module, builder, pointer_type, long_type,
+                        imports, argc, argv, runtime_strings, runtime_numbers, network_handles,
+                    )?,
+                });
+            }
+            signature.returns.push(AbiParam::new(types::I32));
+            let function = module.declare_function(symbol, Linkage::Import, &signature).map_err(|e| e.to_string())?;
+            let function_ref = module.declare_func_in_func(function, builder.func);
+            let call = builder.ins().call(function_ref, &values);
+            let result = builder.inst_results(call)[0];
+            let zero = builder.ins().iconst(types::I32, 0);
+            Ok(builder.ins().icmp(IntCC::NotEqual, result, zero))
         }
         RuntimeBooleanSource::Variable(name) => runtime_booleans.get(name)
             .map(|slot| { let value = builder.ins().stack_load(pointer_type, types::I8, *slot, 0); let zero = builder.ins().iconst(types::I8, 0); builder.ins().icmp(IntCC::NotEqual, value, zero) })

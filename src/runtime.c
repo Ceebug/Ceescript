@@ -1381,8 +1381,15 @@ char *cs_array_remove(const char *encoded, int32_t from_start, char **updated) {
     if (encoded == NULL || updated == NULL) return NULL;
     size_t count = cs_array_count(encoded);
     if (count == 0) {
-        *updated = cs_duplicate_text("");
-        return cs_duplicate_text("null");
+        char *empty = cs_duplicate_text("");
+        char *null_value = cs_duplicate_text("null");
+        if (empty == NULL || null_value == NULL) {
+            free(empty);
+            free(null_value);
+            return NULL;
+        }
+        *updated = empty;
+        return null_value;
     }
     size_t removed_index = from_start ? 0 : count - 1;
     char *removed = cs_array_get(encoded, removed_index);

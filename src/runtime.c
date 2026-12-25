@@ -1086,11 +1086,21 @@ char *cs_list_input(const char *packed_choices) {
 
 static int cs_file_list_append(char **result, size_t *length, size_t *capacity, const char *name) {
     size_t name_length = strlen(name);
-    size_t extra = name_length + (*length > 0 ? 1 : 0);
-    if (*length + extra + 1 > *capacity) {
+    size_t encoded_length = name_length == 0 ? 1u : name_length;
+    for (const unsigned char *cursor = (const unsigned char *)name; *cursor != 0; cursor++) {
+        if (*cursor == 0x1d || *cursor == 0x1e || *cursor == 0x1f) {
+            if (encoded_length == SIZE_MAX) return -1;
+            encoded_length++;
+        }
+    }
+    size_t separator = *length > 0 ? 1u : 0u;
+    if (*length > SIZE_MAX - separator - 1 ||
+        encoded_length > SIZE_MAX - *length - separator - 1) return -1;
+    size_t needed = *length + separator + encoded_length + 1;
+    if (needed > *capacity) {
         size_t next_capacity = *capacity == 0 ? 128 : *capacity;
-        while (next_capacity < *length + extra + 1) {
-            if (next_capacity > SIZE_MAX / 2) return -1;
+        while (next_capacity < needed) {
+            if (next_capacity > SIZE_MAX / 2) { next_capacity = needed; break; }
             next_capacity *= 2;
         }
         char *next = (char *)realloc(*result, next_capacity);
@@ -1098,9 +1108,15 @@ static int cs_file_list_append(char **result, size_t *length, size_t *capacity, 
         *result = next;
         *capacity = next_capacity;
     }
-    if (*length > 0) (*result)[(*length)++] = '\x1f';
-    memcpy(*result + *length, name, name_length);
-    *length += name_length;
+    if (separator != 0) (*result)[(*length)++] = '\x1f';
+    if (name_length == 0) {
+        (*result)[(*length)++] = '\x1e';
+    } else {
+        for (const unsigned char *cursor = (const unsigned char *)name; *cursor != 0; cursor++) {
+            if (*cursor == 0x1d || *cursor == 0x1e || *cursor == 0x1f) (*result)[(*length)++] = '\x1d';
+            (*result)[(*length)++] = (char)*cursor;
+        }
+    }
     (*result)[*length] = '\0';
     return 0;
 }

@@ -1324,7 +1324,7 @@ fn runtime_expression_is_string_for_function(
         parser::Expression::MethodCall { name, .. } =>
             matches!(name.as_str(), "slice" | "tolowercase" | "touppercase" | "pop" | "shift" | "splice"),
         parser::Expression::Call { name, .. } =>
-            matches!(name.as_str(), "input" | "env.get" | "stdin.read" | "numbertostring" | "numbertohexstring" | "random.secure" | "system.info" | "terminal.info" | "cursor.hide" | "cursor.show" | "cls" | "clear" | "warn" | "info" | "listInput" | "file.list" | "getkey" | "file.watch" | "serial.read" | "serial.write" | "bluetooth.scan" | "bluetooth.pair" | "signal.wait")
+            matches!(name.as_str(), "input" | "env.get" | "stdin.read" | "numbertostring" | "numbertohexstring" | "random.secure" | "system.info" | "terminal.info" | "cursor.hide" | "cursor.show" | "cls" | "clear" | "warn" | "info" | "listInput" | "file.list" | "getkey" | "file.watch" | "serial.read" | "serial.write" | "bluetooth.scan" | "bluetooth.pair" | "signal.wait" | "env.set" | "env.remove")
                 || known.get(name) == Some(&FunctionReturnKind::String),
         _ => false,
     }
@@ -2083,7 +2083,7 @@ fn infer_function_return_kind(
             parser::Expression::MethodCall { name, .. } if matches!(name.as_str(), "contains" | "includes") => Some(FunctionReturnKind::Boolean),
             parser::Expression::MethodCall { name, .. } if matches!(name.as_str(), "length" | "indexof" | "append" | "prepend" | "push" | "unshift") => Some(FunctionReturnKind::Number),
             parser::Expression::Call { name, .. } if name == "file.isdir" => Some(FunctionReturnKind::Boolean),
-            parser::Expression::Call { name, .. } if matches!(name.as_str(), "input" | "env.get" | "stdin.read" | "numbertostring" | "numbertohexstring" | "random.secure" | "system.info" | "terminal.info" | "cursor.hide" | "cursor.show" | "cls" | "clear" | "warn" | "info" | "listInput" | "file.list" | "getkey" | "file.watch" | "serial.read" | "serial.write" | "bluetooth.scan" | "bluetooth.pair" | "signal.wait") => Some(FunctionReturnKind::String),
+            parser::Expression::Call { name, .. } if matches!(name.as_str(), "input" | "env.get" | "stdin.read" | "numbertostring" | "numbertohexstring" | "random.secure" | "system.info" | "terminal.info" | "cursor.hide" | "cursor.show" | "cls" | "clear" | "warn" | "info" | "listInput" | "file.list" | "getkey" | "file.watch" | "serial.read" | "serial.write" | "bluetooth.scan" | "bluetooth.pair" | "signal.wait" | "env.set" | "env.remove") => Some(FunctionReturnKind::String),
             parser::Expression::Call { name, .. } if name == "stringtonumber" || name == "hexstringtonumber" || name == "time.sleep" => Some(FunctionReturnKind::Number),
             parser::Expression::Call { name, .. } => known.get(name).copied().or_else(|| {
                 matches!(name.as_str(), "abs" | "round" | "floor" | "ceil" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "sqrt" | "pow")
@@ -2192,6 +2192,10 @@ fn runtime_function_body_supported(
             parser::Expression::Call { name, arguments } if name == "input" || name == "env.get" || name == "warn" || name == "info" || name == "listInput" =>
                 arguments.len() == 1 && printable_string_expression(&arguments[0], parameters, locals, string_parameters, known),
             parser::Expression::Call { name, arguments } if name == "file.list" =>
+                arguments.len() == 1 && printable_string_expression(&arguments[0], parameters, locals, string_parameters, known),
+            parser::Expression::Call { name, arguments } if name == "env.set" =>
+                arguments.len() == 2 && arguments.iter().all(|argument| printable_string_expression(argument, parameters, locals, string_parameters, known)),
+            parser::Expression::Call { name, arguments } if name == "env.remove" =>
                 arguments.len() == 1 && printable_string_expression(&arguments[0], parameters, locals, string_parameters, known),
             parser::Expression::Call { name, arguments } if matches!(name.as_str(), "file.watch" | "bluetooth.pair" | "signal.wait") =>
                 arguments.len() == 1 && printable_string_expression(&arguments[0], parameters, locals, string_parameters, known),
@@ -8125,6 +8129,27 @@ fn c_runtime_expression(
                 Ok(format!("fmod(({left}), ({right}))"))
             } else {
                 Ok(format!("(({left}) {operator} ({right}))"))
+            }
+        }
+        parser::Expression::Call { name, arguments } if name == "env.set" => {
+            if arguments.len() != 2 { return Err("env.set expects exactly two string arguments".into()); }
+            let values = arguments.iter().map(|argument| {
+                let value = c_runtime_expression(argument, parameters, locals, string_parameters, functions)?;
+                if !matches!(argument, parser::Expression::String(_)) && c_runtime_expression_is_owned_string(argument, parameters, locals, string_parameters, functions) {
+                    Ok(value)
+                } else {
+                    Ok(format!("cs_duplicate_text({value})"))
+                }
+            }).collect::<Result<Vec<_>, String>>()?;
+            Ok(format!("cs_native_env_set_owned({}, {})", values[0], values[1]))
+        }
+        parser::Expression::Call { name, arguments } if name == "env.remove" => {
+            if arguments.len() != 1 { return Err("env.remove expects exactly one string argument".into()); }
+            let value = c_runtime_expression(&arguments[0], parameters, locals, string_parameters, functions)?;
+            if !matches!(arguments[0], parser::Expression::String(_)) && c_runtime_expression_is_owned_string(&arguments[0], parameters, locals, string_parameters, functions) {
+                Ok(format!("cs_native_env_remove_owned({value})"))
+            } else {
+                Ok(format!("cs_native_env_remove_owned(cs_duplicate_text({value}))"))
             }
         }
         parser::Expression::Call { name, arguments } if name == "file.watch" || name == "bluetooth.pair" || name == "signal.wait" => {

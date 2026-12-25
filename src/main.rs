@@ -9474,7 +9474,7 @@ fn first_unsupported_runtime_statement_shape(
             parser::Expression::String(_) => "string".into(),
             parser::Expression::Null => "null".into(),
             parser::Expression::Variable(name) => format!("variable:{name}"),
-            parser::Expression::Call { name, arguments } => format!("call:{name}/{}", arguments.len()),
+            parser::Expression::Call { name, arguments } => format!("call:{name}/{}({})", arguments.len(), arguments.iter().map(expression_kind).collect::<Vec<_>>().join(",")),
             parser::Expression::MethodCall { name, arguments, .. } => format!("method:{name}/{}", arguments.len()),
             parser::Expression::Binary { op, .. } => format!("binary:{op:?}"),
             parser::Expression::UnaryMinus(_) => "unary-minus".into(),
@@ -9531,7 +9531,7 @@ fn first_unsupported_runtime_statement_shape(
                         "number-or-untyped"
                     };
                     let target_known = function.parameters.contains(name) || locals.contains(name);
-                    return Some(format!("assign[name={name},value={value_kind},value_shape={},constant={constant},target={target_kind},target_known={target_known},known_globals={:?}]", expression_kind(value), function.runtime_global_types.keys().collect::<Vec<_>>()));
+                    return Some(format!("assign[name={name},value={value_kind},value_shape={},constant={constant},target={target_kind},target_known={target_known},global_type={:?},known_globals={:?}]", expression_kind(value), function.runtime_global_types.get(name), function.runtime_global_types.keys().collect::<Vec<_>>()));
                 }
                 _ => {}
             }

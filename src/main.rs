@@ -873,41 +873,20 @@ enum Value {
     NetworkHandle(String),
 }
 
-fn value_to_runtime_json(value: &Value) -> Result<String, String> {
-    fn escape_string(value: &str) -> String {
-        let mut output = String::with_capacity(value.len() + 2);
-        output.push('"');
-        for character in value.chars() {
-            match character {
-                '"' => output.push_str("\\\""),
-                '\\' => output.push_str("\\\\"),
-                '\n' => output.push_str("\\n"),
-                '\r' => output.push_str("\\r"),
-                '\t' => output.push_str("\\t"),
-                character if character <= '\u{001f}' => {
-                    output.push_str(&format!("\\u{:04x}", character as u32));
-                }
-                character => output.push(character),
-            }
-        }
-        output.push('"');
-        output
-    }
-
-    match value {
+fn value_to_runtime_array_encoding(value: &Value) -> Result<String, String> {
+    let Value::Array(values) = value else {
+        return Err("Only arrays can be encoded as runtime arrays".into());
+    };
+    let items = values.iter().map(|value| match value {
         Value::Null => Ok("null".to_owned()),
         Value::Boolean(value) => Ok(value.to_string()),
         Value::Number(value) if value.is_finite() => Ok(value.to_string()),
         Value::Number(_) => Err("Runtime arrays cannot contain non-finite numbers".into()),
-        Value::String(value) => Ok(escape_string(value)),
-        Value::Array(values) => {
-            let items = values.iter()
-                .map(value_to_runtime_json)
-                .collect::<Result<Vec<_>, _>>()?;
-            Ok(format!("[{}]", items.join(",")))
-        }
-        _ => Err("Runtime arrays cannot contain handles or unresolved runtime values".into()),
-    }
+        Value::String(value) if !value.contains('\u{1f}') => Ok(value.clone()),
+        Value::String(_) => Err("Runtime array strings cannot contain the reserved unit-separator character".into()),
+        _ => Err("Nested or unresolved values cannot yet be encoded in runtime arrays".into()),
+    }).collect::<Result<Vec<_>, String>>()?;
+    Ok(items.join("\u{1f}"))
 }
 
 #[derive(Clone)]
@@ -1943,7 +1922,7 @@ fn evaluate(
                 _ => return Err(format!("Unknown array method or invalid argument count: {name}")),
             };
             if RUNTIME_BRANCH_DEPTH.with(|depth| depth.get() > 0) {
-                let json = value_to_runtime_json(&Value::Array(values.clone()))?;
+                let json = value_to_runtime_array_encoding(&Value::Array(values.clone()))?;
                 file_actions.push(CompiledAction::LoadRuntimeString {
                     name: receiver.to_owned(),
                     source: RuntimeStringSource::Literal(json),
@@ -2472,7 +2451,7 @@ fn execute_statements(
                             store_runtime_value(value, &key, file_actions)?
                         }
                         Value::Array(values) => {
-                            let json = value_to_runtime_json(&Value::Array(values.clone()))?;
+                            let json = value_to_runtime_array_encoding(&Value::Array(values.clone()))?;
                             file_actions.push(CompiledAction::LoadRuntimeString {
                                 name: key.clone(),
                                 source: RuntimeStringSource::Literal(json),
@@ -2764,7 +2743,7 @@ fn execute_statements(
                             Value::RuntimeBoolean(RuntimeBooleanSource::Variable(target.clone()))
                         }
                         Value::Array(values) => {
-                            let json = value_to_runtime_json(&Value::Array(values.clone()))?;
+                            let json = value_to_runtime_array_encoding(&Value::Array(values.clone()))?;
                             file_actions.push(CompiledAction::LoadRuntimeString {
                                 name: target.clone(),
                                 source: RuntimeStringSource::Literal(json),

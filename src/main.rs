@@ -1259,6 +1259,15 @@ fn infer_runtime_string_parameters(
                 mark_non_string(value, parameters, others);
                 visit_expression(value, parameters, strings, others);
             }
+            parser::Expression::Call { name, arguments } if name == "file.isdir" => {
+                for argument in arguments {
+                    if let parser::Expression::Variable(variable) = argument {
+                        if parameters.contains(variable) { strings.insert(variable.clone()); }
+                    } else {
+                        visit_expression(argument, parameters, strings, others);
+                    }
+                }
+            }
             parser::Expression::Call { arguments, .. } | parser::Expression::Array(arguments) => {
                 for argument in arguments {
                     mark_non_string(argument, parameters, others);
@@ -1568,6 +1577,7 @@ fn infer_function_return_kind(
                 | parser::BinaryOp::And | parser::BinaryOp::Or => Some(FunctionReturnKind::Boolean),
                 _ => Some(FunctionReturnKind::Number),
             },
+            parser::Expression::Call { name, .. } if name == "file.isdir" => Some(FunctionReturnKind::Boolean),
             parser::Expression::Call { name, .. } => known.get(name).copied().or_else(|| {
                 matches!(name.as_str(), "abs" | "round" | "floor" | "ceil" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "sqrt" | "pow")
                     .then_some(FunctionReturnKind::Number)
@@ -1612,7 +1622,7 @@ fn runtime_function_body_supported(
                 parser::BinaryOp::Equal | parser::BinaryOp::NotEqual | parser::BinaryOp::Greater
                 | parser::BinaryOp::Less | parser::BinaryOp::GreaterEqual | parser::BinaryOp::LessEqual
                 | parser::BinaryOp::And | parser::BinaryOp::Or),
-            parser::Expression::Call { name, .. } => known.get(name) == Some(&FunctionReturnKind::Boolean),
+            parser::Expression::Call { name, .. } => name == "file.isdir" || known.get(name) == Some(&FunctionReturnKind::Boolean),
             _ => false,
         }
     }
@@ -1660,6 +1670,8 @@ fn runtime_function_body_supported(
                         && expression_supported(right, parameters, locals, string_parameters, known)
                 }
             },
+            parser::Expression::Call { name, arguments } if name == "file.isdir" =>
+                arguments.len() == 1 && printable_string_expression(&arguments[0], parameters, locals, string_parameters, known),
             parser::Expression::Call { name, arguments } => {
                 (known.get(name).is_some_and(|kind| *kind != FunctionReturnKind::String) || (!known.contains_key(name) && matches!(name.as_str(), "abs" | "round" | "floor" | "ceil" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "sqrt" | "pow")))
                     && arguments.iter().all(|argument| !contains_string_expression(argument, known) && expression_supported(argument, parameters, locals, string_parameters, known))
@@ -6894,6 +6906,15 @@ fn c_runtime_expression(
                 Ok(format!("(({left}) {operator} ({right}))"))
             }
         }
+        parser::Expression::Call { name, arguments } if name == "file.isdir" => {
+            if arguments.len() != 1 { return Err("file.isDir expects exactly one path".into()); }
+            let path = match &arguments[0] {
+                parser::Expression::String(value) => format!("{value:?}"),
+                parser::Expression::Variable(variable) if string_parameters && parameters.contains_key(variable) => format!("arg{}", parameters[variable]),
+                expression => format!("cs_file_is_dir_owned_path({})", c_runtime_expression(expression, parameters, locals, string_parameters, functions)?),
+            };
+            Ok(format!("cs_file_is_dir({path})"))
+        }
         parser::Expression::Call { name, arguments } => {
             let args = arguments.iter()
                 .map(|argument| match argument {
@@ -7001,7 +7022,7 @@ fn c_runtime_statements(
                         parser::BinaryOp::Equal | parser::BinaryOp::NotEqual | parser::BinaryOp::Greater
                         | parser::BinaryOp::Less | parser::BinaryOp::GreaterEqual | parser::BinaryOp::LessEqual
                         | parser::BinaryOp::And | parser::BinaryOp::Or))
-                    || matches!(expression, parser::Expression::Call { name, .. } if functions.get(name).is_some_and(|function| function.runtime_kind == Some(FunctionReturnKind::Boolean)));
+                    || matches!(expression, parser::Expression::Call { name, .. } if name == "file.isdir" || functions.get(name).is_some_and(|function| function.runtime_kind == Some(FunctionReturnKind::Boolean)));
                 if is_string && matches!(expression, parser::Expression::Variable(name) if parameters.contains_key(name)) {
                     output.push_str(&format!("{pad}(void)cs_print({value});\n"));
                 } else if is_string {

@@ -2703,6 +2703,28 @@ fn runtime_function_body_supported(
                 let method = runtime_dotted_method_expression(name, arguments).unwrap();
                 numeric_expression_supported(&method, parameters, locals, string_parameters, known)
             }
+            parser::Expression::Call { name, arguments } if name == "process.start" =>
+                !arguments.is_empty()
+                    && printable_string_expression(&arguments[0], parameters, locals, string_parameters, known)
+                    && arguments[1..].iter().all(|argument| printable_string_expression(argument, parameters, locals, string_parameters, known)),
+            parser::Expression::Call { name, arguments } if name == "net.tcp.connect" =>
+                arguments.len() == 2
+                    && printable_string_expression(&arguments[0], parameters, locals, string_parameters, known)
+                    && numeric_expression_supported(&arguments[1], parameters, locals, string_parameters, known),
+            parser::Expression::Call { name, arguments } if name == "net.udp.open" =>
+                arguments.len() == 1 && numeric_expression_supported(&arguments[0], parameters, locals, string_parameters, known),
+            parser::Expression::Call { name, arguments } if name == "net.send" =>
+                arguments.len() == 2
+                    && numeric_expression_supported(&arguments[0], parameters, locals, string_parameters, known)
+                    && printable_string_expression(&arguments[1], parameters, locals, string_parameters, known),
+            parser::Expression::Call { name, arguments } if name == "net.close" =>
+                arguments.len() == 1 && numeric_expression_supported(&arguments[0], parameters, locals, string_parameters, known),
+            parser::Expression::Call { name, arguments } if name == "net.udp.send" =>
+                arguments.len() == 4
+                    && numeric_expression_supported(&arguments[0], parameters, locals, string_parameters, known)
+                    && printable_string_expression(&arguments[1], parameters, locals, string_parameters, known)
+                    && printable_string_expression(&arguments[2], parameters, locals, string_parameters, known)
+                    && numeric_expression_supported(&arguments[3], parameters, locals, string_parameters, known),
             parser::Expression::Call { name, arguments } => {
                 (known.get(name) == Some(&FunctionReturnKind::Number)
                     || matches!(name.as_str(), "abs" | "round" | "floor" | "ceil" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "sqrt" | "pow" | "stringtonumber" | "hexstringtonumber" | "time.sleep" | "process.start" | "process.wait" | "process.kill" | "net.tcp.connect" | "net.udp.open" | "net.send" | "net.close" | "net.udp.send"))

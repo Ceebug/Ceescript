@@ -8039,7 +8039,7 @@ fn c_runtime_statements(
                     .or_else(|| c_runtime_local_name(locals, name))
                     .ok_or_else(|| format!("Unsupported runtime-native assignment target '{name}'"))?;
                 let value_code = c_runtime_expression(value, parameters, locals, string_parameters, functions)?;
-                if locals.get(name).is_some_and(|local| local.starts_with("@string:")) {
+                if locals.get(name).is_some_and(|local| local.starts_with("@string:") || local.starts_with("@array:")) {
                     let value_code = if c_runtime_expression_is_owned_string(value, parameters, locals, string_parameters, functions) {
                         value_code
                     } else {
@@ -8062,7 +8062,7 @@ fn c_runtime_statements(
                     .ok_or_else(|| format!("Unsupported runtime-native compound assignment target '{name}'"))?;
                 let value_expression = value;
                 let value = c_runtime_expression(value_expression, parameters, locals, string_parameters, functions)?;
-                let target_owned = locals.get(name).is_some_and(|local| local.starts_with("@string:"));
+                let target_owned = locals.get(name).is_some_and(|local| local.starts_with("@string:") || local.starts_with("@array:"));
                 if (runtime_c_parameter_is_string(parameters, string_parameters, name) || target_owned) && *op == parser::BinaryOp::Add {
                     let value_owned = c_runtime_expression_is_owned_string(value_expression, parameters, locals, string_parameters, functions);
                     let helper = match (target_owned, value_owned) {

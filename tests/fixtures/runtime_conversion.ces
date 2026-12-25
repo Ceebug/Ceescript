@@ -60,6 +60,8 @@ print staticArray.length;
 
 runtimeArray = [args.get(14), runtimeText, 42, true, null];
 print runtimeArray.length;
+print runtimeArray.includes(42);
+print runtimeArray.indexof(true);
 runtimeIndex = stringToNumber(args.get(15));
 print runtimeArray[runtimeIndex];
 runtimeArray.push(args.get(16));

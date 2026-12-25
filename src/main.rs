@@ -7709,7 +7709,8 @@ fn c_runtime_expression_is_array(
     match expression {
         parser::Expression::Array(_) => true,
         parser::Expression::Variable(name) => locals.get(name).is_some_and(|local| local.starts_with("@array:")),
-        parser::Expression::Call { name, .. } => matches!(name.as_str(), "file.list" | "getkey"),
+        parser::Expression::Call { name, .. } => matches!(name.as_str(), "file.list" | "getkey")
+            || functions.get(name).is_some_and(|function| function.runtime_array_return),
         parser::Expression::MethodCall { receiver, name, .. } if matches!(name.as_str(), "slice" | "splice") => c_runtime_expression_is_array(receiver, locals, functions),
         _ => false,
     }

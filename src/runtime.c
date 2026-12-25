@@ -937,8 +937,7 @@ char *cs_list_input(const char *packed_choices) {
     char *storage = (char *)malloc(packed_length + 1);
     const char **choices = (const char **)calloc(count, sizeof(char *));
     if (storage == NULL || choices == NULL) {
-        free(storage);
-        free(choices);
+        cs_list_input_free_choices(choices, count);
         return NULL;
     }
     memcpy(storage, packed_choices, packed_length + 1);
@@ -948,8 +947,7 @@ char *cs_list_input(const char *packed_choices) {
         if ((unsigned char)storage[index] == 0x1f) {
             storage[index] = '\0';
             if (storage[index + 1] == '\0') {
-                free(storage);
-                free(choices);
+                cs_list_input_free_choices(choices, count);
                 return NULL;
             }
             choices[option++] = storage + index + 1;
@@ -957,8 +955,7 @@ char *cs_list_input(const char *packed_choices) {
     }
     for (size_t index = 0; index < count; index++) {
         if (choices[index][0] == '\0') {
-            free(storage);
-            free(choices);
+            cs_list_input_free_choices(choices, count);
             return NULL;
         }
     }
@@ -980,15 +977,13 @@ char *cs_list_input(const char *packed_choices) {
         fflush(stdout);
         char line[32];
         if (fgets(line, sizeof(line), stdin) == NULL) {
-            free(storage);
-            free(choices);
+            cs_list_input_free_choices(choices, count);
             return NULL;
         }
         char *end = NULL;
         unsigned long number = strtoul(line, &end, 10);
         if (end == line || number < 1 || number > count) {
-            free(storage);
-            free(choices);
+            cs_list_input_free_choices(choices, count);
             return NULL;
         }
         selected = (size_t)number - 1;
@@ -996,8 +991,7 @@ char *cs_list_input(const char *packed_choices) {
 #ifdef _WIN32
         InterlockedExchange(&cs_list_input_interrupted, 0);
         if (!SetConsoleCtrlHandler(cs_console_signal_handler, TRUE)) {
-            free(storage);
-            free(choices);
+            cs_list_input_free_choices(choices, count);
             return NULL;
         }
         int cancelled = 0;
@@ -1030,8 +1024,7 @@ char *cs_list_input(const char *packed_choices) {
         SetConsoleCtrlHandler(cs_console_signal_handler, FALSE);
         printf("\x1b[%zuB\n", count);
         if (cancelled) {
-            free(storage);
-            free(choices);
+            cs_list_input_free_choices(choices, count);
             raise(SIGINT);
             return NULL;
         }
@@ -1042,8 +1035,7 @@ char *cs_list_input(const char *packed_choices) {
         sigemptyset(&interrupt_action.sa_mask);
         cs_list_input_interrupted = 0;
         if (sigaction(SIGINT, &interrupt_action, &previous_interrupt_action) != 0) {
-            free(storage);
-            free(choices);
+            cs_list_input_free_choices(choices, count);
             return NULL;
         }
         struct termios raw = original;
@@ -1052,8 +1044,7 @@ char *cs_list_input(const char *packed_choices) {
         raw.c_cc[VTIME] = 0;
         if (tcsetattr(STDIN_FILENO, TCSANOW, &raw) != 0) {
             (void)sigaction(SIGINT, &previous_interrupt_action, NULL);
-            free(storage);
-            free(choices);
+            cs_list_input_free_choices(choices, count);
             return NULL;
         }
         int cancelled = 0;
@@ -1086,16 +1077,14 @@ char *cs_list_input(const char *packed_choices) {
         (void)sigaction(SIGINT, &previous_interrupt_action, NULL);
         printf("\x1b[%zuB\n", count);
         if (cancelled) {
-            free(storage);
-            free(choices);
+            cs_list_input_free_choices(choices, count);
             raise(SIGINT);
             return NULL;
         }
 #endif
     }
     char *result = cs_duplicate_text(choices[selected]);
-    free(storage);
-    free(choices);
+    cs_list_input_free_choices(choices, count);
     return result;
 }
 

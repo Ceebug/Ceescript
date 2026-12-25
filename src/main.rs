@@ -1559,84 +1559,63 @@ fn evaluate(
                     path => RuntimeStringSource::NativeCallRuntime { operation, arguments: vec![path] },
                 }));
             }
-            let mut values = Vec::with_capacity(arguments.len());
+            let mut runtime_values = Vec::with_capacity(arguments.len());
+            let mut has_runtime_values = false;
             for (index, argument) in arguments.iter().enumerate() {
-                let value = evaluate(
-                    argument,
-                    variables,
-                    constants,
-                    functions,
-                    file_actions,
-                    in_function,
-                    return_value,
-                )?;
-                if matches!(name.as_str(), "serial.read" | "serial.write") && index == 1 {
-                    match &value {
-                        Value::Number(number)
-                            if number.is_finite()
-                                && number.fract() == 0.0
-                                && *number >= 1.0
-                                && *number <= 4_000_000.0 => {}
-                        Value::Number(_) => {
-                            return Err(format!(
-                                "{name} baud rate must be a whole number from 1 to 4000000"
-                            ));
+                let value = evaluate(argument, variables, constants, functions, file_actions, in_function, return_value)?;
+                let numeric_argument = matches!(name.as_str(), "serial.read" | "serial.write")
+                    && (index == 1 || (name == "serial.read" && index == 2));
+                let source = if numeric_argument {
+                    let number = match value {
+                        Value::Number(number) => {
+                            if !number.is_finite() || number.fract() != 0.0 || number < 1.0
+                                || (index == 1 && number > 4_000_000.0)
+                                || (index == 2 && number > 1_048_576.0) {
+                                return Err(if index == 1 {
+                                    format!("{name} baud rate must be a whole number from 1 to 4000000")
+                                } else {
+                                    "serial.read maximum byte count must be a whole number from 1 to 1048576".into()
+                                });
+                            }
+                            RuntimeStringSource::Literal((number as u32).to_string())
                         }
-                        _ => return Err(format!("{name} baud rate must be a number")),
-                    }
-                }
-                if name == "serial.read" && index == 2 {
-                    match &value {
-                        Value::Number(number) if number.is_finite() && number.fract() == 0.0 && *number >= 1.0 && *number <= 1_048_576.0 => {},
-                        Value::Number(_) => return Err("serial.read maximum byte count must be a whole number from 1 to 1048576".into()),
-                        _ => return Err("serial.read maximum byte count must be a number".into()),
-                    }
-                }
-                if name == "serial.write" && index == 2 && !matches!(value, Value::String(_)) {
-                    return Err("serial.write contents must be a string".into());
-                }
-                let text = match value {
-                    Value::String(value) => value,
-                    Value::Number(value)
-                        if value.is_finite()
-                            && value.fract() == 0.0
-                            && value >= 0.0
-                            && value <= u32::MAX as f64 =>
-                    {
-                        (value as u32).to_string()
-                    }
-                    Value::Number(_) => {
-                        return Err(format!(
-                            "{name} argument {} must be a non-negative whole number or string",
-                            index + 1
-                        ));
-                    }
-                    _ => {
-                        return Err(format!(
-                            "{name} argument {} must be a string or number",
-                            index + 1
-                        ));
+                        Value::RuntimeNumber(number) => {
+                            has_runtime_values = true;
+                            RuntimeStringSource::NumberToString(Box::new(number))
+                        }
+                        _ => return Err(format!("{name} argument {} must be a number", index + 1)),
+                    };
+                    source
+                } else {
+                    match value {
+                        Value::String(value) => {
+                            if index == 0 && value.is_empty()
+                                && matches!(name.as_str(), "serial.read" | "serial.write" | "signal.wait" | "bluetooth.pair") {
+                                return Err(format!("{name} first argument cannot be empty"));
+                            }
+                            RuntimeStringSource::Literal(value)
+                        }
+                        Value::RuntimeString(source) => {
+                            has_runtime_values = true;
+                            source
+                        }
+                        _ => return Err(format!("{name} argument {} must be a string", index + 1)),
                     }
                 };
-                if index == 0
-                    && matches!(
-                        name.as_str(),
-                        "file.watch"
-                            | "serial.read"
-                            | "serial.write"
-                            | "signal.wait"
-                            | "bluetooth.pair"
-                    )
-                    && text.is_empty()
-                {
-                    return Err(format!("{name} first argument cannot be empty"));
-                }
-                values.push(text);
+                runtime_values.push(source);
             }
-            Ok(Value::RuntimeString(RuntimeStringSource::NativeCall {
-                operation,
-                arguments: values,
-            }))
+            if has_runtime_values {
+                Ok(Value::RuntimeString(RuntimeStringSource::NativeCallRuntime {
+                    operation,
+                    arguments: runtime_values,
+                }))
+            } else {
+                let values = runtime_values.into_iter().map(|value| match value {
+                    RuntimeStringSource::Literal(value) => Ok(value),
+                    _ => Err("Internal error: dynamic native argument was not marked as runtime".to_owned()),
+                }).collect::<Result<Vec<_>, _>>()?;
+                Ok(Value::RuntimeString(RuntimeStringSource::NativeCall { operation, arguments: values }))
+            }
         }
         Expression::Call { name, arguments } if name == "random.secure" => {
             if arguments.len() != 1 {

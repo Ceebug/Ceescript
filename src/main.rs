@@ -3607,6 +3607,39 @@ fn emit_runtime_string_source(
             .get(name)
             .map(|slot| (builder.ins().stack_load(pointer_type, pointer_type, *slot, 0), false))
             .ok_or_else(|| format!("Runtime string '{name}' was used before it was initialized")),
+        RuntimeStringSource::ArrayAppend { source, values } => {
+            let (existing, existing_should_free) = emit_runtime_string_source(
+                source, index, module, builder, pointer_type, long_type, imports, argc, argv,
+                runtime_strings, runtime_numbers, network_handles,
+            )?;
+            let (items, owned_items) = emit_process_argument_array(
+                values, index + 1, module, builder, pointer_type, long_type, imports, argc, argv,
+                runtime_strings, runtime_numbers, network_handles,
+            )?;
+            let mut signature = module.make_signature();
+            signature.params.push(AbiParam::new(pointer_type));
+            signature.params.push(AbiParam::new(pointer_type));
+            signature.params.push(AbiParam::new(pointer_type));
+            signature.returns.push(AbiParam::new(pointer_type));
+            let function = module.declare_function("cs_array_append", Linkage::Import, &signature)
+                .map_err(|error| error.to_string())?;
+            let count = builder.ins().iconst(pointer_type, values.len() as i64);
+            let function_ref = module.declare_func_in_func(function, builder.func);
+            let call = builder.ins().call(function_ref, &[existing, items, count]);
+            let mut free_signature = module.make_signature();
+            free_signature.params.push(AbiParam::new(pointer_type));
+            let free = module.declare_function("free", Linkage::Import, &free_signature)
+                .map_err(|error| error.to_string())?;
+            let free_ref = module.declare_func_in_func(free, builder.func);
+            builder.ins().call(free_ref, &[items]);
+            for address in owned_items { builder.ins().call(free_ref, &[address]); }
+            if existing_should_free { builder.ins().call(free_ref, &[existing]); }
+            let address = builder.inst_results(call)[0];
+            let null = builder.ins().iconst(pointer_type, 0);
+            let failed = builder.ins().icmp(IntCC::Equal, address, null);
+            emit_return_if(builder, failed);
+            Ok((address, true))
+        }
         RuntimeStringSource::ArrayBuild(arguments) => {
             let (items, owned_items) = emit_process_argument_array(
                 arguments, index, module, builder, pointer_type, long_type, imports, argc, argv,

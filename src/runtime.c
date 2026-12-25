@@ -2389,3 +2389,25 @@ char *cs_native_call_owned3(uint32_t operation, char *argument1, char *argument2
     free(argument1); free(argument2); free(argument3);
     return result;
 }
+
+char *cs_native_env_set_owned(char *name, char *value) {
+    if (name == NULL || value == NULL) { free(name); free(value); return NULL; }
+#ifdef _WIN32
+    int status = _putenv_s(name, value);
+#else
+    int status = setenv(name, value, 1);
+#endif
+    free(name); free(value);
+    return status == 0 ? cs_duplicate_text("") : NULL;
+}
+
+char *cs_native_env_remove_owned(char *name) {
+    if (name == NULL) return NULL;
+#ifdef _WIN32
+    int status = _putenv_s(name, "");
+#else
+    int status = unsetenv(name);
+#endif
+    free(name);
+    return status == 0 ? cs_duplicate_text("") : NULL;
+}

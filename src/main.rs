@@ -8438,12 +8438,17 @@ fn c_runtime_expression_is_string(
         parser::Expression::MethodCall { receiver, name, .. } =>
             matches!(name.as_str(), "slice" | "tolowercase" | "touppercase" | "pop" | "shift")
                 || (name == "splice" && c_runtime_expression_is_array(receiver, locals, functions)),
-        parser::Expression::Call { name, .. } =>
-            matches!(name.as_str(),
-                "input" | "args.get" | "env.get" | "env.set" | "env.remove" | "stdin.read" | "numbertostring" | "numbertohexstring" | "file.list" | "getkey" | "file.watch" | "serial.read" | "serial.write" | "bluetooth.scan" | "bluetooth.pair" | "signal.wait"
-                | "random.secure" | "system.info" | "terminal.info" | "cursor.hide"
-                | "cursor.show" | "cls" | "clear" | "warn" | "info" | "listInput")
-                || functions.get(name).is_some_and(|function| function.runtime_kind == Some(FunctionReturnKind::String)),
+        parser::Expression::Call { name, arguments } => {
+            if let Some(method) = runtime_dotted_method_expression(name, arguments) {
+                c_runtime_expression_is_string(&method, parameters, locals, string_parameters, functions)
+            } else {
+                matches!(name.as_str(),
+                    "input" | "args.get" | "env.get" | "env.set" | "env.remove" | "stdin.read" | "numbertostring" | "numbertohexstring" | "file.list" | "getkey" | "file.watch" | "serial.read" | "serial.write" | "bluetooth.scan" | "bluetooth.pair" | "signal.wait" | "net.receive" | "net.udp.receive"
+                    | "random.secure" | "system.info" | "terminal.info" | "cursor.hide"
+                    | "cursor.show" | "cls" | "clear" | "warn" | "info" | "listInput")
+                    || functions.get(name).is_some_and(|function| function.runtime_kind == Some(FunctionReturnKind::String))
+            }
+        },
         _ => false,
     }
 }

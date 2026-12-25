@@ -1257,6 +1257,18 @@ fn runtime_function_body_supported(
     parameters: &[String],
     known: &HashMap<String, FunctionReturnKind>,
 ) -> bool {
+    fn expression_returns_boolean(expression: &parser::Expression, known: &HashMap<String, FunctionReturnKind>) -> bool {
+        match expression {
+            parser::Expression::Boolean(_) => true,
+            parser::Expression::Binary { op, .. } => matches!(op,
+                parser::BinaryOp::Equal | parser::BinaryOp::NotEqual | parser::BinaryOp::Greater
+                | parser::BinaryOp::Less | parser::BinaryOp::GreaterEqual | parser::BinaryOp::LessEqual
+                | parser::BinaryOp::And | parser::BinaryOp::Or),
+            parser::Expression::Call { name, .. } => known.get(name) == Some(&FunctionReturnKind::Boolean),
+            _ => false,
+        }
+    }
+
     fn expression_supported(expression: &parser::Expression, parameters: &[String], known: &HashMap<String, FunctionReturnKind>) -> bool {
         match expression {
             parser::Expression::Number(_) | parser::Expression::Boolean(_) => true,
@@ -1276,10 +1288,12 @@ fn runtime_function_body_supported(
         parser::Statement::Exit(_) | parser::Statement::Break | parser::Statement::Continue => true,
         parser::Statement::If { condition, then_branch, else_branch } =>
             expression_supported(condition, parameters, known)
+                && expression_returns_boolean(condition, known)
                 && runtime_function_body_supported(then_branch, parameters, known)
                 && runtime_function_body_supported(else_branch, parameters, known),
         parser::Statement::While { condition, body } =>
             expression_supported(condition, parameters, known)
+                && expression_returns_boolean(condition, known)
                 && runtime_function_body_supported(body, parameters, known),
         parser::Statement::Expression(parser::Expression::Call { name, arguments }) =>
             known.contains_key(name) && arguments.iter().all(|argument| expression_supported(argument, parameters, known)),

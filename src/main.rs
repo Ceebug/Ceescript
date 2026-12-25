@@ -7248,7 +7248,7 @@ fn c_runtime_statements(
                     functions,
                 )?;
                 let returns_string = matches!(name.as_str(),
-                    "input" | "env.get" | "stdin.read" | "numbertostring" | "numbertohexstring"
+                    "input" | "env.get" | "stdin.read" | "numbertostring" | "numbertohexstring" | "random.secure"
                     | "system.info" | "terminal.info" | "cursor.hide" | "cursor.show" | "cls" | "clear" | "warn" | "info"
                 ) || functions.get(name).is_some_and(|function| function.runtime_kind == Some(FunctionReturnKind::String));
                 if returns_string {

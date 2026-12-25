@@ -1395,7 +1395,8 @@ fn collect_runtime_array_private_names(
                 | parser::Statement::Assign { name, value, .. } if private_names.contains(name) => {
                     let is_array = match value {
                         parser::Expression::Array(_) => true,
-                        parser::Expression::Call { name, .. } => matches!(name.as_str(), "file.list" | "getkey"),
+                        parser::Expression::Call { name, .. } => matches!(name.as_str(), "file.list" | "getkey")
+            || functions.get(name).is_some_and(|function| function.runtime_array_return),
                         parser::Expression::Variable(variable) => arrays.contains(variable),
                         parser::Expression::MethodCall { receiver, name, .. } if matches!(name.as_str(), "slice" | "splice") => {
                             if let parser::Expression::Variable(variable) = &**receiver { arrays.contains(variable) } else { matches!(&**receiver, parser::Expression::Array(_)) }
@@ -7688,7 +7689,7 @@ fn c_runtime_expression_is_string(
                 && c_runtime_expression_is_string(right, parameters, locals, string_parameters, functions),
         parser::Expression::MethodCall { receiver, name, .. } =>
             matches!(name.as_str(), "slice" | "tolowercase" | "touppercase" | "pop" | "shift")
-                || (name == "splice" && c_runtime_expression_is_array(receiver, locals)),
+                || (name == "splice" && c_runtime_expression_is_array(receiver, locals, functions)),
         parser::Expression::Call { name, .. } =>
             matches!(name.as_str(),
                 "input" | "env.get" | "stdin.read" | "numbertostring" | "numbertohexstring" | "file.list" | "getkey" | "file.watch" | "serial.read" | "serial.write" | "bluetooth.scan" | "bluetooth.pair" | "signal.wait"
@@ -7702,12 +7703,13 @@ fn c_runtime_expression_is_string(
 fn c_runtime_expression_is_array(
     expression: &parser::Expression,
     locals: &HashMap<String, String>,
+    functions: &HashMap<String, UserFunction>,
 ) -> bool {
     match expression {
         parser::Expression::Array(_) => true,
         parser::Expression::Variable(name) => locals.get(name).is_some_and(|local| local.starts_with("@array:")),
         parser::Expression::Call { name, .. } => matches!(name.as_str(), "file.list" | "getkey"),
-        parser::Expression::MethodCall { receiver, name, .. } if matches!(name.as_str(), "slice" | "splice") => c_runtime_expression_is_array(receiver, locals),
+        parser::Expression::MethodCall { receiver, name, .. } if matches!(name.as_str(), "slice" | "splice") => c_runtime_expression_is_array(receiver, locals, functions),
         _ => false,
     }
 }
@@ -7863,7 +7865,7 @@ fn c_runtime_expression(
             let array_value = c_runtime_expression(array, parameters, locals, string_parameters, functions)?;
             let index_value = c_runtime_expression(index, parameters, locals, string_parameters, functions)?;
             let owned = c_runtime_expression_is_owned_string(array, parameters, locals, string_parameters, functions);
-            let helper = if c_runtime_expression_is_array(array, locals) {
+            let helper = if c_runtime_expression_is_array(array, locals, functions) {
                 if owned { "cs_array_get_dynamic_owned" } else { "cs_array_get_dynamic" }
             } else if owned {
                 "cs_utf8_character_at_dynamic_owned"

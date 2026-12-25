@@ -8517,7 +8517,11 @@ fn generate_runtime_function_source(program: &parser::Program) -> Result<String,
             FunctionReturnKind::String => "char *",
         };
         let parameters = (0..function.parameters.len())
-            .map(|index| if function.runtime_string_parameters.get(index).copied().unwrap_or(false) { format!("const char *arg{index}") } else { format!("double arg{index}") })
+            .map(|index| {
+                if function.runtime_array_parameters.get(index).copied().unwrap_or(false) { format!("char *arg{index}") }
+                else if function.runtime_string_parameters.get(index).copied().unwrap_or(false) { format!("const char *arg{index}") }
+                else { format!("double arg{index}") }
+            })
             .collect::<Vec<_>>()
             .join(", ");
         source.push_str(&format!("{return_type} {}({});\n", runtime_function_symbol(name), if parameters.is_empty() { "void" } else { parameters.as_str() }));

@@ -958,21 +958,21 @@ char *cs_global_get_string_owned(const char *name) {
     return cs_duplicate_text(slot->boolean_value ? "true" : "false");
 }
 
+static void cs_global_read_error(const char *name, const char *expected) {
+    (void)fprintf(stderr, "Ceescript runtime error: global '%s' is not a %s\\n", name == NULL ? "" : name, expected);
+    exit(1);
+}
+
 double cs_global_get_number(const char *name) {
     cs_global_value *slot = cs_global_slot(name, 0);
-    if (slot == NULL) return 0.0;
-    if (slot->type == 2) return slot->number_value;
-    if (slot->type == 3) return slot->boolean_value ? 1.0 : 0.0;
-    if (slot->type == 1 && slot->string_value != NULL) return strtod(slot->string_value, NULL);
-    return 0.0;
+    if (slot == NULL || slot->type != 2) cs_global_read_error(name, "number");
+    return slot->number_value;
 }
 
 int32_t cs_global_get_boolean(const char *name) {
     cs_global_value *slot = cs_global_slot(name, 0);
-    if (slot == NULL) return 0;
-    if (slot->type == 3) return slot->boolean_value;
-    if (slot->type == 2) return slot->number_value != 0.0;
-    return slot->type == 1 && slot->string_value != NULL && slot->string_value[0] != '\\0';
+    if (slot == NULL || slot->type != 3) cs_global_read_error(name, "boolean");
+    return slot->boolean_value;
 }
 
 char *cs_boolean_to_string(int32_t value) {

@@ -2127,7 +2127,7 @@ fn infer_function_array_return(
             }
             parser::Expression::Call { name, arguments } => {
                 if let Some(parser::Expression::MethodCall { receiver, name: method, .. }) = runtime_dotted_method_expression(name, arguments) {
-                    matches!(method.as_str(), "slice" | "splice") && expression_is_array(receiver, parameters, array_parameters, locals, known_arrays)
+                    matches!(method.as_str(), "slice" | "splice") && expression_is_array(&receiver, parameters, array_parameters, locals, known_arrays)
                 } else {
                     matches!(name.as_str(), "file.list" | "getkey") || known_arrays.contains(name)
                 }

@@ -1903,9 +1903,6 @@ fn runtime_function_body_supported(
                 | parser::BinaryOp::Divide | parser::BinaryOp::Remainder
             ) => numeric_expression_supported(left, parameters, locals, string_parameters, known)
                 && numeric_expression_supported(right, parameters, locals, string_parameters, known),
-            parser::Expression::MethodCall { receiver, name, arguments } if matches!(name.as_str(), "contains" | "includes") =>
-                arguments.len() == 1 && printable_string_expression(receiver, parameters, locals, string_parameters, known)
-                    && expression_supported(&arguments[0], parameters, locals, string_parameters, known),
             parser::Expression::MethodCall { receiver, name, arguments } if matches!(name.as_str(), "append" | "prepend" | "push" | "unshift") =>
                 !arguments.is_empty() && printable_string_expression(receiver, parameters, locals, string_parameters, known)
                     && arguments.iter().all(|argument| expression_supported(argument, parameters, locals, string_parameters, known)),

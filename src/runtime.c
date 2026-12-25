@@ -1686,23 +1686,25 @@ char *cs_number_to_hex(double value) {
 }
 
 char *cs_file_read_text(const char *path) {
-    if (path == NULL) return NULL;
+    if (path == NULL) { (void)cs_stderr_write("Ceescript runtime error: file.read path is null\\n"); return NULL; }
     FILE *stream = fopen(path, "rb");
-    if (stream == NULL) return NULL;
-    if (fseek(stream, 0, SEEK_END) != 0) { fclose(stream); return NULL; }
+    if (stream == NULL) { (void)cs_stderr_write("Ceescript runtime error: file.read failed\\n"); return NULL; }
+    if (fseek(stream, 0, SEEK_END) != 0) { fclose(stream); (void)cs_stderr_write("Ceescript runtime error: file.read failed\\n"); return NULL; }
     long length = ftell(stream);
     if (length < 0 || (unsigned long long)length >= (unsigned long long)SIZE_MAX) {
         fclose(stream);
+        (void)cs_stderr_write("Ceescript runtime error: file.read failed\\n");
         return NULL;
     }
-    if (fseek(stream, 0, SEEK_SET) != 0) { fclose(stream); return NULL; }
+    if (fseek(stream, 0, SEEK_SET) != 0) { fclose(stream); (void)cs_stderr_write("Ceescript runtime error: file.read failed\\n"); return NULL; }
     char *contents = (char *)malloc((size_t)length + 1);
-    if (contents == NULL) { fclose(stream); return NULL; }
+    if (contents == NULL) { fclose(stream); (void)cs_stderr_write("Ceescript runtime error: file.read failed\\n"); return NULL; }
     size_t received = fread(contents, 1, (size_t)length, stream);
     int failed = ferror(stream);
     int close_failed = fclose(stream) != 0;
     if (failed || close_failed || received != (size_t)length) {
         free(contents);
+        (void)cs_stderr_write("Ceescript runtime error: file.read failed\\n");
         return NULL;
     }
     contents[received] = '\0';

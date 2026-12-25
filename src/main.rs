@@ -878,6 +878,7 @@ struct UserFunction {
     runtime_string_parameters: Vec<bool>,
     runtime_array_parameters: Vec<bool>,
     runtime_array_return: bool,
+    runtime_alias_target: Option<String>,
     runtime_global_types: HashMap<String, FunctionReturnKind>,
     runtime_global_arrays: HashSet<String>,
     runtime_parameters_known: bool,
@@ -1243,6 +1244,7 @@ fn collect_functions(
                             runtime_string_parameters: Vec::new(),
                             runtime_array_parameters: Vec::new(),
                             runtime_array_return: false,
+                            runtime_alias_target: None,
                             runtime_global_types: HashMap::new(),
                             runtime_global_arrays: HashSet::new(),
                             runtime_parameters_known: false,
@@ -1272,7 +1274,8 @@ fn collect_functions(
             if functions.contains_key(&alias) {
                 return Err(format!("Function '{alias}' is already declared"));
             }
-            if let Some(function) = functions.get(&target).cloned() {
+            if let Some(mut function) = functions.get(&target).cloned() {
+                function.runtime_alias_target = Some(target.clone());
                 functions.insert(alias, function);
             } else {
                 unresolved.push((alias, target));
@@ -1770,13 +1773,23 @@ fn infer_callsite_parameter_types(
         match expression {
             parser::Expression::Call { name, arguments } => {
                 if let Some(function) = functions.get(name) {
-                    let entry = hints.entry(name.clone()).or_insert_with(|| vec![None; function.parameters.len()]);
-                    for (index, argument) in arguments.iter().enumerate().take(entry.len()) {
-                        if let Some(argument_type) = expression_type(argument, functions, variables) {
-                            match entry[index] {
-                                None => entry[index] = Some(argument_type),
-                                Some(previous) if previous != argument_type => { conflicts.insert(name.clone()); }
-                                _ => {}
+                    let mut aliases = vec![name.clone()];
+                    let mut target = function.runtime_alias_target.clone();
+                    while let Some(alias_target) = target {
+                        if aliases.contains(&alias_target) { break; }
+                        aliases.push(alias_target.clone());
+                        target = functions.get(&alias_target).and_then(|function| function.runtime_alias_target.clone());
+                    }
+                    for function_name in aliases {
+                        let Some(aliased_function) = functions.get(&function_name) else { continue; };
+                        let entry = hints.entry(function_name.clone()).or_insert_with(|| vec![None; aliased_function.parameters.len()]);
+                        for (index, argument) in arguments.iter().enumerate().take(entry.len()) {
+                            if let Some(argument_type) = expression_type(argument, functions, variables) {
+                                match entry[index] {
+                                    None => entry[index] = Some(argument_type),
+                                    Some(previous) if previous != argument_type => { conflicts.insert(function_name.clone()); }
+                                    _ => {}
+                                }
                             }
                         }
                     }

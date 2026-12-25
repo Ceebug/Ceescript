@@ -8137,7 +8137,7 @@ fn generate_runtime_function_source(program: &parser::Program) -> Result<String,
         source.push_str(&format!("{return_type} {}({}) {{\n    {return_type} result = {initial};\n",
             runtime_function_symbol(name), if parameter_list.is_empty() { "void" } else { parameter_list.as_str() }));
         for local in locals.values() {
-            if let Some(name) = local.strip_prefix("@string:") {
+            if let Some(name) = local.strip_prefix("@string:").or_else(|| local.strip_prefix("@array:")) {
                 source.push_str(&format!("    char *{name} = NULL;\n"));
             } else {
                 source.push_str(&format!("    double {local} = 0.0;\n"));

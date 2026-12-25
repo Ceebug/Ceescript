@@ -1315,7 +1315,7 @@ fn infer_runtime_function_kinds(functions: &mut HashMap<String, UserFunction>) {
         for (name, function) in functions.iter() {
             let locals = collect_runtime_private_names(&function.body);
             let shadows_parameter = locals.iter().any(|local| function.parameters.contains(local));
-            let unsupported_string_parameters = function.runtime_kind == Some(FunctionReturnKind::String) && !function.parameters.is_empty();
+            let unsupported_string_parameters = function.runtime_kind == Some(FunctionReturnKind::String) && !function.parameters.is_empty() && !function.runtime_string_parameters;
             if inferred.contains_key(name) && (shadows_parameter || unsupported_string_parameters || !runtime_function_body_supported(&function.body, &function.parameters, &locals, function.runtime_string_parameters, &inferred)) {
                 rejected.push(name.clone());
             }
@@ -1452,11 +1452,11 @@ fn runtime_function_body_supported(
                 && runtime_function_body_supported(then_branch, parameters, locals, string_parameters, known)
                 && runtime_function_body_supported(else_branch, parameters, locals, string_parameters, known),
         parser::Statement::While { condition, body } =>
-            expression_supported(condition, parameters, locals, known)
+            expression_supported(condition, parameters, locals, string_parameters, known)
                 && expression_returns_boolean(condition, known)
                 && runtime_function_body_supported(body, parameters, locals, string_parameters, known),
         parser::Statement::Expression(parser::Expression::Call { name, arguments }) =>
-            known.contains_key(name) && arguments.iter().all(|argument| expression_supported(argument, parameters, locals, known)),
+            known.contains_key(name) && arguments.iter().all(|argument| expression_supported(argument, parameters, locals, string_parameters, known)),
         _ => false,
     })
 }

@@ -2648,7 +2648,13 @@ fn runtime_function_body_supported(
                 | parser::BinaryOp::Less | parser::BinaryOp::GreaterEqual | parser::BinaryOp::LessEqual
                 | parser::BinaryOp::And | parser::BinaryOp::Or),
             parser::Expression::MethodCall { name, .. } => matches!(name.as_str(), "contains" | "includes"),
-            parser::Expression::Call { name, .. } => name == "file.isdir" || known.get(name) == Some(&FunctionReturnKind::Boolean),
+            parser::Expression::Call { name, arguments } => {
+                if let Some(method) = runtime_dotted_method_expression(name, arguments) {
+                    expression_returns_boolean(&method, locals, known)
+                } else {
+                    name == "file.isdir" || known.get(name) == Some(&FunctionReturnKind::Boolean)
+                }
+            },
             _ => false,
         }
     }
@@ -2847,6 +2853,10 @@ fn runtime_function_body_supported(
                 arguments.is_empty() && printable_string_expression(receiver, parameters, locals, string_parameters, known),            parser::Expression::MethodCall { receiver, name, arguments } if name == "length" =>
                 arguments.is_empty()
                     && printable_string_expression(receiver, parameters, locals, string_parameters, known),
+            parser::Expression::MethodCall { receiver, name, arguments } if matches!(name.as_str(), "contains" | "includes") =>
+                arguments.len() == 1
+                    && printable_string_expression(receiver, parameters, locals, string_parameters, known)
+                    && printable_string_expression(&arguments[0], parameters, locals, string_parameters, known),
             parser::Expression::MethodCall { receiver, name, arguments } if name == "indexof" =>
                 arguments.len() == 1
                     && printable_string_expression(receiver, parameters, locals, string_parameters, known)

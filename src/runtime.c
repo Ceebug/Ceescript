@@ -1279,6 +1279,32 @@ char *cs_array_get(const char *encoded, size_t wanted) {
     return result;
 }
 
+char *cs_array_get_dynamic(const char *encoded, double wanted) {
+    if (!isfinite(wanted) || wanted < 0.0 || trunc(wanted) != wanted || wanted > (double)SIZE_MAX) return NULL;
+    return cs_array_get(encoded, (size_t)wanted);
+}
+
+char *cs_array_build(const char *const *items, size_t count) {
+    size_t total = 1;
+    for (size_t index = 0; index < count; index++) {
+        if (items == NULL || items[index] == NULL || strchr(items[index], '\x1f') != NULL) return NULL;
+        size_t length = strlen(items[index]);
+        if (length > SIZE_MAX - total - (index != 0 ? 1u : 0u)) return NULL;
+        total += length + (index != 0 ? 1u : 0u);
+    }
+    char *result = (char *)malloc(total);
+    if (result == NULL) return NULL;
+    size_t offset = 0;
+    for (size_t index = 0; index < count; index++) {
+        if (index != 0) result[offset++] = '\x1f';
+        size_t length = strlen(items[index]);
+        memcpy(result + offset, items[index], length);
+        offset += length;
+    }
+    result[offset] = '\0';
+    return result;
+}
+
 int32_t cs_file_is_dir(const char *path) {
     if (path == NULL) return 0;
 #ifdef _WIN32

@@ -2656,6 +2656,10 @@ fn runtime_function_body_supported(
                     && printable_string_expression(&arguments[0], parameters, locals, string_parameters, known),
             parser::Expression::Property { receiver, name } if name == "length" =>
                 printable_string_expression(receiver, parameters, locals, string_parameters, known),
+            parser::Expression::Call { name, arguments } if runtime_dotted_method_expression(name, arguments).is_some() => {
+                let method = runtime_dotted_method_expression(name, arguments).unwrap();
+                numeric_expression_supported(&method, parameters, locals, string_parameters, known)
+            }
             parser::Expression::Call { name, arguments } => {
                 (known.get(name) == Some(&FunctionReturnKind::Number)
                     || matches!(name.as_str(), "abs" | "round" | "floor" | "ceil" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "sqrt" | "pow" | "stringtonumber" | "hexstringtonumber" | "time.sleep" | "process.start" | "process.wait" | "process.kill" | "net.tcp.connect" | "net.udp.open" | "net.send" | "net.close" | "net.udp.send"))

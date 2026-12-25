@@ -1,0 +1,47 @@
+# Runtime conversion compile fixture.
+# This program deliberately uses runtime-only inputs so CSC must lower dynamic
+# values, expressions, branches, loops, functions, arrays, and filesystem paths.
+
+runtimeSource = args.get(0);
+runtimeDestination = args.get(1);
+runtimeMode = args.get(2);
+runtimeDirectory = args.get(3);
+runtimeText = file.read(runtimeSource);
+file.write(runtimeDestination, runtimeText, overwrite);
+
+fn decorate value {
+    pvar suffix = "!";
+    decorated = value + suffix;
+    return decorated;
+    exit;
+}
+
+decoratedText = decorate(runtimeText);
+print decoratedText;
+
+if runtimeMode = "append" {
+    file.write(runtimeDestination, decoratedText, append);
+} else {
+    file.write(runtimeDestination, runtimeText, overwrite);
+}
+
+counter = stringToNumber(args.get(4));
+while counter > 0 {
+    print counter;
+    counter--;
+}
+
+entries = file.list(runtimeDirectory);
+print entries.length;
+if entries.length > 0 {
+    print entries[0];
+} else {
+    print "empty";
+}
+
+isDirectory = file.isDir(runtimeDirectory);
+print isDirectory;
+
+file.create(args.get(5));
+file.rename(args.get(5), args.get(6));
+file.delete(args.get(6));

@@ -8577,7 +8577,9 @@ fn c_runtime_expression(
                 ) -> bool {
                     match expression {
                         parser::Expression::Number(_) => true,
-                        parser::Expression::Variable(variable) => locals.get(variable).is_some_and(|local| !local.starts_with("@string:"))
+                        parser::Expression::Variable(variable) => locals.get(variable).is_some_and(|local|
+                            !local.starts_with("@string:") && !local.starts_with("@array:")
+                                && !local.starts_with("@globalstring:") && !local.starts_with("@globalboolean:"))
                             || (parameters.contains_key(variable) && !runtime_c_parameter_is_string(parameters, string_parameters, variable)),
                         parser::Expression::UnaryMinus(value) => argument_is_number(value, parameters, locals, string_parameters, functions),
                         parser::Expression::Binary { left, op, right } if matches!(op,

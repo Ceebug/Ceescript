@@ -1537,7 +1537,17 @@ fn collect_runtime_array_private_names(
                 | parser::Statement::Assign { name, value, .. } if private_names.contains(name) => {
                     let is_array = match value {
                         parser::Expression::Array(_) => true,
-                        parser::Expression::Call { name, .. } => matches!(name.as_str(), "file.list" | "getkey") || known_arrays.contains(name),
+                        parser::Expression::Call { name, arguments } => {
+                            if let Some(parser::Expression::MethodCall { receiver, name: method, .. }) = runtime_dotted_method_expression(name, arguments) {
+                                matches!(method.as_str(), "slice" | "splice") && match *receiver {
+                                    parser::Expression::Variable(variable) => arrays.contains(&variable),
+                                    parser::Expression::Array(_) => true,
+                                    _ => false,
+                                }
+                            } else {
+                                matches!(name.as_str(), "file.list" | "getkey") || known_arrays.contains(name)
+                            }
+                        },
                         parser::Expression::Variable(variable) => arrays.contains(variable),
                         parser::Expression::MethodCall { receiver, name, .. } if matches!(name.as_str(), "slice" | "splice") => {
                             if let parser::Expression::Variable(variable) = &**receiver { arrays.contains(variable) } else { matches!(&**receiver, parser::Expression::Array(_)) }
@@ -1985,7 +1995,17 @@ fn infer_callsite_array_parameters(
     fn is_array(expression: &parser::Expression, arrays: &HashSet<String>) -> bool {
         match expression {
             parser::Expression::Array(_) => true,
-            parser::Expression::Call { name, .. } => matches!(name.as_str(), "file.list" | "getkey"),
+            parser::Expression::Call { name, arguments } => {
+                if let Some(parser::Expression::MethodCall { receiver, name: method, .. }) = runtime_dotted_method_expression(name, arguments) {
+                    matches!(method.as_str(), "slice" | "splice") && match *receiver {
+                        parser::Expression::Variable(variable) => arrays.contains(&variable),
+                        parser::Expression::Array(_) => true,
+                        _ => false,
+                    }
+                } else {
+                    matches!(name.as_str(), "file.list" | "getkey")
+                }
+            },
             parser::Expression::Variable(name) => arrays.contains(name),
             parser::Expression::MethodCall { receiver, name, .. } if matches!(name.as_str(), "slice" | "splice") => is_array(receiver, arrays),
             _ => false,
@@ -2105,7 +2125,13 @@ fn infer_function_array_return(
                     && parameters.iter().position(|parameter| parameter == name).is_some_and(|index| array_parameters.get(index).copied().unwrap_or(false))
                     || runtime_local_is_array(locals, name)
             }
-            parser::Expression::Call { name, .. } => matches!(name.as_str(), "file.list" | "getkey") || known_arrays.contains(name),
+            parser::Expression::Call { name, arguments } => {
+                if let Some(parser::Expression::MethodCall { receiver, name: method, .. }) = runtime_dotted_method_expression(name, arguments) {
+                    matches!(method.as_str(), "slice" | "splice") && expression_is_array(receiver, parameters, array_parameters, locals, known_arrays)
+                } else {
+                    matches!(name.as_str(), "file.list" | "getkey") || known_arrays.contains(name)
+                }
+            },
             parser::Expression::MethodCall { receiver, name, .. } if matches!(name.as_str(), "slice" | "splice") =>
                 expression_is_array(receiver, parameters, array_parameters, locals, known_arrays),
             _ => false,

@@ -3958,7 +3958,7 @@ fn emit_runtime_string_source(
             Ok((copy, true))
         }
         RuntimeStringSource::FileRead(path) => {
-            let (path_address, _) = emit_runtime_string_source(
+            let (path_address, path_should_free) = emit_runtime_string_source(
                 path, index, module, builder, pointer_type, long_type, imports,
                 argc, argv, runtime_strings, runtime_numbers, network_handles,
             )?;
@@ -3966,6 +3966,14 @@ fn emit_runtime_string_source(
                 declare_runtime_string(module, builder, pointer_type, "read_mode", index, "rb")?;
             let fopen_ref = module.declare_func_in_func(imports.fopen, builder.func);
             let open_call = builder.ins().call(fopen_ref, &[path_address, mode_address]);
+            if path_should_free {
+                let mut free_signature = module.make_signature();
+                free_signature.params.push(AbiParam::new(pointer_type));
+                let free = module.declare_function("free", Linkage::Import, &free_signature)
+                    .map_err(|error| error.to_string())?;
+                let free_ref = module.declare_func_in_func(free, builder.func);
+                builder.ins().call(free_ref, &[path_address]);
+            }
             let handle = builder.inst_results(open_call)[0];
             let null_pointer = builder.ins().iconst(pointer_type, 0);
             let open_failed = builder.ins().icmp(IntCC::Equal, handle, null_pointer);

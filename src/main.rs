@@ -1380,8 +1380,17 @@ fn infer_runtime_string_parameters(
                 | parser::Statement::Expression(expression) => visit_expression(expression, parameters, strings, others),
                 parser::Statement::Print(expression) => visit_expression(expression, parameters, strings, others),
                 parser::Statement::Assign { value, .. } | parser::Statement::PrivateAssign { value, .. } => visit_expression(value, parameters, strings, others),
-                parser::Statement::CompoundAssign { name, value, .. } => {
-                    if parameters.contains(name) { others.insert(name.clone()); }
+                parser::Statement::CompoundAssign { name, op, value } => {
+                    if parameters.contains(name) {
+                        if *op == parser::BinaryOp::Add
+                            && (matches!(value, parser::Expression::String(_) | parser::Expression::FileRead(_))
+                                || matches!(value, parser::Expression::Call { .. })
+                                || matches!(value, parser::Expression::Variable(parameter) if strings.contains(parameter))) {
+                            strings.insert(name.clone());
+                        } else {
+                            others.insert(name.clone());
+                        }
+                    }
                     visit_expression(value, parameters, strings, others);
                 }
                 parser::Statement::Increment { name, .. } => { if parameters.contains(name) { others.insert(name.clone()); } }

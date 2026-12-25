@@ -1719,7 +1719,7 @@ fn infer_callsite_parameter_types(
                     FunctionReturnKind::Boolean => None,
                 })
                 .or_else(|| matches!(name.as_str(),
-                    "abs" | "round" | "floor" | "ceil" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "sqrt" | "pow" | "stringtonumber" | "hexstringtonumber" | "time.sleep"
+                    "abs" | "round" | "floor" | "ceil" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "sqrt" | "pow" | "stringtonumber" | "hexstringtonumber" | "time.sleep" | "process.start" | "process.wait" | "process.kill"
                 ).then_some(false))
                 .or_else(|| matches!(name.as_str(),
                     "input" | "numbertohexstring" | "numbertostring" | "rpls" | "replacescreen" | "rplacescreen"
@@ -2422,7 +2422,7 @@ fn infer_function_return_kind(
             parser::Expression::MethodCall { name, .. } if matches!(name.as_str(), "length" | "indexof" | "append" | "prepend" | "push" | "unshift") => Some(FunctionReturnKind::Number),
             parser::Expression::Call { name, .. } if name == "file.isdir" => Some(FunctionReturnKind::Boolean),
             parser::Expression::Call { name, .. } if matches!(name.as_str(), "input" | "env.get" | "stdin.read" | "numbertostring" | "numbertohexstring" | "random.secure" | "system.info" | "terminal.info" | "cursor.hide" | "cursor.show" | "cls" | "clear" | "warn" | "info" | "listInput" | "file.list" | "getkey" | "file.watch" | "serial.read" | "serial.write" | "bluetooth.scan" | "bluetooth.pair" | "signal.wait" | "env.set" | "env.remove") => Some(FunctionReturnKind::String),
-            parser::Expression::Call { name, .. } if name == "stringtonumber" || name == "hexstringtonumber" || name == "time.sleep" => Some(FunctionReturnKind::Number),
+            parser::Expression::Call { name, .. } if matches!(name.as_str(), "stringtonumber" | "hexstringtonumber" | "time.sleep" | "process.start" | "process.wait" | "process.kill") => Some(FunctionReturnKind::Number),
             parser::Expression::Call { name, .. } => known.get(name).copied().or_else(|| {
                 matches!(name.as_str(), "abs" | "round" | "floor" | "ceil" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "sqrt" | "pow")
                     .then_some(FunctionReturnKind::Number)
@@ -2510,7 +2510,7 @@ fn runtime_function_body_supported(
                 printable_string_expression(receiver, parameters, locals, string_parameters, known),
             parser::Expression::Call { name, arguments } => {
                 (known.get(name) == Some(&FunctionReturnKind::Number)
-                    || matches!(name.as_str(), "abs" | "round" | "floor" | "ceil" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "sqrt" | "pow" | "stringtonumber" | "hexstringtonumber" | "time.sleep"))
+                    || matches!(name.as_str(), "abs" | "round" | "floor" | "ceil" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "sqrt" | "pow" | "stringtonumber" | "hexstringtonumber" | "time.sleep" | "process.start" | "process.wait" | "process.kill"))
                     && arguments.iter().all(|argument| numeric_expression_supported(argument, parameters, locals, string_parameters, known))
             }
             _ => false,
@@ -2659,6 +2659,10 @@ fn runtime_function_body_supported(
             parser::Expression::MethodCall { receiver, name, arguments } if matches!(name.as_str(), "tolowercase" | "touppercase") =>
                 arguments.is_empty()
                     && printable_string_expression(receiver, parameters, locals, string_parameters, known),
+            parser::Expression::Call { name, arguments } if name == "process.start" =>
+                arguments.len() == 1 && printable_string_expression(&arguments[0], parameters, locals, string_parameters, known),
+            parser::Expression::Call { name, arguments } if name == "process.wait" || name == "process.kill" =>
+                arguments.len() == 1 && numeric_expression_supported(&arguments[0], parameters, locals, string_parameters, known),
             parser::Expression::Call { name, arguments } if name == "file.isdir" || name == "input" || name == "env.get" || name == "warn" || name == "info" || name == "listInput" =>
                 arguments.len() == 1 && printable_string_expression(&arguments[0], parameters, locals, string_parameters, known),
             parser::Expression::Call { name, arguments } if known.get(name) == Some(&FunctionReturnKind::String) =>
@@ -2667,7 +2671,7 @@ fn runtime_function_body_supported(
             parser::Expression::Call { name, arguments } if name == "numbertostring" || name == "numbertohexstring" || name == "random.secure" =>
                 arguments.len() == 1 && numeric_expression_supported(&arguments[0], parameters, locals, string_parameters, known),
             parser::Expression::Call { name, arguments } => {
-                (known.get(name).is_some_and(|kind| *kind != FunctionReturnKind::String) || (!known.contains_key(name) && matches!(name.as_str(), "abs" | "round" | "floor" | "ceil" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "sqrt" | "pow" | "stringtonumber" | "hexstringtonumber" | "time.sleep")))
+                (known.get(name).is_some_and(|kind| *kind != FunctionReturnKind::String) || (!known.contains_key(name) && matches!(name.as_str(), "abs" | "round" | "floor" | "ceil" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "sqrt" | "pow" | "stringtonumber" | "hexstringtonumber" | "time.sleep" | "process.start" | "process.wait" | "process.kill")))
                     && arguments.iter().all(|argument| !contains_string_expression(argument, known) && expression_supported(argument, parameters, locals, string_parameters, known))
             }
             _ => false,
@@ -8796,6 +8800,21 @@ fn c_runtime_expression(
             let operation = if name == "serial.read" { 4 } else { 5 };
             Ok(format!("cs_native_call_owned3({operation}, {path}, {baud}, {third})"))
         }
+        parser::Expression::Call { name, arguments } if name == "process.start" => {
+            if arguments.len() != 1 { return Err("process.start expects exactly one executable path".into()); }
+            let (path, owned) = c_runtime_string_coercion(&arguments[0], parameters, locals, string_parameters, functions)?;
+            if !c_runtime_expression_is_string(&arguments[0], parameters, locals, string_parameters, functions) {
+                return Err("process.start executable path must be a string".into());
+            }
+            if owned { Ok(format!("((double)cs_process_start_owned_path({path}))")) }
+            else { Ok(format!("((double)cs_process_start({path}))")) }
+        }
+        parser::Expression::Call { name, arguments } if name == "process.wait" || name == "process.kill" => {
+            if arguments.len() != 1 { return Err(format!("{name} expects exactly one process handle")); }
+            let handle = c_runtime_expression(&arguments[0], parameters, locals, string_parameters, functions)?;
+            let helper = if name == "process.wait" { "cs_process_wait" } else { "cs_process_kill" };
+            Ok(format!("((double){helper}((intptr_t)({handle})))"))
+        }
         parser::Expression::Call { name, arguments } if name == "getkey" => {
             if !arguments.is_empty() { return Err("getKey expects no arguments".into()); }
             Ok("cs_native_call(18, \"\", \"\", \"\")".into())
@@ -8930,7 +8949,7 @@ fn c_runtime_expression(
                         parser::Expression::Property { .. } => true,
                         parser::Expression::MethodCall { name, .. } if matches!(name.as_str(), "length" | "indexof") => true,
                         parser::Expression::Call { name, .. } => functions.get(name).is_some_and(|called| called.runtime_kind == Some(FunctionReturnKind::Number))
-                            || matches!(name.as_str(), "abs" | "round" | "floor" | "ceil" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "sqrt" | "pow" | "stringtonumber" | "hexstringtonumber" | "time.sleep"),
+                            || matches!(name.as_str(), "abs" | "round" | "floor" | "ceil" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "sqrt" | "pow" | "stringtonumber" | "hexstringtonumber" | "time.sleep" | "process.start" | "process.wait" | "process.kill"),
                         _ => false,
                     }
                 }

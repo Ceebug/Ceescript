@@ -7655,7 +7655,7 @@ fn c_runtime_expression(
                 ) -> bool {
                     match expression {
                         parser::Expression::Number(_) => true,
-                        parser::Expression::Variable(variable) => locals.contains_key(variable)
+                        parser::Expression::Variable(variable) => locals.get(variable).is_some_and(|local| !local.starts_with("@string:"))
                             || (parameters.contains_key(variable) && !runtime_c_parameter_is_string(parameters, string_parameters, variable)),
                         parser::Expression::UnaryMinus(value) => argument_is_number(value, parameters, locals, string_parameters, functions),
                         parser::Expression::Binary { left, op, right } if matches!(op,
@@ -7808,7 +7808,7 @@ fn c_runtime_statements(
                     .ok_or_else(|| format!("Unsupported runtime-native compound assignment target '{name}'"))?;
                 let value_expression = value;
                 let value = c_runtime_expression(value_expression, parameters, locals, string_parameters, functions)?;
-                if runtime_c_parameter_is_string(parameters, string_parameters, name) && *op == parser::BinaryOp::Add {
+                if (runtime_c_parameter_is_string(parameters, string_parameters, name) || locals.get(name).is_some_and(|local| local.starts_with("@string:"))) && *op == parser::BinaryOp::Add {
                     let helper = if c_runtime_expression_is_owned_string(value_expression, parameters, locals, string_parameters, functions) {
                         "cs_string_concat_right_owned"
                     } else {
@@ -7865,6 +7865,9 @@ fn generate_runtime_function_source(program: &parser::Program) -> Result<String,
         .collect::<Vec<_>>();
     if eligible.is_empty() { return Ok(String::new()); }
 
+    let known = functions.iter()
+        .filter_map(|(name, function)| function.runtime_kind.map(|kind| (name.clone(), kind)))
+        .collect::<HashMap<_, _>>();
     let mut source = String::from("\n/* Runtime-native user functions. */\n");
     for (name, function) in &eligible {
         let return_type = match function.runtime_kind.unwrap() {
@@ -7890,8 +7893,14 @@ fn generate_runtime_function_source(program: &parser::Program) -> Result<String,
             .collect::<HashMap<_, _>>();
         let mut local_names = collect_runtime_private_names(&function.body).into_iter().collect::<Vec<_>>();
         local_names.sort();
+        let string_local_names = collect_runtime_string_private_names(
+            &function.body, &function.parameters, &function.runtime_string_parameters, &known,
+        );
         let locals = local_names.iter().enumerate()
-            .map(|(index, local)| (local.clone(), format!("local{index}")))
+            .map(|(index, local)| (
+                local.clone(),
+                if string_local_names.contains(local) { format!("@string:local{index}") } else { format!("local{index}") },
+            ))
             .collect::<HashMap<_, _>>();
         let parameter_list = (0..function.parameters.len())
             .map(|index| if function.runtime_string_parameters.get(index).copied().unwrap_or(false) { format!("const char *arg{index}") } else { format!("double arg{index}") })
@@ -7901,7 +7910,11 @@ fn generate_runtime_function_source(program: &parser::Program) -> Result<String,
         source.push_str(&format!("{return_type} {}({}) {{\n    {return_type} result = {initial};\n",
             runtime_function_symbol(name), if parameter_list.is_empty() { "void" } else { parameter_list.as_str() }));
         for local in locals.values() {
-            source.push_str(&format!("    double {local} = 0.0;\n"));
+            if let Some(name) = local.strip_prefix("@string:") {
+                source.push_str(&format!("    char *{name} = NULL;\n"));
+            } else {
+                source.push_str(&format!("    double {local} = 0.0;\n"));
+            }
         }
         source.push_str(&c_runtime_statements(
             &function.body,

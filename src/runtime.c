@@ -878,6 +878,10 @@ static char *cs_duplicate_text(const char *text) {
     return copy;
 }
 
+char *cs_boolean_to_string(int32_t value) {
+    return cs_duplicate_text(value ? "true" : "false");
+}
+
 char *cs_string_concat(const char *left, const char *right) {
     if (left == NULL || right == NULL) return NULL;
     size_t left_length = strlen(left);

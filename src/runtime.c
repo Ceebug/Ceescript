@@ -1536,17 +1536,36 @@ int32_t cs_file_is_dir(const char *path) {
 
 static int cs_append_key(char **buffer, size_t *length, size_t *capacity, const char *key) {
     size_t key_length = strlen(key);
-    size_t needed = *length + key_length + (*length != 0 ? 1 : 0) + 1;
+    size_t encoded_length = key_length == 0 ? 1u : key_length;
+    for (const unsigned char *cursor = (const unsigned char *)key; *cursor != 0; cursor++) {
+        if (*cursor == 0x1d || *cursor == 0x1e || *cursor == 0x1f) {
+            if (encoded_length == SIZE_MAX) return -1;
+            encoded_length++;
+        }
+    }
+    size_t separator = *length != 0 ? 1u : 0u;
+    if (separator > SIZE_MAX - *length || encoded_length > SIZE_MAX - *length - separator - 1) return -1;
+    size_t needed = *length + separator + encoded_length + 1;
     if (needed > *capacity) {
         size_t next = *capacity == 0 ? 128 : *capacity;
-        while (next < needed) next *= 2;
+        while (next < needed) {
+            if (next > SIZE_MAX / 2) { next = needed; break; }
+            next *= 2;
+        }
         char *resized = (char *)realloc(*buffer, next);
         if (resized == NULL) return -1;
         *buffer = resized; *capacity = next;
     }
-    if (*length != 0) (*buffer)[(*length)++] = '\x1f';
-    memcpy(*buffer + *length, key, key_length);
-    *length += key_length; (*buffer)[*length] = '\0';
+    if (separator != 0) (*buffer)[(*length)++] = '\x1f';
+    if (key_length == 0) {
+        (*buffer)[(*length)++] = '\x1e';
+    } else {
+        for (const unsigned char *cursor = (const unsigned char *)key; *cursor != 0; cursor++) {
+            if (*cursor == 0x1d || *cursor == 0x1e || *cursor == 0x1f) (*buffer)[(*length)++] = '\x1d';
+            (*buffer)[(*length)++] = (char)*cursor;
+        }
+    }
+    (*buffer)[*length] = '\0';
     return 0;
 }
 

@@ -1003,14 +1003,17 @@ enum CompiledAction {
     },
     Create {
         path: String,
-    },
+    }, 
+    CreateRuntime { path: RuntimeStringSource },
     Delete {
         path: String,
-    },
+    }, 
+    DeleteRuntime { path: RuntimeStringSource },
     Rename {
         source: String,
         destination: String,
-    },
+    }, 
+    RenameRuntime { source: RuntimeStringSource, destination: RuntimeStringSource },
     Sleep {
         milliseconds: u32,
     },
@@ -3089,10 +3092,10 @@ fn execute_statements(
                     in_function,
                     return_value,
                 )? {
-                    Value::String(v) => v,
+                    Value::String(path) => file_actions.push(CompiledAction::Create { path }),
+                    Value::RuntimeString(path) => file_actions.push(CompiledAction::CreateRuntime { path }),
                     _ => return Err("file.create path must be a string".into()),
                 };
-                file_actions.push(CompiledAction::Create { path });
             }
             parser::Statement::FileDelete(path) => {
                 let path = match evaluate(
@@ -3104,10 +3107,10 @@ fn execute_statements(
                     in_function,
                     return_value,
                 )? {
-                    Value::String(v) => v,
+                    Value::String(path) => file_actions.push(CompiledAction::Delete { path }),
+                    Value::RuntimeString(path) => file_actions.push(CompiledAction::DeleteRuntime { path }),
                     _ => return Err("file.delete path must be a string".into()),
                 };
-                file_actions.push(CompiledAction::Delete { path });
             }
             parser::Statement::FileRename {
                 source,
@@ -3122,7 +3125,8 @@ fn execute_statements(
                     in_function,
                     return_value,
                 )? {
-                    Value::String(v) => v,
+                    Value::String(value) => RuntimeStringSource::Literal(value),
+                    Value::RuntimeString(source) => source,
                     _ => return Err("file.rename source path must be a string".into()),
                 };
                 let destination = match evaluate(
@@ -3134,13 +3138,18 @@ fn execute_statements(
                     in_function,
                     return_value,
                 )? {
-                    Value::String(v) => v,
+                    Value::String(value) => RuntimeStringSource::Literal(value),
+                    Value::RuntimeString(destination) => destination,
                     _ => return Err("file.rename destination path must be a string".into()),
                 };
-                file_actions.push(CompiledAction::Rename {
-                    source,
-                    destination,
-                });
+                let is_static = matches!((&source, &destination), (RuntimeStringSource::Literal(_), RuntimeStringSource::Literal(_)));
+                if is_static {
+                    let source = match source { RuntimeStringSource::Literal(value) => value, _ => unreachable!() };
+                    let destination = match destination { RuntimeStringSource::Literal(value) => value, _ => unreachable!() };
+                    file_actions.push(CompiledAction::Rename { source, destination });
+                } else {
+                    file_actions.push(CompiledAction::RenameRuntime { source, destination });
+                }
             }
             parser::Statement::Break => {
                 let id = ACTIVE_LOOP_IDS.with(|ids| ids.borrow().last().copied())
@@ -5254,6 +5263,48 @@ StreamKind::Stderr => stderr_write_id,
                     let path_address = declare_string("path", path, &mut module, &mut builder)?;
                     let remove_ref = module.declare_func_in_func(remove_id, builder.func);
                     Some(builder.ins().call(remove_ref, &[path_address]))
+                }
+                CompiledAction::CreateRuntime { path } => {
+                    let imports = RuntimeImports { fopen: fopen_id, fclose: fclose_id, getenv: getenv_id, fseek: fseek_id, ftell: ftell_id, calloc: calloc_id, fread: fread_id, strlen: strlen_id, memcpy: memcpy_id, stdin_read: stdin_read_id, tcp_receive: tcp_receive_id, udp_receive: udp_receive_id, secure_random: secure_random_id };
+                    let (path_address, should_free) = emit_runtime_string_source(path, index, &mut module, &mut builder, pointer_type, long_type, &imports, argc, argv, &runtime_strings, &runtime_numbers, &network_handles)?;
+                    let mode_address = declare_string("mode", "wx", &mut module, &mut builder)?;
+                    let fopen_ref = module.declare_func_in_func(fopen_id, builder.func);
+                    let handle_call = builder.ins().call(fopen_ref, &[path_address, mode_address]);
+                    let handle = builder.inst_results(handle_call)[0];
+                    let null_pointer = builder.ins().iconst(pointer_type, 0);
+                    let failed = builder.ins().icmp(IntCC::Equal, handle, null_pointer);
+                    let failed_block = builder.create_block();
+                    let success_block = builder.create_block();
+                    builder.ins().brif(failed, failed_block, &[], success_block, &[]);
+                    builder.switch_to_block(failed_block);
+                    if should_free { let free_ref = module.declare_func_in_func(free_id, builder.func); builder.ins().call(free_ref, &[path_address]); }
+                    let code = builder.ins().iconst(types::I32, 1);
+                    builder.ins().return_(&[code]);
+                    builder.seal_block(failed_block);
+                    builder.switch_to_block(success_block);
+                    builder.seal_block(success_block);
+                    let fclose_ref = module.declare_func_in_func(fclose_id, builder.func);
+                    builder.ins().call(fclose_ref, &[handle]);
+                    if should_free { let free_ref = module.declare_func_in_func(free_id, builder.func); builder.ins().call(free_ref, &[path_address]); }
+                    None
+                }
+                CompiledAction::DeleteRuntime { path } => {
+                    let imports = RuntimeImports { fopen: fopen_id, fclose: fclose_id, getenv: getenv_id, fseek: fseek_id, ftell: ftell_id, calloc: calloc_id, fread: fread_id, strlen: strlen_id, memcpy: memcpy_id, stdin_read: stdin_read_id, tcp_receive: tcp_receive_id, udp_receive: udp_receive_id, secure_random: secure_random_id };
+                    let (path_address, should_free) = emit_runtime_string_source(path, index, &mut module, &mut builder, pointer_type, long_type, &imports, argc, argv, &runtime_strings, &runtime_numbers, &network_handles)?;
+                    let remove_ref = module.declare_func_in_func(remove_id, builder.func);
+                    let result = builder.ins().call(remove_ref, &[path_address]);
+                    if should_free { let free_ref = module.declare_func_in_func(free_id, builder.func); builder.ins().call(free_ref, &[path_address]); }
+                    Some(result)
+                }
+                CompiledAction::RenameRuntime { source, destination } => {
+                    let imports = RuntimeImports { fopen: fopen_id, fclose: fclose_id, getenv: getenv_id, fseek: fseek_id, ftell: ftell_id, calloc: calloc_id, fread: fread_id, strlen: strlen_id, memcpy: memcpy_id, stdin_read: stdin_read_id, tcp_receive: tcp_receive_id, udp_receive: udp_receive_id, secure_random: secure_random_id };
+                    let (source_address, free_source) = emit_runtime_string_source(source, index, &mut module, &mut builder, pointer_type, long_type, &imports, argc, argv, &runtime_strings, &runtime_numbers, &network_handles)?;
+                    let (destination_address, free_destination) = emit_runtime_string_source(destination, index + 1, &mut module, &mut builder, pointer_type, long_type, &imports, argc, argv, &runtime_strings, &runtime_numbers, &network_handles)?;
+                    let rename_ref = module.declare_func_in_func(rename_id, builder.func);
+                    let result = builder.ins().call(rename_ref, &[source_address, destination_address]);
+                    if free_source { let free_ref = module.declare_func_in_func(free_id, builder.func); builder.ins().call(free_ref, &[source_address]); }
+                    if free_destination { let free_ref = module.declare_func_in_func(free_id, builder.func); builder.ins().call(free_ref, &[destination_address]); }
+                    Some(result)
                 }
                 CompiledAction::Rename {
                     source,

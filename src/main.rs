@@ -878,6 +878,7 @@ struct UserFunction {
     runtime_string_parameters: Vec<bool>,
     runtime_array_parameters: Vec<bool>,
     runtime_array_return: bool,
+    runtime_global_types: HashMap<String, FunctionReturnKind>,
     runtime_parameters_known: bool,
 }
 
@@ -1237,6 +1238,7 @@ fn collect_functions(
                             runtime_string_parameters: Vec::new(),
                             runtime_array_parameters: Vec::new(),
                             runtime_array_return: false,
+                            runtime_global_types: HashMap::new(),
                             runtime_parameters_known: false,
                         },
                     )
@@ -1978,10 +1980,71 @@ fn infer_function_array_return(
     !returns.is_empty() && returns.iter().all(|is_array| *is_array)
 }
 
+fn collect_runtime_global_types(
+    statements: &[parser::Statement],
+    functions: &HashMap<String, UserFunction>,
+) -> HashMap<String, FunctionReturnKind> {
+    fn collect(
+        statements: &[parser::Statement],
+        in_function: bool,
+        assignments: &mut Vec<(String, parser::Expression)>,
+    ) {
+        for statement in statements {
+            match statement {
+                parser::Statement::Assign { name, value, .. } => assignments.push((name.clone(), value.clone())),
+                parser::Statement::PrivateAssign { name, value } if !in_function => assignments.push((name.clone(), value.clone())),
+                parser::Statement::Function { body, .. } => collect(body, true, assignments),
+                parser::Statement::If { then_branch, else_branch, .. } => {
+                    collect(then_branch, in_function, assignments);
+                    collect(else_branch, in_function, assignments);
+                }
+                parser::Statement::While { body, .. } => collect(body, in_function, assignments),
+                _ => {}
+            }
+        }
+    }
+    let mut assignments = Vec::new();
+    collect(statements, false, &mut assignments);
+    let known_functions = functions.iter()
+        .filter_map(|(name, function)| function.runtime_kind.map(|kind| (name.clone(), kind)))
+        .collect::<HashMap<_, _>>();
+    let mut types = HashMap::new();
+    for _ in 0..assignments.len().max(1) {
+        let mut changed = false;
+        for (name, expression) in &assignments {
+            if types.contains_key(name) { continue; }
+            let mut locals = HashSet::new();
+            for (global, kind) in &types {
+                locals.insert(global.clone());
+                match kind {
+                    FunctionReturnKind::String => { locals.insert(format!("@string:{global}")); }
+                    FunctionReturnKind::Boolean => { locals.insert(format!("@boolean:{global}")); }
+                    FunctionReturnKind::Number => {}
+                }
+            }
+            let candidate = infer_function_return_kind(
+                &[parser::Statement::Return(expression.clone())],
+                &[],
+                &locals,
+                &[],
+                &known_functions,
+            );
+            if let Some(kind) = candidate {
+                types.insert(name.clone(), kind);
+                changed = true;
+            }
+        }
+        if !changed { break; }
+    }
+    types
+}
+
 fn infer_runtime_function_kinds(functions: &mut HashMap<String, UserFunction>, statements: &[parser::Statement]) {
+    let global_types = collect_runtime_global_types(statements, functions);
     let (callsite_types, conflicting_calls) = infer_callsite_parameter_types(statements, functions);
     let array_parameter_types = infer_callsite_array_parameters(statements, functions);
     for (name, function) in functions.iter_mut() {
+        function.runtime_global_types = global_types.clone();
         function.runtime_array_parameters = array_parameter_types.get(name).cloned().unwrap_or_else(|| vec![false; function.parameters.len()]);
         if let Some(string_parameters) = infer_runtime_string_parameters(
             function,

@@ -1259,7 +1259,7 @@ fn infer_runtime_string_parameters(
                 mark_non_string(value, parameters, others);
                 visit_expression(value, parameters, strings, others);
             }
-            parser::Expression::Call { name, arguments } if name == "file.isdir" || name == "input" || name == "env.get" => {
+            parser::Expression::Call { name, arguments } if name == "file.isdir" || name == "input" || name == "env.get" || name == "stringtonumber" || name == "hexstringtonumber" => {
                 for argument in arguments {
                     if let parser::Expression::Variable(variable) = argument {
                         if parameters.contains(variable) { strings.insert(variable.clone()); }
@@ -1579,6 +1579,7 @@ fn infer_function_return_kind(
             },
             parser::Expression::Call { name, .. } if name == "file.isdir" => Some(FunctionReturnKind::Boolean),
             parser::Expression::Call { name, .. } if matches!(name.as_str(), "input" | "env.get" | "stdin.read" | "numbertostring" | "numbertohexstring") => Some(FunctionReturnKind::String),
+            parser::Expression::Call { name, .. } if name == "stringtonumber" || name == "hexstringtonumber" => Some(FunctionReturnKind::Number),
             parser::Expression::Call { name, .. } => known.get(name).copied().or_else(|| {
                 matches!(name.as_str(), "abs" | "round" | "floor" | "ceil" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "sqrt" | "pow")
                     .then_some(FunctionReturnKind::Number)
@@ -1651,7 +1652,7 @@ fn runtime_function_body_supported(
                 && numeric_expression_supported(right, parameters, locals, string_parameters, known),
             parser::Expression::Call { name, arguments } => {
                 (known.get(name) == Some(&FunctionReturnKind::Number)
-                    || matches!(name.as_str(), "abs" | "round" | "floor" | "ceil" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "sqrt" | "pow"))
+                    || matches!(name.as_str(), "abs" | "round" | "floor" | "ceil" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "sqrt" | "pow" | "stringtonumber" | "hexstringtonumber"))
                     && arguments.iter().all(|argument| numeric_expression_supported(argument, parameters, locals, string_parameters, known))
             }
             _ => false,
@@ -1664,6 +1665,8 @@ fn runtime_function_body_supported(
             parser::Expression::FileRead(path) => printable_string_expression(path, parameters, locals, string_parameters, known),
             parser::Expression::Variable(name) => string_parameters && parameters.contains(name),
             parser::Expression::Call { name, arguments } if name == "input" || name == "env.get" =>
+                arguments.len() == 1 && printable_string_expression(&arguments[0], parameters, locals, string_parameters, known),
+            parser::Expression::Call { name, arguments } if name == "stringtonumber" || name == "hexstringtonumber" =>
                 arguments.len() == 1 && printable_string_expression(&arguments[0], parameters, locals, string_parameters, known),
             parser::Expression::Call { name, arguments } if name == "stdin.read" => arguments.is_empty(),
             parser::Expression::Call { name, arguments } if name == "numbertostring" || name == "numbertohexstring" =>
@@ -6935,6 +6938,19 @@ fn c_runtime_expression(
                 Ok(format!("(({left}) {operator} ({right}))"))
             }
         }
+        parser::Expression::Call { name, arguments } if name == "stringtonumber" || name == "hexstringtonumber" => {
+            if arguments.len() != 1 { return Err(format!("{name} expects exactly one string argument")); }
+            let argument = &arguments[0];
+            let function = if name == "stringtonumber" { "cs_string_to_number" } else { "cs_hex_to_number" };
+            let owned_function = if name == "stringtonumber" { "cs_string_to_number_owned" } else { "cs_hex_to_number_owned" };
+            match argument {
+                parser::Expression::String(value) => Ok(format!("{function}({value:?})")),
+                parser::Expression::Variable(variable) if string_parameters && parameters.contains_key(variable) => {
+                    Ok(format!("{function}(arg{})", parameters[variable]))
+                }
+                expression => Ok(format!("{owned_function}({})", c_runtime_expression(expression, parameters, locals, string_parameters, functions)?)),
+            }
+        }
         parser::Expression::Call { name, arguments } if name == "stdin.read" => {
             if !arguments.is_empty() { return Err("stdin.read expects no arguments".into()); }
             Ok("cs_stdin_read()".into())
@@ -7035,6 +7051,7 @@ fn c_runtime_expression(
                     "sin" => "sin", "cos" => "cos", "tan" => "tan", "asin" => "asin",
                     "acos" => "acos", "atan" => "atan", "sqrt" => "sqrt", "pow" => "pow",
                     "numbertostring" => "cs_number_to_string", "numbertohexstring" => "cs_number_to_hex",
+                    "stringtonumber" => "cs_string_to_number", "hexstringtonumber" => "cs_hex_to_number",
                     _ => return Err(format!("Unsupported runtime-native call '{name}'")),
                 };
                 Ok(format!("{builtin}({args})"))

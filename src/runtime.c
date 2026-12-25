@@ -1706,6 +1706,26 @@ char *cs_global_array_remove_owned_ref(const char *name, int32_t from_start) {
     return removed;
 }
 
+char *cs_global_array_splice_owned_ref(const char *name, double start, double remove_count, char **items, size_t count) {
+    char *encoded = cs_global_get_string_owned(name);
+    if (encoded == NULL) {
+        if (items != NULL) for (size_t index = 0; index < count; index++) free(items[index]);
+        return NULL;
+    }
+    char *updated = NULL;
+    char *removed = cs_array_splice(encoded, start, remove_count, (const char *const *)items, count, &updated);
+    if (items != NULL) for (size_t index = 0; index < count; index++) free(items[index]);
+    free(encoded);
+    if (removed == NULL || updated == NULL) {
+        free(removed);
+        free(updated);
+        return NULL;
+    }
+    cs_global_set_string(name, updated);
+    free(updated);
+    return removed;
+}
+
 char *cs_array_slice(const char *encoded, double start_value, double end_value) {
     if (encoded == NULL || !isfinite(start_value) || trunc(start_value) != start_value ||
         start_value < 0.0 || start_value >= (double)SIZE_MAX) return NULL;

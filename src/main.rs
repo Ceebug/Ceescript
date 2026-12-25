@@ -1544,7 +1544,10 @@ fn infer_runtime_string_parameters(
     let mut parameter_types = Vec::with_capacity(function.parameters.len());
     for (index, parameter) in function.parameters.iter().enumerate() {
         let body_has_type = string_parameters.contains(parameter) || other_parameters.contains(parameter);
-        if conflicting_calls && !body_has_type { return None; }
+        if conflicting_calls && !body_has_type {
+            parameter_types.push(true);
+            continue;
+        }
         let callsite_type = if conflicting_calls {
             None
         } else {
@@ -1552,8 +1555,11 @@ fn infer_runtime_string_parameters(
         };
         let is_string = string_parameters.contains(parameter) || callsite_type == Some(true);
         let is_other = other_parameters.contains(parameter) || callsite_type == Some(false);
-        if is_string && is_other { return None; }
-        parameter_types.push(is_string);
+        if is_string && is_other {
+            parameter_types.push(true);
+        } else {
+            parameter_types.push(is_string);
+        }
     }
     Some(parameter_types)
 }
@@ -3043,8 +3049,14 @@ fn evaluate(
                         if function.runtime_string_parameters.get(index).copied().unwrap_or(false) {
                             runtime_arguments.push(RuntimeFunctionArgument::String(match value {
                                 Value::String(value) => StringOperand::Static(value),
+                                Value::Number(value) => StringOperand::Static(value.to_string()),
+                                Value::Boolean(value) => StringOperand::Static(value.to_string()),
+                                Value::Null => StringOperand::Static("null".into()),
+                                Value::Array(value) => StringOperand::Static(value_to_runtime_array_encoding(&Value::Array(value))?),
                                 Value::RuntimeString(value) | Value::RuntimeArray(value) => StringOperand::Runtime(value),
-                                _ => return Err(format!("Runtime function '{name}' argument {} must be a string", index + 1)),
+                                Value::RuntimeNumber(value) => StringOperand::Runtime(RuntimeStringSource::NumberToString(Box::new(value))),
+                                Value::RuntimeBoolean(value) => StringOperand::Runtime(runtime_boolean_string_operand(value)?),
+                                _ => return Err(format!("Runtime function '{name}' argument {} cannot be converted to a string", index + 1)),
                             }));
                         } else {
                             runtime_arguments.push(RuntimeFunctionArgument::Number(match value {

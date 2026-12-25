@@ -9250,9 +9250,19 @@ fn compile_runtime_support(object: &Path, program: &parser::Program) -> Result<(
         .output()
         .map_err(|e| format!("Could not start runtime support compiler '{compiler}': {e}"))?;
     if !result.status.success() {
+        let stderr = String::from_utf8_lossy(&result.stderr);
+        let source_line = stderr.lines().find_map(|line| {
+            let mut parts = line.split(':');
+            let _path = parts.next()?;
+            let line_number = parts.next()?.parse::<usize>().ok()?;
+            let _column = parts.next()?;
+            Some(line_number)
+        });
+        let source_context = source_line
+            .and_then(|line| runtime_source.lines().nth(line.saturating_sub(1)).map(|text| format!("Generated C line {line}: {text}")))
+            .unwrap_or_default();
         return Err(format!(
-            "Could not compile Ceescript runtime support:\n{}",
-            String::from_utf8_lossy(&result.stderr)
+            "Could not compile Ceescript runtime support:\n{stderr}{source_context}"
         ));
     }
     Ok((source_path, runtime_object))

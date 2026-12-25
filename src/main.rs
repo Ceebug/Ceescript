@@ -9279,11 +9279,43 @@ fn generate_runtime_function_source(program: &parser::Program) -> Result<String,
     Ok(source)
 }
 
+fn runtime_program_with_entry(program: &parser::Program) -> Result<parser::Program, String> {
+    const ENTRY_NAME: &str = "__csc_internal_program_entry";
+    if program.statements.iter().any(|statement| matches!(
+        statement,
+        parser::Statement::Function { name, .. } if name == ENTRY_NAME
+    )) {
+        return Err(format!("Function name '{ENTRY_NAME}' is reserved for the native program entry"));
+    }
+    let body = program.statements.iter()
+        .filter(|statement| !matches!(
+            statement,
+            parser::Statement::Function { .. } | parser::Statement::FunctionAlias { .. }
+        ))
+        .cloned()
+        .chain(std::iter::once(parser::Statement::Return(parser::Expression::Number(0.0))))
+        .collect::<Vec<_>>();
+    let mut runtime_program = program.clone();
+    runtime_program.statements.push(parser::Statement::Function {
+        name: ENTRY_NAME.to_string(),
+        parameters: Vec::new(),
+        body,
+        private: true,
+    });
+    Ok(runtime_program)
+}
+
 fn compile_runtime_support(object: &Path, program: &parser::Program) -> Result<(PathBuf, PathBuf), String> {
     let source_path = object.with_extension("csc-runtime.c");
     let runtime_object = object.with_extension("csc-runtime.o");
     let mut runtime_source = include_str!("runtime.c").to_owned();
-    runtime_source.push_str(&generate_runtime_function_source(program)?);
+    let runtime_program = runtime_program_with_entry(program)?;
+    let runtime_function_source = generate_runtime_function_source(&runtime_program)?;
+    let entry_symbol = runtime_function_symbol("__csc_internal_program_entry");
+    if !runtime_function_source.contains(&format!("{entry_symbol}(")) {
+        return Err("Top-level program could not be lowered to native runtime code".into());
+    }
+    runtime_source.push_str(&runtime_function_source);
     fs::write(&source_path, &runtime_source)
         .map_err(|e| format!("Could not write native runtime support source: {e}"))?;
     let compiler = "clang";

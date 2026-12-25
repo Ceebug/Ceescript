@@ -9310,11 +9310,18 @@ fn compile_runtime_support(object: &Path, program: &parser::Program) -> Result<(
     let runtime_object = object.with_extension("csc-runtime.o");
     let mut runtime_source = include_str!("runtime.c").to_owned();
     let runtime_program = runtime_program_with_entry(program)?;
-    let runtime_function_source = generate_runtime_function_source(&runtime_program)?;
-    let entry_symbol = runtime_function_symbol("__csc_internal_program_entry");
-    if !runtime_function_source.contains(&format!("{entry_symbol}(")) {
-        return Err("Top-level program could not be lowered to native runtime code".into());
+    let mut runtime_functions = collect_functions(&runtime_program.statements, &HashMap::new())?;
+    infer_runtime_function_kinds(&mut runtime_functions, &runtime_program.statements);
+    let entry_function = runtime_functions
+        .get("__csc_internal_program_entry")
+        .ok_or_else(|| "Native program entry function was not collected".to_string())?;
+    if entry_function.runtime_kind.is_none() {
+        return Err(format!(
+            "Top-level program could not be lowered to native runtime code: {}",
+            runtime_function_rejection_reason(entry_function, &runtime_functions)
+        ));
     }
+    let runtime_function_source = generate_runtime_function_source(&runtime_program)?;
     runtime_source.push_str(&runtime_function_source);
     fs::write(&source_path, &runtime_source)
         .map_err(|e| format!("Could not write native runtime support source: {e}"))?;

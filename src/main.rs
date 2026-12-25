@@ -2429,6 +2429,23 @@ fn evaluate(
             let function = functions.get(name).expect("function checked above").clone();
             if let Some(kind) = function.runtime_kind {
                 if arguments.len() == function.parameters.len() {
+                    let symbol = runtime_function_symbol(name);
+                    if function.runtime_string_parameters {
+                        let mut string_arguments = Vec::with_capacity(arguments.len());
+                        for argument in arguments {
+                            let value = evaluate(argument, variables, constants, functions, file_actions, in_function, return_value)?;
+                            string_arguments.push(match value {
+                                Value::String(value) => StringOperand::Static(value),
+                                Value::RuntimeString(value) => StringOperand::Runtime(value),
+                                _ => return Err(format!("Runtime function '{name}' expects string arguments")),
+                            });
+                        }
+                        return Ok(match kind {
+                            FunctionReturnKind::Boolean => Value::RuntimeBoolean(RuntimeBooleanSource::UserFunctionStringCall { symbol, arguments: string_arguments }),
+                            FunctionReturnKind::String => Value::RuntimeString(RuntimeStringSource::UserFunctionStringCall { symbol, arguments: string_arguments }),
+                            FunctionReturnKind::Number => return Err(format!("Runtime numeric function '{name}' does not accept string arguments")),
+                        });
+                    }
                     let mut runtime_arguments = Vec::with_capacity(arguments.len());
                     for argument in arguments {
                         let value = evaluate(argument, variables, constants, functions, file_actions, in_function, return_value)?;
@@ -2438,7 +2455,6 @@ fn evaluate(
                             _ => return Err(format!("Runtime function '{name}' expects numeric arguments")),
                         });
                     }
-                    let symbol = runtime_function_symbol(name);
                     return Ok(match kind {
                         FunctionReturnKind::Number => Value::RuntimeNumber(RuntimeNumberSource::UserFunctionCall { symbol, arguments: runtime_arguments }),
                         FunctionReturnKind::Boolean => Value::RuntimeBoolean(RuntimeBooleanSource::UserFunctionCall { symbol, arguments: runtime_arguments }),

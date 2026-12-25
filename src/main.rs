@@ -2688,8 +2688,8 @@ fn runtime_function_body_supported(
         parser::Statement::FileRename { source, destination } =>
             printable_string_expression(source, parameters, locals, string_parameters, known)
                 && printable_string_expression(destination, parameters, locals, string_parameters, known),
-        parser::Statement::Assign { name, value: _, constant: _ } =>
-            parameters.contains(name) || locals.contains(name)
+        parser::Statement::Assign { name, value, constant: _ } =>
+            (parameters.contains(name) || locals.contains(name))
                 && if locals.get(name).is_some_and(|local| local.starts_with("@globalstring:") || local.starts_with("@globalarray:")) {
                     expression_supported(value, parameters, locals, string_parameters, known)
                 } else if runtime_parameter_is_string(parameters, string_parameters, name) || runtime_local_is_string(locals, name) {

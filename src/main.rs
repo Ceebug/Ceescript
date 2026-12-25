@@ -6480,6 +6480,7 @@ StreamKind::Stderr => stderr_write_id,
 fn c_runtime_expression(
     expression: &parser::Expression,
     parameters: &HashMap<String, usize>,
+    locals: &HashMap<String, String>,
     functions: &HashMap<String, UserFunction>,
 ) -> Result<String, String> {
     match expression {
@@ -6487,11 +6488,12 @@ fn c_runtime_expression(
         parser::Expression::Boolean(value) => Ok(if *value { "1".into() } else { "0".into() }),
         parser::Expression::Variable(name) => parameters.get(name)
             .map(|index| format!("arg{index}"))
+            .or_else(|| locals.get(name).cloned())
             .ok_or_else(|| format!("Runtime-native function references unsupported variable '{name}'")),
-        parser::Expression::UnaryMinus(value) => Ok(format!("(-{})", c_runtime_expression(value, parameters, functions)?)),
+        parser::Expression::UnaryMinus(value) => Ok(format!("(-{})", c_runtime_expression(value, parameters, locals, functions)?)),
         parser::Expression::Binary { left, op, right } => {
-            let left = c_runtime_expression(left, parameters, functions)?;
-            let right = c_runtime_expression(right, parameters, functions)?;
+            let left = c_runtime_expression(left, parameters, locals, functions)?;
+            let right = c_runtime_expression(right, parameters, locals, functions)?;
             let operator = match op {
                 parser::BinaryOp::Add => "+",
                 parser::BinaryOp::Subtract => "-",
@@ -6515,7 +6517,7 @@ fn c_runtime_expression(
         }
         parser::Expression::Call { name, arguments } => {
             let args = arguments.iter()
-                .map(|argument| c_runtime_expression(argument, parameters, functions))
+                .map(|argument| c_runtime_expression(argument, parameters, locals, functions))
                 .collect::<Result<Vec<_>, _>>()?
                 .join(", ");
             if let Some(function) = functions.get(name) {
@@ -6540,6 +6542,7 @@ fn c_runtime_expression(
 fn c_runtime_statements(
     statements: &[parser::Statement],
     parameters: &HashMap<String, usize>,
+    locals: &HashMap<String, String>,
     functions: &HashMap<String, UserFunction>,
     indent: usize,
 ) -> Result<String, String> {
@@ -6548,23 +6551,50 @@ fn c_runtime_statements(
     for statement in statements {
         match statement {
             parser::Statement::Return(expression) => {
-                output.push_str(&format!("{pad}result = {};\n", c_runtime_expression(expression, parameters, functions)?));
+                output.push_str(&format!("{pad}result = {};\n", c_runtime_expression(expression, parameters, locals, functions)?));
             }
             parser::Statement::Exit(_) => output.push_str(&format!("{pad}return result;\n")),
+            parser::Statement::Assign { name, value, .. }
+            | parser::Statement::PrivateAssign { name, value } => {
+                let target = parameters.get(name).map(|index| format!("arg{index}"))
+                    .or_else(|| locals.get(name).cloned())
+                    .ok_or_else(|| format!("Unsupported runtime-native assignment target '{name}'"))?;
+                output.push_str(&format!("{pad}{target} = {};\n", c_runtime_expression(value, parameters, locals, functions)?));
+            }
+            parser::Statement::Increment { name, amount } => {
+                let target = parameters.get(name).map(|index| format!("arg{index}"))
+                    .or_else(|| locals.get(name).cloned())
+                    .ok_or_else(|| format!("Unsupported runtime-native increment target '{name}'"))?;
+                output.push_str(&format!("{pad}{target} += ({amount:?});\n"));
+            }
+            parser::Statement::CompoundAssign { name, op, value } => {
+                let target = parameters.get(name).map(|index| format!("arg{index}"))
+                    .or_else(|| locals.get(name).cloned())
+                    .ok_or_else(|| format!("Unsupported runtime-native compound assignment target '{name}'"))?;
+                let value = c_runtime_expression(value, parameters, locals, functions)?;
+                match op {
+                    parser::BinaryOp::Add => output.push_str(&format!("{pad}{target} += ({value});\n")),
+                    parser::BinaryOp::Subtract => output.push_str(&format!("{pad}{target} -= ({value});\n")),
+                    parser::BinaryOp::Multiply => output.push_str(&format!("{pad}{target} *= ({value});\n")),
+                    parser::BinaryOp::Divide => output.push_str(&format!("{pad}{target} /= ({value});\n")),
+                    parser::BinaryOp::Remainder => output.push_str(&format!("{pad}{target} = fmod({target}, ({value}));\n")),
+                    _ => return Err("Unsupported runtime-native compound assignment operator".into()),
+                }
+            }
             parser::Statement::If { condition, then_branch, else_branch } => {
-                output.push_str(&format!("{pad}if ({}) {{\n", c_runtime_expression(condition, parameters, functions)?));
-                output.push_str(&c_runtime_statements(then_branch, parameters, functions, indent + 1)?);
+                output.push_str(&format!("{pad}if ({}) {{\n", c_runtime_expression(condition, parameters, locals, functions)?));
+                output.push_str(&c_runtime_statements(then_branch, parameters, locals, functions, indent + 1)?);
                 if else_branch.is_empty() {
                     output.push_str(&format!("{pad}}}\n"));
                 } else {
                     output.push_str(&format!("{pad}}} else {{\n"));
-                    output.push_str(&c_runtime_statements(else_branch, parameters, functions, indent + 1)?);
+                    output.push_str(&c_runtime_statements(else_branch, parameters, locals, functions, indent + 1)?);
                     output.push_str(&format!("{pad}}}\n"));
                 }
             }
             parser::Statement::While { condition, body } => {
                 output.push_str(&format!("{pad}while ({}) {{\n", c_runtime_expression(condition, parameters, functions)?));
-                output.push_str(&c_runtime_statements(body, parameters, functions, indent + 1)?);
+                output.push_str(&c_runtime_statements(body, parameters, locals, functions, indent + 1)?);
                 output.push_str(&format!("{pad}}}\n"));
             }
             parser::Statement::Break => output.push_str(&format!("{pad}break;\n")),
@@ -6606,6 +6636,11 @@ fn generate_runtime_function_source(program: &parser::Program) -> Result<String,
         let parameters = function.parameters.iter().enumerate()
             .map(|(index, parameter)| (parameter.clone(), index))
             .collect::<HashMap<_, _>>();
+        let mut local_names = collect_runtime_private_names(&function.body).into_iter().collect::<Vec<_>>();
+        local_names.sort();
+        let locals = local_names.iter().enumerate()
+            .map(|(index, local)| (local.clone(), format!("local{index}")))
+            .collect::<HashMap<_, _>>();
         let parameter_list = (0..function.parameters.len())
             .map(|index| format!("double arg{index}"))
             .collect::<Vec<_>>()
@@ -6613,7 +6648,10 @@ fn generate_runtime_function_source(program: &parser::Program) -> Result<String,
         let initial = if function.runtime_kind == Some(FunctionReturnKind::Boolean) { "0" } else { "0.0" };
         source.push_str(&format!("{return_type} {}({}) {{\n    {return_type} result = {initial};\n",
             runtime_function_symbol(name), if parameter_list.is_empty() { "void" } else { &parameter_list }));
-        source.push_str(&c_runtime_statements(&function.body, &parameters, &functions, 1)?);
+        for local in locals.values() {
+            source.push_str(&format!("    double {local} = 0.0;\n"));
+        }
+        source.push_str(&c_runtime_statements(&function.body, &parameters, &locals, &functions, 1)?);
         source.push_str("    return result;\n}\n");
     }
     Ok(source)

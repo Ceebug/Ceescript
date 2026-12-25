@@ -448,11 +448,17 @@ struct CompilationSpinner {
 
 impl CompilationSpinner {
     fn start() -> Self {
-        let running = Arc::new(AtomicBool::new(io::stderr().is_terminal()));
-        let worker = if running.load(Ordering::Relaxed) {
+        let terminal = io::stderr().is_terminal();
+        let running = Arc::new(AtomicBool::new(terminal));
+        let worker = if terminal {
             let running = Arc::clone(&running);
+            let spinner = rattles::presets::braille::dots();
+            {
+                let mut stderr = io::stderr().lock();
+                let _ = write!(stderr, "\r{} Compiling...", spinner.current_frame());
+                let _ = stderr.flush();
+            }
             Some(thread::spawn(move || {
-                let spinner = rattles::presets::braille::dots();
                 loop {
                     thread::sleep(Duration::from_millis(80));
                     if !running.load(Ordering::Relaxed) {
@@ -469,6 +475,7 @@ impl CompilationSpinner {
                 let _ = stderr.flush();
             }))
         } else {
+            eprintln!("Compiling...");
             None
         };
 

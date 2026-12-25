@@ -818,12 +818,12 @@ enum RuntimeStringSource {
         variable: String,
         maximum: u32,
     },
-    TcpReceiveDynamic { variable: String, maximum: RuntimeNumberSource },
+    TcpReceiveDynamic { variable: String, maximum: Box<RuntimeNumberSource> },
     UdpReceive {
         variable: String,
         maximum: u32,
     },
-    UdpReceiveDynamic { variable: String, maximum: RuntimeNumberSource },
+    UdpReceiveDynamic { variable: String, maximum: Box<RuntimeNumberSource> },
     SecureRandom(u32),
     SecureRandomFrom(Box<RuntimeStringSource>),
     ArrayBuild(Vec<StringOperand>),
@@ -1352,7 +1352,7 @@ fn infer_function_return_kind(
     string_parameters: bool,
     known: &HashMap<String, FunctionReturnKind>,
 ) -> Option<FunctionReturnKind> {
-    fn infer_expression(expression: &parser::Expression, parameters: &[String], locals: &HashSet<String>, known: &HashMap<String, FunctionReturnKind>) -> Option<FunctionReturnKind> {
+    fn infer_expression(expression: &parser::Expression, parameters: &[String], locals: &HashSet<String>, string_parameters: bool, known: &HashMap<String, FunctionReturnKind>) -> Option<FunctionReturnKind> {
         match expression {
             parser::Expression::Number(_) | parser::Expression::UnaryMinus(_) => Some(FunctionReturnKind::Number),
             parser::Expression::Boolean(_) => Some(FunctionReturnKind::Boolean),
@@ -1373,24 +1373,24 @@ fn infer_function_return_kind(
         }
     }
 
-    fn visit(statements: &[parser::Statement], parameters: &[String], locals: &HashSet<String>, known: &HashMap<String, FunctionReturnKind>, found: &mut Vec<FunctionReturnKind>) {
+    fn visit(statements: &[parser::Statement], parameters: &[String], locals: &HashSet<String>, string_parameters: bool, known: &HashMap<String, FunctionReturnKind>, found: &mut Vec<FunctionReturnKind>) {
         for statement in statements {
             match statement {
                 parser::Statement::Return(expression) => {
-                    if let Some(kind) = infer_expression(expression, parameters, locals, known) { found.push(kind); }
+                    if let Some(kind) = infer_expression(expression, parameters, locals, string_parameters, known) { found.push(kind); }
                 }
                 parser::Statement::If { then_branch, else_branch, .. } => {
-                    visit(then_branch, parameters, locals, known, found);
-                    visit(else_branch, parameters, locals, known, found);
+                    visit(then_branch, parameters, locals, string_parameters, known, found);
+                    visit(else_branch, parameters, locals, string_parameters, known, found);
                 }
-                parser::Statement::While { body, .. } => visit(body, parameters, locals, known, found),
+                parser::Statement::While { body, .. } => visit(body, parameters, locals, string_parameters, known, found),
                 _ => {}
             }
         }
     }
 
     let mut found = Vec::new();
-    visit(statements, parameters, locals, known, &mut found);
+    visit(statements, parameters, locals, string_parameters, known, &mut found);
     let first = *found.first()?;
     found.iter().all(|kind| *kind == first).then_some(first)
 }
@@ -1995,7 +1995,7 @@ fn evaluate(
                         }
                         _ => return Err(format!("{name} argument {} must be a number", index + 1)),
                     };
-                    source
+                    number
                 } else {
                     match value {
                         Value::String(value) => {
@@ -2091,7 +2091,7 @@ fn evaluate(
                 Value::RuntimeNumber(maximum) => maximum,
                 _ => return Err("net.udp.receive maximum must be a number".into()),
             };
-            Ok(Value::RuntimeString(RuntimeStringSource::UdpReceiveDynamic { variable, maximum }))
+            Ok(Value::RuntimeString(RuntimeStringSource::UdpReceiveDynamic { variable, maximum: Box::new(maximum) }))
         }
         Expression::Call { name, arguments } if name == "net.receive" => {
             if arguments.len() != 2 {
@@ -2119,7 +2119,7 @@ fn evaluate(
                 Value::RuntimeNumber(maximum) => maximum,
                 _ => return Err("net.receive maximum must be a number".into()),
             };
-            Ok(Value::RuntimeString(RuntimeStringSource::TcpReceiveDynamic { variable, maximum }))
+            Ok(Value::RuntimeString(RuntimeStringSource::TcpReceiveDynamic { variable, maximum: Box::new(maximum) }))
         }
         Expression::Call { name, arguments } if name == "stdin.read" => {
             if !arguments.is_empty() {

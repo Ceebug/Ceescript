@@ -811,6 +811,7 @@ enum RuntimeStringSource {
     FileRead(Box<RuntimeStringSource>),
     EnvironmentGet(String),
     Argument(u32),
+    ArgumentDynamic(Box<RuntimeNumberSource>),
     StdinRead,
     Variable(String),
     TcpReceive {
@@ -1800,30 +1801,15 @@ fn evaluate(
             if arguments.len() != 1 {
                 return Err("args.get expects exactly one argument".into());
             }
-            let index = match evaluate(
-                &arguments[0],
-                variables,
-                constants,
-                functions,
-                file_actions,
-                in_function,
-                return_value,
-            )? {
-                Value::Number(value)
-                    if value.is_finite()
-                        && value.fract() == 0.0
-                        && value >= 0.0
-                        && value < u32::MAX as f64 =>
-                {
-                    value as u32
+            let index = match evaluate(&arguments[0], variables, constants, functions, file_actions, in_function, return_value)? {
+                Value::Number(value) if value.is_finite() && value.fract() == 0.0 && value >= 0.0 && value < u32::MAX as f64 => {
+                    return Ok(Value::RuntimeString(RuntimeStringSource::Argument(value as u32)));
                 }
-                Value::Number(_) => return Err(
-                    "args.get index must be a non-negative whole number within the 32-bit range"
-                        .into(),
-                ),
+                Value::Number(_) => return Err("args.get index must be a non-negative whole number within the 32-bit range".into()),
+                Value::RuntimeNumber(source) => source,
                 _ => return Err("args.get index must be a number".into()),
             };
-            Ok(Value::RuntimeString(RuntimeStringSource::Argument(index)))
+            Ok(Value::RuntimeString(RuntimeStringSource::ArgumentDynamic(Box::new(index))))
         }
         Expression::Call { name, arguments } if name == "env.get" => {
             if arguments.len() != 1 {

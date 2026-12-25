@@ -1243,7 +1243,7 @@ fn runtime_expression_is_string_for_function(
         parser::Expression::MethodCall { name, .. } =>
             matches!(name.as_str(), "slice" | "tolowercase" | "touppercase" | "pop" | "shift" | "splice"),
         parser::Expression::Call { name, .. } =>
-            matches!(name.as_str(), "input" | "env.get" | "stdin.read" | "numbertostring" | "numbertohexstring" | "random.secure" | "system.info" | "terminal.info" | "cursor.hide" | "cursor.show" | "cls" | "clear" | "warn" | "info" | "listInput" | "file.list" | "getkey")
+            matches!(name.as_str(), "input" | "env.get" | "stdin.read" | "numbertostring" | "numbertohexstring" | "random.secure" | "system.info" | "terminal.info" | "cursor.hide" | "cursor.show" | "cls" | "clear" | "warn" | "info" | "listInput" | "file.list" | "getkey" | "file.watch" | "serial.read" | "serial.write" | "bluetooth.scan" | "bluetooth.pair" | "signal.wait")
                 || known.get(name) == Some(&FunctionReturnKind::String),
         _ => false,
     }
@@ -1828,7 +1828,7 @@ fn infer_function_return_kind(
             parser::Expression::MethodCall { name, .. } if matches!(name.as_str(), "contains" | "includes") => Some(FunctionReturnKind::Boolean),
             parser::Expression::MethodCall { name, .. } if matches!(name.as_str(), "length" | "indexof" | "append" | "prepend" | "push" | "unshift") => Some(FunctionReturnKind::Number),
             parser::Expression::Call { name, .. } if name == "file.isdir" => Some(FunctionReturnKind::Boolean),
-            parser::Expression::Call { name, .. } if matches!(name.as_str(), "input" | "env.get" | "stdin.read" | "numbertostring" | "numbertohexstring" | "random.secure" | "system.info" | "terminal.info" | "cursor.hide" | "cursor.show" | "cls" | "clear" | "warn" | "info" | "listInput" | "file.list" | "getkey") => Some(FunctionReturnKind::String),
+            parser::Expression::Call { name, .. } if matches!(name.as_str(), "input" | "env.get" | "stdin.read" | "numbertostring" | "numbertohexstring" | "random.secure" | "system.info" | "terminal.info" | "cursor.hide" | "cursor.show" | "cls" | "clear" | "warn" | "info" | "listInput" | "file.list" | "getkey" | "file.watch" | "serial.read" | "serial.write" | "bluetooth.scan" | "bluetooth.pair" | "signal.wait") => Some(FunctionReturnKind::String),
             parser::Expression::Call { name, .. } if name == "stringtonumber" || name == "hexstringtonumber" || name == "time.sleep" => Some(FunctionReturnKind::Number),
             parser::Expression::Call { name, .. } => known.get(name).copied().or_else(|| {
                 matches!(name.as_str(), "abs" | "round" | "floor" | "ceil" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "sqrt" | "pow")
@@ -1938,6 +1938,28 @@ fn runtime_function_body_supported(
                 arguments.len() == 1 && printable_string_expression(&arguments[0], parameters, locals, string_parameters, known),
             parser::Expression::Call { name, arguments } if name == "file.list" =>
                 arguments.len() == 1 && printable_string_expression(&arguments[0], parameters, locals, string_parameters, known),
+            parser::Expression::Call { name, arguments } if matches!(name.as_str(), "file.watch" | "bluetooth.pair" | "signal.wait") =>
+                arguments.len() == 1 && printable_string_expression(&arguments[0], parameters, locals, string_parameters, known),
+            parser::Expression::Call { name, arguments } if name == "serial.read" =>
+                arguments.len() == 3 && printable_string_expression(&arguments[0], parameters, locals, string_parameters, known)
+                    && numeric_expression_supported(&arguments[1], parameters, locals, string_parameters, known)
+                    && numeric_expression_supported(&arguments[2], parameters, locals, string_parameters, known),
+            parser::Expression::Call { name, arguments } if name == "serial.write" =>
+                arguments.len() == 3 && printable_string_expression(&arguments[0], parameters, locals, string_parameters, known)
+                    && numeric_expression_supported(&arguments[1], parameters, locals, string_parameters, known)
+                    && printable_string_expression(&arguments[2], parameters, locals, string_parameters, known),
+            parser::Expression::Call { name, arguments } if name == "bluetooth.scan" => arguments.is_empty(),
+            parser::Expression::Call { name, arguments } if matches!(name.as_str(), "file.watch" | "bluetooth.pair" | "signal.wait") =>
+                arguments.len() == 1 && printable_string_expression(&arguments[0], parameters, locals, string_parameters, known),
+            parser::Expression::Call { name, arguments } if name == "serial.read" =>
+                arguments.len() == 3 && printable_string_expression(&arguments[0], parameters, locals, string_parameters, known)
+                    && numeric_expression_supported(&arguments[1], parameters, locals, string_parameters, known)
+                    && numeric_expression_supported(&arguments[2], parameters, locals, string_parameters, known),
+            parser::Expression::Call { name, arguments } if name == "serial.write" =>
+                arguments.len() == 3 && printable_string_expression(&arguments[0], parameters, locals, string_parameters, known)
+                    && numeric_expression_supported(&arguments[1], parameters, locals, string_parameters, known)
+                    && printable_string_expression(&arguments[2], parameters, locals, string_parameters, known),
+            parser::Expression::Call { name, arguments } if name == "bluetooth.scan" => arguments.is_empty(),
             parser::Expression::Call { name, arguments } if name == "getkey" => arguments.is_empty(),
             parser::Expression::Call { name, arguments } if name == "stringtonumber" || name == "hexstringtonumber" =>
                 arguments.len() == 1 && printable_string_expression(&arguments[0], parameters, locals, string_parameters, known),
@@ -7846,6 +7868,35 @@ fn c_runtime_expression(
             } else {
                 Ok(format!("(({left}) {operator} ({right}))"))
             }
+        }
+        parser::Expression::Call { name, arguments } if name == "file.watch" || name == "bluetooth.pair" || name == "signal.wait" => {
+            if arguments.len() != 1 { return Err(format!("{name} expects exactly one string argument")); }
+            let operation = match name.as_str() { "file.watch" => 3, "bluetooth.pair" => 8, "signal.wait" => 7, _ => unreachable!() };
+            let argument = &arguments[0];
+            let value = c_runtime_expression(argument, parameters, locals, string_parameters, functions)?;
+            if c_runtime_expression_is_owned_string(argument, parameters, locals, string_parameters, functions) {
+                Ok(format!("cs_native_call_owned1({operation}, {value})"))
+            } else {
+                Ok(format!("cs_native_call_owned1({operation}, cs_duplicate_text({value}))"))
+            }
+        }
+        parser::Expression::Call { name, arguments } if name == "bluetooth.scan" => {
+            if !arguments.is_empty() { return Err("bluetooth.scan expects no arguments".into()); }
+            Ok("cs_native_call(6, \"\", \"\", \"\")".into())
+        }
+        parser::Expression::Call { name, arguments } if name == "serial.read" || name == "serial.write" => {
+            if arguments.len() != 3 { return Err(format!("{name} expects exactly three arguments")); }
+            let path = c_runtime_expression(&arguments[0], parameters, locals, string_parameters, functions)?;
+            let path = if c_runtime_expression_is_owned_string(&arguments[0], parameters, locals, string_parameters, functions) { path } else { format!("cs_duplicate_text({path})") };
+            let baud = format!("cs_number_to_string({})", c_runtime_expression(&arguments[1], parameters, locals, string_parameters, functions)?);
+            let third = if name == "serial.read" {
+                format!("cs_number_to_string({})", c_runtime_expression(&arguments[2], parameters, locals, string_parameters, functions)?)
+            } else {
+                let value = c_runtime_expression(&arguments[2], parameters, locals, string_parameters, functions)?;
+                if c_runtime_expression_is_owned_string(&arguments[2], parameters, locals, string_parameters, functions) { value } else { format!("cs_duplicate_text({value})") }
+            };
+            let operation = if name == "serial.read" { 4 } else { 5 };
+            Ok(format!("cs_native_call_owned3({operation}, {path}, {baud}, {third})"))
         }
         parser::Expression::Call { name, arguments } if name == "getkey" => {
             if !arguments.is_empty() { return Err("getKey expects no arguments".into()); }

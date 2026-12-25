@@ -6829,7 +6829,10 @@ fn c_runtime_expression(
         }
         parser::Expression::Call { name, arguments } => {
             let args = arguments.iter()
-                .map(|argument| c_runtime_expression(argument, parameters, locals, string_parameters, functions))
+                .map(|argument| match argument {
+                    parser::Expression::String(value) => Ok(format!("{value:?}")),
+                    _ => c_runtime_expression(argument, parameters, locals, string_parameters, functions),
+                })
                 .collect::<Result<Vec<_>, _>>()?
                 .join(", ");
             if let Some(function) = functions.get(name) {

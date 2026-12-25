@@ -1270,7 +1270,7 @@ fn infer_runtime_string_parameters(
             }
             parser::Expression::Call { name, arguments } if matches!(name.as_str(),
                 "abs" | "round" | "floor" | "ceil" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "sqrt" | "pow"
-                | "numbertostring" | "numbertohexstring" | "time.sleep"
+                | "numbertostring" | "numbertohexstring" | "time.sleep" | "random.secure"
             ) => {
                 for argument in arguments {
                     mark_non_string(argument, parameters, others);
@@ -1590,7 +1590,7 @@ fn infer_function_return_kind(
                 _ => Some(FunctionReturnKind::Number),
             },
             parser::Expression::Call { name, .. } if name == "file.isdir" => Some(FunctionReturnKind::Boolean),
-            parser::Expression::Call { name, .. } if matches!(name.as_str(), "input" | "env.get" | "stdin.read" | "numbertostring" | "numbertohexstring" | "system.info" | "terminal.info" | "cursor.hide" | "cursor.show" | "cls" | "clear" | "warn" | "info") => Some(FunctionReturnKind::String),
+            parser::Expression::Call { name, .. } if matches!(name.as_str(), "input" | "env.get" | "stdin.read" | "numbertostring" | "numbertohexstring" | "random.secure" | "system.info" | "terminal.info" | "cursor.hide" | "cursor.show" | "cls" | "clear" | "warn" | "info" | "random.secure") => Some(FunctionReturnKind::String),
             parser::Expression::Call { name, .. } if name == "stringtonumber" || name == "hexstringtonumber" || name == "time.sleep" => Some(FunctionReturnKind::Number),
             parser::Expression::Call { name, .. } => known.get(name).copied().or_else(|| {
                 matches!(name.as_str(), "abs" | "round" | "floor" | "ceil" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "sqrt" | "pow")
@@ -1644,7 +1644,7 @@ fn runtime_function_body_supported(
     fn contains_string_expression(expression: &parser::Expression, known: &HashMap<String, FunctionReturnKind>) -> bool {
         match expression {
             parser::Expression::String(_) | parser::Expression::FileRead(_) => true,
-            parser::Expression::Call { name, .. } => matches!(name.as_str(), "input" | "env.get" | "stdin.read" | "numbertostring" | "numbertohexstring" | "system.info" | "terminal.info" | "cursor.hide" | "cursor.show" | "cls" | "clear" | "warn" | "info")
+            parser::Expression::Call { name, .. } => matches!(name.as_str(), "input" | "env.get" | "stdin.read" | "numbertostring" | "numbertohexstring" | "random.secure" | "system.info" | "terminal.info" | "cursor.hide" | "cursor.show" | "cls" | "clear" | "warn" | "info" | "random.secure")
                 || known.get(name) == Some(&FunctionReturnKind::String),
             parser::Expression::Binary { left, right, .. } => contains_string_expression(left, known) || contains_string_expression(right, known),
             parser::Expression::UnaryMinus(value) => contains_string_expression(value, known),
@@ -1683,7 +1683,7 @@ fn runtime_function_body_supported(
             parser::Expression::Call { name, arguments } if name == "time.sleep" =>
                 arguments.len() == 1 && numeric_expression_supported(&arguments[0], parameters, locals, string_parameters, known),
             parser::Expression::Call { name, arguments } if matches!(name.as_str(), "stdin.read" | "system.info" | "terminal.info" | "cursor.hide" | "cursor.show" | "cls" | "clear") => arguments.is_empty(),
-            parser::Expression::Call { name, arguments } if name == "numbertostring" || name == "numbertohexstring" =>
+            parser::Expression::Call { name, arguments } if name == "numbertostring" || name == "numbertohexstring" || name == "random.secure" =>
                 arguments.len() == 1 && numeric_expression_supported(&arguments[0], parameters, locals, string_parameters, known),
             parser::Expression::Call { name, arguments } => known.get(name) == Some(&FunctionReturnKind::String)
                 && arguments.iter().all(|argument| expression_supported(argument, parameters, locals, string_parameters, known)),
@@ -1716,7 +1716,7 @@ fn runtime_function_body_supported(
             parser::Expression::Call { name, arguments } if name == "file.isdir" || name == "input" || name == "env.get" || name == "warn" || name == "info" =>
                 arguments.len() == 1 && printable_string_expression(&arguments[0], parameters, locals, string_parameters, known),
             parser::Expression::Call { name, arguments } if matches!(name.as_str(), "stdin.read" | "system.info" | "terminal.info" | "cursor.hide" | "cursor.show" | "cls" | "clear") => arguments.is_empty(),
-            parser::Expression::Call { name, arguments } if name == "numbertostring" || name == "numbertohexstring" =>
+            parser::Expression::Call { name, arguments } if name == "numbertostring" || name == "numbertohexstring" || name == "random.secure" =>
                 arguments.len() == 1 && numeric_expression_supported(&arguments[0], parameters, locals, string_parameters, known),
             parser::Expression::Call { name, arguments } => {
                 (known.get(name).is_some_and(|kind| *kind != FunctionReturnKind::String) || (!known.contains_key(name) && matches!(name.as_str(), "abs" | "round" | "floor" | "ceil" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "sqrt" | "pow")))
@@ -1762,7 +1762,7 @@ fn runtime_function_body_supported(
                 && runtime_function_body_supported(body, parameters, locals, string_parameters, known),
         parser::Statement::Expression(parser::Expression::Call { name, arguments }) =>
             (known.contains_key(name) || matches!(name.as_str(),
-                "file.isdir" | "input" | "env.get" | "stdin.read" | "system.info" | "terminal.info"
+                "file.isdir" | "input" | "env.get" | "stdin.read" | "random.secure" | "system.info" | "terminal.info"
                 | "cursor.hide" | "cursor.show" | "cls" | "clear" | "warn" | "info"
                 | "numbertostring" | "numbertohexstring" | "stringtonumber" | "hexstringtonumber" | "time.sleep"
             )) && arguments.iter().all(|argument| expression_supported(argument, parameters, locals, string_parameters, known)),
@@ -6992,6 +6992,11 @@ fn c_runtime_expression(
                 _ => unreachable!(),
             };
             Ok(format!("cs_native_call({operation}, \"\", \"\", \"\")"))
+        }
+        parser::Expression::Call { name, arguments } if name == "random.secure" => {
+            if arguments.len() != 1 { return Err("random.secure expects exactly one numeric byte count".into()); }
+            let count = c_runtime_expression(&arguments[0], parameters, locals, string_parameters, functions)?;
+            Ok(format!("cs_random_secure_checked({count})"))
         }
         parser::Expression::Call { name, arguments } if name == "stdin.read" => {
             if !arguments.is_empty() { return Err("stdin.read expects no arguments".into()); }

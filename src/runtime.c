@@ -878,6 +878,19 @@ static char *cs_duplicate_text(const char *text) {
     return copy;
 }
 
+char *cs_string_concat(const char *left, const char *right) {
+    if (left == NULL || right == NULL) return NULL;
+    size_t left_length = strlen(left);
+    size_t right_length = strlen(right);
+    if (left_length > SIZE_MAX - right_length - 1) return NULL;
+    size_t total = left_length + right_length + 1;
+    char *result = (char *)malloc(total);
+    if (result == NULL) return NULL;
+    memcpy(result, left, left_length);
+    memcpy(result + left_length, right, right_length + 1);
+    return result;
+}
+
 #ifndef _WIN32
 static speed_t cs_serial_speed(unsigned int baud) {
     switch (baud) {

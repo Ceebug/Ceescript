@@ -1241,7 +1241,7 @@ fn runtime_expression_is_string_for_function(
             runtime_expression_is_string_for_function(left, parameters, parameter_types, string_locals, known)
                 && runtime_expression_is_string_for_function(right, parameters, parameter_types, string_locals, known),
         parser::Expression::MethodCall { name, .. } =>
-            matches!(name.as_str(), "slice" | "tolowercase" | "touppercase" | "append" | "prepend" | "push" | "unshift" | "pop" | "shift"),
+            matches!(name.as_str(), "slice" | "tolowercase" | "touppercase" | "append" | "prepend" | "push" | "unshift" | "pop" | "shift" | "splice"),
         parser::Expression::Call { name, .. } =>
             matches!(name.as_str(), "input" | "env.get" | "stdin.read" | "numbertostring" | "numbertohexstring" | "random.secure" | "system.info" | "terminal.info" | "cursor.hide" | "cursor.show" | "cls" | "clear" | "warn" | "info" | "listInput")
                 || known.get(name) == Some(&FunctionReturnKind::String),
@@ -1315,7 +1315,7 @@ fn collect_runtime_array_private_names(
                     let is_array = match value {
                         parser::Expression::Array(_) => true,
                         parser::Expression::Variable(variable) => arrays.contains(variable),
-                        parser::Expression::MethodCall { receiver, name, .. } if matches!(name.as_str(), "slice" | "append" | "prepend" | "push" | "unshift") => {
+                        parser::Expression::MethodCall { receiver, name, .. } if matches!(name.as_str(), "slice" | "append" | "prepend" | "push" | "unshift" | "splice") => {
                             if let parser::Expression::Variable(variable) = &**receiver { arrays.contains(variable) } else { matches!(&**receiver, parser::Expression::Array(_)) }
                         }
                         _ => false,
@@ -1823,7 +1823,7 @@ fn infer_function_return_kind(
                     Some(FunctionReturnKind::String),
                 _ => Some(FunctionReturnKind::Number),
             },
-            parser::Expression::MethodCall { name, .. } if matches!(name.as_str(), "slice" | "tolowercase" | "touppercase" | "append" | "prepend" | "push" | "unshift" | "pop" | "shift") => Some(FunctionReturnKind::String),
+            parser::Expression::MethodCall { name, .. } if matches!(name.as_str(), "slice" | "tolowercase" | "touppercase" | "append" | "prepend" | "push" | "unshift" | "pop" | "shift" | "splice") => Some(FunctionReturnKind::String),
             parser::Expression::MethodCall { name, .. } if matches!(name.as_str(), "contains" | "includes") => Some(FunctionReturnKind::Boolean),
             parser::Expression::MethodCall { name, .. } if matches!(name.as_str(), "length" | "indexof") => Some(FunctionReturnKind::Number),
             parser::Expression::Call { name, .. } if name == "file.isdir" => Some(FunctionReturnKind::Boolean),
@@ -2006,6 +2006,11 @@ fn runtime_function_body_supported(
                 !arguments.is_empty()
                     && printable_string_expression(receiver, parameters, locals, string_parameters, known)
                     && arguments.iter().all(|argument| expression_supported(argument, parameters, locals, string_parameters, known)),
+            parser::Expression::MethodCall { receiver, name, arguments } if name == "splice" =>
+                arguments.len() >= 2 && printable_string_expression(receiver, parameters, locals, string_parameters, known)
+                    && numeric_expression_supported(&arguments[0], parameters, locals, string_parameters, known)
+                    && numeric_expression_supported(&arguments[1], parameters, locals, string_parameters, known)
+                    && arguments[2..].iter().all(|argument| expression_supported(argument, parameters, locals, string_parameters, known)),
             parser::Expression::MethodCall { receiver, name, arguments } if matches!(name.as_str(), "pop" | "shift") =>
                 arguments.is_empty() && printable_string_expression(receiver, parameters, locals, string_parameters, known),            parser::Expression::MethodCall { receiver, name, arguments } if name == "length" =>
                 arguments.is_empty()
@@ -7423,7 +7428,7 @@ fn c_runtime_expression_is_array(
     match expression {
         parser::Expression::Array(_) => true,
         parser::Expression::Variable(name) => locals.get(name).is_some_and(|local| local.starts_with("@array:")),
-        parser::Expression::MethodCall { receiver, name, .. } if matches!(name.as_str(), "slice" | "append" | "prepend") => c_runtime_expression_is_array(receiver, locals),
+        parser::Expression::MethodCall { receiver, name, .. } if matches!(name.as_str(), "slice" | "append" | "prepend" | "push" | "unshift" | "splice") => c_runtime_expression_is_array(receiver, locals),
         _ => false,
     }
 }
@@ -7664,6 +7669,32 @@ fn c_runtime_expression(
                     let receiver_value = if receiver_owned { receiver_value } else { format!("cs_duplicate_text({receiver_value})") };
                     let helper = if matches!(name.as_str(), "append" | "push") { "cs_array_append_owned" } else { "cs_array_prepend_owned" };
                     Ok(format!("{helper}({receiver_value}, (char *[]){{{}}}, {})", items.join(", "), items.len()))
+                }
+                "splice" if arguments.len() >= 2 => {
+                    let parser::Expression::Variable(variable) = receiver.as_ref() else {
+                        return Err("Runtime-native array splice requires a mutable local array receiver".into());
+                    };
+                    let Some(local) = locals.get(variable).filter(|local| local.starts_with("@array:")) else {
+                        return Err("Runtime-native array splice requires a mutable local array receiver".into());
+                    };
+                    let target = local.strip_prefix("@array:").unwrap();
+                    let start = c_runtime_expression(&arguments[0], parameters, locals, string_parameters, functions)?;
+                    let remove_count = c_runtime_expression(&arguments[1], parameters, locals, string_parameters, functions)?;
+                    let items = arguments[2..].iter().map(|argument| {
+                        if matches!(argument, parser::Expression::Null) {
+                            return Ok("cs_duplicate_text(\\"null\\")".to_owned());
+                        }
+                        let value = c_runtime_expression(argument, parameters, locals, string_parameters, functions)?;
+                        if c_runtime_expression_is_boolean(argument, functions) {
+                            Ok(format!("cs_boolean_to_string({value})"))
+                        } else if c_runtime_expression_is_string(argument, parameters, locals, string_parameters, functions) {
+                            if c_runtime_expression_is_owned_string(argument, parameters, locals, string_parameters, functions) { Ok(value) }
+                            else { Ok(format!("cs_duplicate_text({value})")) }
+                        } else {
+                            Ok(format!("cs_number_to_string({value})"))
+                        }
+                    }).collect::<Result<Vec<_>, String>>()?;
+                    Ok(format!("cs_array_splice_owned_ref(&{target}, {start}, {remove_count}, (char *[]){{{}}}, {})", items.join(", "), items.len()))
                 }
                 "pop" | "shift" if arguments.is_empty() => {
                     let parser::Expression::Variable(variable) = receiver.as_ref() else {

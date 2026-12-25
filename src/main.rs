@@ -1213,7 +1213,8 @@ fn infer_runtime_function_kinds(functions: &mut HashMap<String, UserFunction>) {
         for (name, function) in functions.iter() {
             let locals = collect_runtime_private_names(&function.body);
             let shadows_parameter = locals.iter().any(|local| function.parameters.contains(local));
-            if inferred.contains_key(name) && (shadows_parameter || !runtime_function_body_supported(&function.body, &function.parameters, &locals, &inferred)) {
+            let unsupported_string_parameters = function.runtime_kind == Some(FunctionReturnKind::String) && !function.parameters.is_empty();
+            if inferred.contains_key(name) && (shadows_parameter || unsupported_string_parameters || !runtime_function_body_supported(&function.body, &function.parameters, &locals, &inferred)) {
                 rejected.push(name.clone());
             }
         }
@@ -6627,6 +6628,7 @@ fn generate_runtime_function_source(program: &parser::Program) -> Result<String,
         let return_type = match function.runtime_kind.unwrap() {
             FunctionReturnKind::Number => "double",
             FunctionReturnKind::Boolean => "int32_t",
+            FunctionReturnKind::String => "char *",
         };
         let parameters = (0..function.parameters.len())
             .map(|index| format!("double arg{index}"))
@@ -6652,7 +6654,7 @@ fn generate_runtime_function_source(program: &parser::Program) -> Result<String,
             .map(|index| format!("double arg{index}"))
             .collect::<Vec<_>>()
             .join(", ");
-        let initial = if function.runtime_kind == Some(FunctionReturnKind::Boolean) { "0" } else { "0.0" };
+        let initial = match function.runtime_kind.unwrap() { FunctionReturnKind::Boolean => "0", FunctionReturnKind::Number => "0.0", FunctionReturnKind::String => "NULL" };
         source.push_str(&format!("{return_type} {}({}) {{\n    {return_type} result = {initial};\n",
             runtime_function_symbol(name), if parameter_list.is_empty() { "void" } else { &parameter_list }));
         for local in locals.values() {

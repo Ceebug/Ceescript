@@ -1889,7 +1889,7 @@ fn runtime_function_body_supported(
 
     fn expression_supported(expression: &parser::Expression, parameters: &[String], locals: &HashSet<String>, string_parameters: &[bool], known: &HashMap<String, FunctionReturnKind>) -> bool {
         match expression {
-            parser::Expression::Number(_) | parser::Expression::Boolean(_) => true,
+            parser::Expression::Number(_) | parser::Expression::Boolean(_) | parser::Expression::Null => true,
             parser::Expression::String(value) => value.is_ascii() && !value.chars().any(|character| character.is_ascii_control()),
             parser::Expression::Array(items) => items.iter().all(|item| expression_supported(item, parameters, locals, string_parameters, known)),
             parser::Expression::Index(receiver, index) => printable_string_expression(receiver, parameters, locals, string_parameters, known)
@@ -2990,8 +2990,17 @@ fn evaluate(
                     });
                 }
             }
+            let detail = functions.get(name).map(|function| {
+                if !function.runtime_parameters_known {
+                    "parameter types are ambiguous or could not be inferred".to_owned()
+                } else if function.runtime_kind.is_none() {
+                    "the return type or at least one body operation is not yet supported by native lowering".to_owned()
+                } else {
+                    format!("expected {} argument(s), received {}", function.parameters.len(), arguments.len())
+                }
+            }).unwrap_or_else(|| "the function declaration was not registered".to_owned());
             return Err(format!(
-                "Function '{name}' cannot be lowered to runtime with this signature or argument count; compilation will not execute function bodies"
+                "Function '{name}' cannot be lowered to runtime: {detail}; compilation will not execute function bodies"
             ));
         }
         Expression::Call { name, arguments } => Err(format!(

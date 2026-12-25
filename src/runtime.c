@@ -1565,6 +1565,16 @@ char *cs_array_remove(const char *encoded, int32_t from_start, char **updated) {
     return removed;
 }
 
+double cs_array_insert_owned_ref(char **encoded, char **items, size_t count, int32_t prepend) {
+    if (encoded == NULL || *encoded == NULL) return NAN;
+    char *updated = cs_array_insert(*encoded, (const char *const *)items, count, prepend);
+    if (items != NULL) for (size_t index = 0; index < count; index++) free(items[index]);
+    if (updated == NULL) return NAN;
+    free(*encoded);
+    *encoded = updated;
+    return (double)cs_array_length(*encoded);
+}
+
 char *cs_array_remove_owned_ref(char **encoded, int32_t from_start) {
     if (encoded == NULL || *encoded == NULL) return NULL;
     char *updated = NULL;

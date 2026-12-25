@@ -1811,21 +1811,27 @@ fn infer_callsite_parameter_types(
             parser::Expression::Property { .. } => Some(false),
             parser::Expression::MethodCall { name, .. } if matches!(name.as_str(), "slice" | "tolowercase" | "touppercase") => Some(true),
             parser::Expression::MethodCall { name, .. } if matches!(name.as_str(), "length" | "indexof") => Some(false),
-            parser::Expression::Call { name, .. } => functions.get(name)
-                .and_then(|function| function.runtime_kind)
-                .and_then(|kind| match kind {
-                    FunctionReturnKind::String => Some(true),
-                    FunctionReturnKind::Number => Some(false),
-                    FunctionReturnKind::Boolean => None,
-                })
-                .or_else(|| matches!(name.as_str(),
-                    "abs" | "round" | "floor" | "ceil" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "sqrt" | "pow" | "stringtonumber" | "hexstringtonumber" | "time.sleep" | "process.start" | "process.wait" | "process.kill" | "net.tcp.connect" | "net.udp.open" | "net.send" | "net.close" | "net.udp.send"
-                ).then_some(false))
-                .or_else(|| matches!(name.as_str(),
-                    "input" | "numbertohexstring" | "numbertostring" | "rpls" | "replacescreen" | "rplacescreen"
-                    | "system.info" | "terminal.info" | "random.secure" | "stdin.read" | "args.get" | "env.get"
-                    | "net.receive" | "net.udp.receive" | "cursor.hide" | "cursor.show"
-                ).then_some(true)),
+            parser::Expression::Call { name, arguments } => {
+                if let Some(method) = runtime_dotted_method_expression(name, arguments) {
+                    expression_type(&method, functions, variables)
+                } else {
+                    functions.get(name)
+                        .and_then(|function| function.runtime_kind)
+                        .and_then(|kind| match kind {
+                            FunctionReturnKind::String => Some(true),
+                            FunctionReturnKind::Number => Some(false),
+                            FunctionReturnKind::Boolean => None,
+                        })
+                        .or_else(|| matches!(name.as_str(),
+                            "abs" | "round" | "floor" | "ceil" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "sqrt" | "pow" | "stringtonumber" | "hexstringtonumber" | "time.sleep" | "process.start" | "process.wait" | "process.kill" | "net.tcp.connect" | "net.udp.open" | "net.send" | "net.close" | "net.udp.send"
+                        ).then_some(false))
+                        .or_else(|| matches!(name.as_str(),
+                            "input" | "numbertohexstring" | "numbertostring" | "rpls" | "replacescreen" | "rplacescreen"
+                            | "system.info" | "terminal.info" | "random.secure" | "stdin.read" | "args.get" | "env.get"
+                            | "net.receive" | "net.udp.receive" | "cursor.hide" | "cursor.show"
+                        ).then_some(true))
+                }
+            },
             _ => None,
         }
     }

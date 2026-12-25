@@ -8,6 +8,7 @@ on:
       - "src/**"
       - "Cargo.toml"
       - "Cargo.lock"
+      - "tests/fixtures/**"
       - ".github/workflows/runtime-debug-temp.yml"
   workflow_dispatch:
 
@@ -27,5 +28,7 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           key: runtime-diagnostics-linux-x86_64
-      - name: Check compiler without running tests
-        run: cargo check --bin csc
+      - name: Build compiler without running tests
+        run: cargo build --bin csc
+      - name: Compile runtime conversion fixture
+        run: ./target/debug/csc tests/fixtures/runtime_conversion.ces -o "$RUNNER_TEMP/runtime-conversion-fixture"

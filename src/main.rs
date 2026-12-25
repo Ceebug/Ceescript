@@ -956,7 +956,7 @@ enum RuntimeBooleanSource {
     Comparison(RuntimeComparison),
     NumberComparison { left: RuntimeNumberOperand, operator: parser::BinaryOp, right: RuntimeNumberOperand },
     ArrayIncludes { source: Box<RuntimeStringSource>, value: StringOperand },
-    FileIsDir(String),
+    FileIsDir(RuntimeStringSource),
     Variable(String),
 }
 
@@ -1343,7 +1343,8 @@ fn evaluate(
         Expression::Call { name, arguments } if name == "file.isdir" => {
             if arguments.len() != 1 { return Err("file.isDir expects exactly one path".into()); }
             let path = match evaluate(&arguments[0], variables, constants, functions, file_actions, in_function, return_value)? {
-                Value::String(path) => path,
+                Value::String(path) => RuntimeStringSource::Literal(path),
+                Value::RuntimeString(path) => path,
                 _ => return Err("file.isDir path must be a string".into()),
             };
             Ok(Value::RuntimeBoolean(RuntimeBooleanSource::FileIsDir(path)))
@@ -4380,9 +4381,10 @@ fn emit_runtime_boolean(
             let result=builder.inst_results(call)[0]; let zero=builder.ins().iconst(types::I32,0); Ok(builder.ins().icmp(IntCC::NotEqual,result,zero))
         }
         RuntimeBooleanSource::FileIsDir(path) => {
-            let path=declare_runtime_string(module,builder,pointer_type,"is_dir",index,path)?;
+            let (path, should_free) = emit_runtime_string_source(path, index, module, builder, pointer_type, long_type, imports, argc, argv, runtime_strings, runtime_numbers, network_handles)?;
             let mut signature=module.make_signature(); signature.params.push(AbiParam::new(pointer_type)); signature.returns.push(AbiParam::new(types::I32));
             let function=module.declare_function("cs_file_is_dir",Linkage::Import,&signature).map_err(|e|e.to_string())?; let fr=module.declare_func_in_func(function,builder.func); let call=builder.ins().call(fr,&[path]);
+            if should_free { let free_signature={let mut signature=module.make_signature();signature.params.push(AbiParam::new(pointer_type));signature};let free=module.declare_function("free",Linkage::Import,&free_signature).map_err(|e|e.to_string())?;let free_ref=module.declare_func_in_func(free,builder.func);builder.ins().call(free_ref,&[path]);}
             let result=builder.inst_results(call)[0]; let zero=builder.ins().iconst(types::I32,0); Ok(builder.ins().icmp(IntCC::NotEqual,result,zero))
         }
         RuntimeBooleanSource::Variable(name) => runtime_booleans.get(name)

@@ -2096,6 +2096,11 @@ fn infer_runtime_function_kinds(functions: &mut HashMap<String, UserFunction>, s
         for name in &known_arrays {
             snapshot.entry(name.clone()).or_insert(FunctionReturnKind::String);
         }
+        for function in functions.values() {
+            for (global, kind) in &function.runtime_global_types {
+                snapshot.entry(global.clone()).or_insert(*kind);
+            }
+        }
         let mut changed = false;
         for (name, function) in functions.iter() {
             if inferred.contains_key(name) { continue; }
@@ -2201,9 +2206,12 @@ fn runtime_function_rejection_reason(
     if !function.runtime_parameters_known {
         return "parameter types are ambiguous or could not be inferred".into();
     }
-    let known = functions.iter()
+    let mut known = functions.iter()
         .filter_map(|(name, function)| function.runtime_kind.map(|kind| (name.clone(), kind)))
         .collect::<HashMap<_, _>>();
+    for (global, kind) in &function.runtime_global_types {
+        known.entry(global.clone()).or_insert(*kind);
+    }
     let array_returns = functions.iter()
         .filter_map(|(name, function)| function.runtime_array_return.then_some(name.clone()))
         .collect::<HashSet<_>>();
@@ -2301,6 +2309,7 @@ fn runtime_function_body_supported(
     fn expression_returns_boolean(expression: &parser::Expression, known: &HashMap<String, FunctionReturnKind>) -> bool {
         match expression {
             parser::Expression::Boolean(_) => true,
+            parser::Expression::Variable(name) => known.get(name) == Some(&FunctionReturnKind::Boolean),
             parser::Expression::Binary { op, .. } => matches!(op,
                 parser::BinaryOp::Equal | parser::BinaryOp::NotEqual | parser::BinaryOp::Greater
                 | parser::BinaryOp::Less | parser::BinaryOp::GreaterEqual | parser::BinaryOp::LessEqual
@@ -2314,6 +2323,7 @@ fn runtime_function_body_supported(
     fn contains_string_expression(expression: &parser::Expression, known: &HashMap<String, FunctionReturnKind>) -> bool {
         match expression {
             parser::Expression::String(_) | parser::Expression::FileRead(_) | parser::Expression::Array(_) | parser::Expression::Index(_, _) => true,
+            parser::Expression::Variable(name) => known.get(name) == Some(&FunctionReturnKind::String),
             parser::Expression::Call { name, .. } => matches!(name.as_str(), "input" | "env.get" | "env.set" | "env.remove" | "stdin.read" | "numbertostring" | "numbertohexstring" | "random.secure" | "system.info" | "terminal.info" | "cursor.hide" | "cursor.show" | "cls" | "clear" | "warn" | "info" | "file.list" | "getkey" | "file.watch" | "serial.read" | "serial.write" | "bluetooth.scan" | "bluetooth.pair" | "signal.wait")
                 || known.get(name) == Some(&FunctionReturnKind::String),
             parser::Expression::Binary { left, right, .. } => contains_string_expression(left, known) || contains_string_expression(right, known),
@@ -3931,6 +3941,14 @@ fn store_runtime_value(
         Value::RuntimeArray(source) => {
             file_actions.push(CompiledAction::LoadRuntimeString { name: name.to_owned(), source, global });
             Ok(Value::RuntimeArray(RuntimeStringSource::Variable(name.to_owned())))
+        }
+        Value::Null if global => {
+            file_actions.push(CompiledAction::LoadRuntimeString {
+                name: name.to_owned(),
+                source: RuntimeStringSource::Literal("null".into()),
+                global: true,
+            });
+            Ok(Value::RuntimeString(RuntimeStringSource::Variable(name.to_owned())))
         }
         Value::Null => Ok(Value::Null),
         Value::ProcessHandle(_) | Value::NetworkHandle(_) => {
@@ -8794,9 +8812,14 @@ fn generate_runtime_function_source(program: &parser::Program) -> Result<String,
         .collect::<Vec<_>>();
     if eligible.is_empty() { return Ok(String::new()); }
 
-    let known = functions.iter()
+    let mut known = functions.iter()
         .filter_map(|(name, function)| function.runtime_kind.map(|kind| (name.clone(), kind)))
         .collect::<HashMap<_, _>>();
+    for function in functions.values() {
+        for (global, kind) in &function.runtime_global_types {
+            known.entry(global.clone()).or_insert(*kind);
+        }
+    }
     let mut source = String::from("\n/* Runtime-native user functions. */\n");
     for (name, function) in &eligible {
         let return_type = match function.runtime_kind.unwrap() {

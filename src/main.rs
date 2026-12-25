@@ -2151,7 +2151,7 @@ fn infer_runtime_function_kinds(functions: &mut HashMap<String, UserFunction>, s
         function.runtime_array_return = known_arrays.contains(name);
     }
 
-    let mut inferred = HashMap::<String, FunctionReturnKind>::new();
+    let mut inferred = global_types.clone();
     for _ in 0..functions.len().max(1) {
         let mut snapshot = inferred.clone();
         for name in &known_arrays {

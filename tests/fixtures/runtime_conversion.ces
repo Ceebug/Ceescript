@@ -144,6 +144,8 @@ print runtimeArray.includes(42);
 print runtimeArray.indexof(true);
 slicedArray = runtimeArray.slice(1, 3);
 print slicedArray.length;
+tailArray = runtimeArray.slice(1);
+print tailArray.length;
 runtimeIndex = stringToNumber(args.get(15));
 print runtimeArray[runtimeIndex];
 runtimeArray.push(args.get(16));

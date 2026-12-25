@@ -1,3 +1,8 @@
+recursiveResult = recursiveAlias2(stringToNumber(args.get(0)));
+print recursiveResult;
+parityResult = evenNumber(stringToNumber(args.get(1)));
+print parityResult;
+
 fn recursiveCount n {
     if n <= 0 {
         return 0;
@@ -25,7 +30,6 @@ fn oddNumber n {
     exit;
 }
 
-recursiveResult = recursiveCount(stringToNumber(args.get(0)));
-print recursiveResult;
-parityResult = evenNumber(stringToNumber(args.get(1)));
-print parityResult;
+fn alias recursiveAlias = recursiveCount;
+fn alias recursiveAlias2 = recursiveAlias;
+

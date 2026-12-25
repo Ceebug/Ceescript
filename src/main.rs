@@ -1410,7 +1410,7 @@ fn collect_runtime_array_private_names(
     known_arrays: &HashSet<String>,
 ) -> HashSet<String> {
     let private_names = collect_runtime_private_names(statements);
-    let mut arrays = HashSet::new();
+    let mut arrays = known_arrays.clone();
     fn visit(
         statements: &[parser::Statement],
         private_names: &HashSet<String>,
@@ -1967,7 +1967,7 @@ fn infer_function_array_return(
             parser::Expression::Variable(name) => {
                 runtime_parameter_is_string(parameters, array_parameters, name)
                     && parameters.iter().position(|parameter| parameter == name).is_some_and(|index| array_parameters.get(index).copied().unwrap_or(false))
-                    || locals.contains(&format!("@array:{name}"))
+                    || runtime_local_is_array(locals, name)
             }
             parser::Expression::Call { name, .. } => matches!(name.as_str(), "file.list" | "getkey") || known_arrays.contains(name),
             parser::Expression::MethodCall { receiver, name, .. } if matches!(name.as_str(), "slice" | "splice") =>
@@ -1999,6 +1999,7 @@ fn infer_function_array_return(
     }
     let locals = collect_runtime_private_names(&function.body);
     let mut typed_locals = locals.clone();
+    add_runtime_global_locals(&mut typed_locals, &function.runtime_global_types, &function.runtime_global_arrays);
     for local in collect_runtime_array_private_names(&function.body, &function.parameters, &function.runtime_string_parameters, &HashMap::new(), known_arrays) {
         typed_locals.insert(format!("@array:{local}"));
     }

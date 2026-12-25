@@ -1592,10 +1592,14 @@ fn infer_function_return_kind(
             parser::Expression::Variable(name) if parameters.contains(name) => Some(if string_parameters { FunctionReturnKind::String } else { FunctionReturnKind::Number }),
             parser::Expression::Variable(name) if locals.contains(name) => Some(FunctionReturnKind::Number),
             parser::Expression::Property { name, .. } if name == "length" => Some(FunctionReturnKind::Number),
-            parser::Expression::Binary { op, .. } => match op {
+            parser::Expression::Binary { left, op, right } => match op {
                 parser::BinaryOp::Equal | parser::BinaryOp::NotEqual | parser::BinaryOp::Greater
                 | parser::BinaryOp::Less | parser::BinaryOp::GreaterEqual | parser::BinaryOp::LessEqual
                 | parser::BinaryOp::And | parser::BinaryOp::Or => Some(FunctionReturnKind::Boolean),
+                parser::BinaryOp::Add
+                    if infer_expression(left, parameters, locals, string_parameters, known) == Some(FunctionReturnKind::String)
+                        && infer_expression(right, parameters, locals, string_parameters, known) == Some(FunctionReturnKind::String) =>
+                    Some(FunctionReturnKind::String),
                 _ => Some(FunctionReturnKind::Number),
             },
             parser::Expression::Call { name, .. } if name == "file.isdir" => Some(FunctionReturnKind::Boolean),
@@ -1697,6 +1701,9 @@ fn runtime_function_body_supported(
             parser::Expression::String(value) => value.is_ascii() && !value.chars().any(|character| character.is_ascii_control()),
             parser::Expression::FileRead(path) => printable_string_expression(path, parameters, locals, string_parameters, known),
             parser::Expression::Variable(name) => string_parameters && parameters.contains(name),
+            parser::Expression::Binary { left, op: parser::BinaryOp::Add, right } =>
+                printable_string_expression(left, parameters, locals, string_parameters, known)
+                    && printable_string_expression(right, parameters, locals, string_parameters, known),
             parser::Expression::Call { name, arguments } if name == "input" || name == "env.get" || name == "warn" || name == "info" =>
                 arguments.len() == 1 && printable_string_expression(&arguments[0], parameters, locals, string_parameters, known),
             parser::Expression::Call { name, arguments } if name == "stringtonumber" || name == "hexstringtonumber" =>
@@ -1728,10 +1735,12 @@ fn runtime_function_body_supported(
             parser::Expression::Binary { left, op, right } => {
                 let string_comparison = string_parameters
                     && matches!(op, parser::BinaryOp::Equal | parser::BinaryOp::NotEqual | parser::BinaryOp::Greater | parser::BinaryOp::Less | parser::BinaryOp::GreaterEqual | parser::BinaryOp::LessEqual)
-                    && ((matches!(&**left, parser::Expression::String(_)) && matches!(&**right, parser::Expression::Variable(name) if parameters.contains(name)))
-                        || (matches!(&**right, parser::Expression::String(_)) && matches!(&**left, parser::Expression::Variable(name) if parameters.contains(name)))
-                        || (matches!(&**left, parser::Expression::Variable(name) if parameters.contains(name)) && matches!(&**right, parser::Expression::Variable(name) if parameters.contains(name))));
-                if string_comparison {
+                    && printable_string_expression(left, parameters, locals, string_parameters, known)
+                    && printable_string_expression(right, parameters, locals, string_parameters, known);
+                let string_addition = *op == parser::BinaryOp::Add
+                    && printable_string_expression(left, parameters, locals, string_parameters, known)
+                    && printable_string_expression(right, parameters, locals, string_parameters, known);
+                if string_comparison || string_addition {
                     expression_supported(left, parameters, locals, string_parameters, known)
                         && expression_supported(right, parameters, locals, string_parameters, known)
                 } else {
@@ -6913,6 +6922,38 @@ StreamKind::Stderr => stderr_write_id,
 }
 
 
+fn c_runtime_expression_is_string(
+    expression: &parser::Expression,
+    parameters: &HashMap<String, usize>,
+    string_parameters: bool,
+    functions: &HashMap<String, UserFunction>,
+) -> bool {
+    match expression {
+        parser::Expression::String(_) | parser::Expression::FileRead(_) => true,
+        parser::Expression::Variable(name) => string_parameters && parameters.contains_key(name),
+        parser::Expression::Binary { left, op: parser::BinaryOp::Add, right } =>
+            c_runtime_expression_is_string(left, parameters, string_parameters, functions)
+                && c_runtime_expression_is_string(right, parameters, string_parameters, functions),
+        parser::Expression::Call { name, .. } =>
+            matches!(name.as_str(),
+                "input" | "env.get" | "stdin.read" | "numbertostring" | "numbertohexstring"
+                | "random.secure" | "system.info" | "terminal.info" | "cursor.hide"
+                | "cursor.show" | "cls" | "clear" | "warn" | "info")
+                || functions.get(name).is_some_and(|function| function.runtime_kind == Some(FunctionReturnKind::String)),
+        _ => false,
+    }
+}
+
+fn c_runtime_expression_is_owned_string(
+    expression: &parser::Expression,
+    parameters: &HashMap<String, usize>,
+    string_parameters: bool,
+    functions: &HashMap<String, UserFunction>,
+) -> bool {
+    c_runtime_expression_is_string(expression, parameters, string_parameters, functions)
+        && !matches!(expression, parser::Expression::Variable(name) if string_parameters && parameters.contains_key(name))
+}
+
 fn c_runtime_expression(
     expression: &parser::Expression,
     parameters: &HashMap<String, usize>,
@@ -6958,28 +6999,44 @@ fn c_runtime_expression(
         }
         parser::Expression::UnaryMinus(value) => Ok(format!("(-{})", c_runtime_expression(value, parameters, locals, string_parameters, functions)?)),
         parser::Expression::Binary { left, op, right } => {
-            if string_parameters && matches!(op, parser::BinaryOp::Equal | parser::BinaryOp::NotEqual | parser::BinaryOp::Greater | parser::BinaryOp::Less | parser::BinaryOp::GreaterEqual | parser::BinaryOp::LessEqual) {
-                let string_operand = |expression: &parser::Expression| -> Option<String> {
-                    match expression {
-                        parser::Expression::Variable(name) => parameters.get(name)
-                            .map(|index| format!("arg{index}")),
-                        parser::Expression::String(value) => Some(format!("{value:?}")),
-                        _ => None,
-                    }
+            let left_is_string = c_runtime_expression_is_string(left, parameters, string_parameters, functions);
+            let right_is_string = c_runtime_expression_is_string(right, parameters, string_parameters, functions);
+            if matches!(op, parser::BinaryOp::Equal | parser::BinaryOp::NotEqual | parser::BinaryOp::Greater | parser::BinaryOp::Less | parser::BinaryOp::GreaterEqual | parser::BinaryOp::LessEqual)
+                && left_is_string && right_is_string {
+                let left_value = c_runtime_expression(left, parameters, locals, string_parameters, functions)?;
+                let right_value = c_runtime_expression(right, parameters, locals, string_parameters, functions)?;
+                let left_owned = c_runtime_expression_is_owned_string(left, parameters, string_parameters, functions);
+                let right_owned = c_runtime_expression_is_owned_string(right, parameters, string_parameters, functions);
+                let helper = match (left_owned, right_owned) {
+                    (true, true) => "cs_string_compare_owned",
+                    (true, false) => "cs_string_compare_left_owned",
+                    (false, true) => "cs_string_compare_right_owned",
+                    (false, false) => "strcmp",
                 };
-                if let (Some(left), Some(right)) = (string_operand(left), string_operand(right)) {
-                    let comparison = format!("strcmp({left}, {right})");
-                    let operator = match op {
-                        parser::BinaryOp::Equal => "== 0",
-                        parser::BinaryOp::NotEqual => "!= 0",
-                        parser::BinaryOp::Greater => "> 0",
-                        parser::BinaryOp::Less => "< 0",
-                        parser::BinaryOp::GreaterEqual => ">= 0",
-                        parser::BinaryOp::LessEqual => "<= 0",
-                        _ => unreachable!(),
-                    };
-                    return Ok(format!("({comparison} {operator})"));
-                }
+                let comparison = format!("{helper}({left_value}, {right_value})");
+                let operator = match op {
+                    parser::BinaryOp::Equal => "== 0",
+                    parser::BinaryOp::NotEqual => "!= 0",
+                    parser::BinaryOp::Greater => "> 0",
+                    parser::BinaryOp::Less => "< 0",
+                    parser::BinaryOp::GreaterEqual => ">= 0",
+                    parser::BinaryOp::LessEqual => "<= 0",
+                    _ => unreachable!(),
+                };
+                return Ok(format!("({comparison} {operator})"));
+            }
+            if *op == parser::BinaryOp::Add && left_is_string && right_is_string {
+                let left_value = c_runtime_expression(left, parameters, locals, string_parameters, functions)?;
+                let right_value = c_runtime_expression(right, parameters, locals, string_parameters, functions)?;
+                let left_owned = c_runtime_expression_is_owned_string(left, parameters, string_parameters, functions);
+                let right_owned = c_runtime_expression_is_owned_string(right, parameters, string_parameters, functions);
+                let helper = match (left_owned, right_owned) {
+                    (true, true) => "cs_string_concat_owned",
+                    (true, false) => "cs_string_concat_left_owned",
+                    (false, true) => "cs_string_concat_right_owned",
+                    (false, false) => "cs_string_concat",
+                };
+                return Ok(format!("{helper}({left_value}, {right_value})"));
             }
             let left = c_runtime_expression(left, parameters, locals, string_parameters, functions)?;
             let right = c_runtime_expression(right, parameters, locals, string_parameters, functions)?;
@@ -7184,9 +7241,7 @@ fn c_runtime_statements(
             }
             parser::Statement::Print(expression) => {
                 let value = c_runtime_expression(expression, parameters, locals, string_parameters, functions)?;
-                let is_string = matches!(expression, parser::Expression::String(_) | parser::Expression::FileRead(_))
-                    || matches!(expression, parser::Expression::Variable(name) if string_parameters && parameters.contains_key(name))
-                    || matches!(expression, parser::Expression::Call { name, .. } if matches!(name.as_str(), "input" | "env.get" | "stdin.read" | "numbertostring" | "numbertohexstring" | "system.info" | "terminal.info" | "cursor.hide" | "cursor.show" | "cls" | "clear" | "warn" | "info") || functions.get(name).is_some_and(|function| function.runtime_kind == Some(FunctionReturnKind::String)));
+                let is_string = c_runtime_expression_is_string(expression, parameters, string_parameters, functions);
                 let is_boolean = matches!(expression, parser::Expression::Boolean(_))
                     || matches!(expression, parser::Expression::Binary { op, .. } if matches!(op,
                         parser::BinaryOp::Equal | parser::BinaryOp::NotEqual | parser::BinaryOp::Greater

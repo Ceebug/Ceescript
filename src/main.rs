@@ -947,6 +947,7 @@ enum RuntimeNumberSource {
     ArrayLength(Box<RuntimeStringSource>),
     ArrayIndexOf { source: Box<RuntimeStringSource>, value: StringOperand },
     Binary { left: RuntimeNumberOperand, operator: parser::BinaryOp, right: RuntimeNumberOperand },
+    UserFunctionCall { symbol: String, arguments: Vec<RuntimeNumberOperand> },
 }
 
 #[derive(Clone)]
@@ -965,6 +966,12 @@ enum RuntimeBooleanSource {
     ArrayIncludes { source: Box<RuntimeStringSource>, value: StringOperand },
     FileIsDir(RuntimeStringSource),
     Variable(String),
+    UserFunctionCall { symbol: String, arguments: Vec<RuntimeNumberOperand> },
+}
+
+fn runtime_function_symbol(name: &str) -> String {
+    let encoded = name.as_bytes().iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+    format!("csc_user_fn_{encoded}")
 }
 
 fn runtime_boolean_string_operand(value: RuntimeBooleanSource) -> Result<StringOperand, String> {
@@ -2245,8 +2252,26 @@ fn evaluate(
             }
         }
         Expression::Call { name, arguments } if functions.contains_key(name) => {
-            let _call_guard = FunctionCallGuard::enter(name)?;
             let function = functions.get(name).expect("function checked above").clone();
+            if let Some(kind) = function.runtime_kind {
+                if arguments.len() == function.parameters.len() {
+                    let mut runtime_arguments = Vec::with_capacity(arguments.len());
+                    for argument in arguments {
+                        let value = evaluate(argument, variables, constants, functions, file_actions, in_function, return_value)?;
+                        runtime_arguments.push(match value {
+                            Value::Number(value) => RuntimeNumberOperand::Static(value),
+                            Value::RuntimeNumber(value) => RuntimeNumberOperand::Runtime(Box::new(value)),
+                            _ => return Err(format!("Runtime function '{name}' expects numeric arguments")),
+                        });
+                    }
+                    let symbol = runtime_function_symbol(name);
+                    return Ok(match kind {
+                        FunctionReturnKind::Number => Value::RuntimeNumber(RuntimeNumberSource::UserFunctionCall { symbol, arguments: runtime_arguments }),
+                        FunctionReturnKind::Boolean => Value::RuntimeBoolean(RuntimeBooleanSource::UserFunctionCall { symbol, arguments: runtime_arguments }),
+                    });
+                }
+            }
+            let _call_guard = FunctionCallGuard::enter(name)?;
             let mut values = Vec::new();
             for argument in arguments.iter().take(function.parameters.len()) {
                 values.push(evaluate(

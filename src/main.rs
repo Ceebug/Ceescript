@@ -1316,7 +1316,7 @@ fn infer_runtime_function_kinds(functions: &mut HashMap<String, UserFunction>) {
             let locals = collect_runtime_private_names(&function.body);
             let shadows_parameter = locals.iter().any(|local| function.parameters.contains(local));
             let unsupported_string_parameters = function.runtime_kind == Some(FunctionReturnKind::String) && !function.parameters.is_empty();
-            if inferred.contains_key(name) && (shadows_parameter || unsupported_string_parameters || !runtime_function_body_supported(&function.body, &function.parameters, &locals, &inferred)) {
+            if inferred.contains_key(name) && (shadows_parameter || unsupported_string_parameters || !runtime_function_body_supported(&function.body, &function.parameters, &locals, function.runtime_string_parameters, &inferred)) {
                 rejected.push(name.clone());
             }
         }
@@ -1383,6 +1383,7 @@ fn runtime_function_body_supported(
     statements: &[parser::Statement],
     parameters: &[String],
     locals: &HashSet<String>,
+    string_parameters: bool,
     known: &HashMap<String, FunctionReturnKind>,
 ) -> bool {
     fn expression_returns_boolean(expression: &parser::Expression, known: &HashMap<String, FunctionReturnKind>) -> bool {
@@ -1407,23 +1408,36 @@ fn runtime_function_body_supported(
         }
     }
 
-    fn expression_supported(expression: &parser::Expression, parameters: &[String], locals: &HashSet<String>, known: &HashMap<String, FunctionReturnKind>) -> bool {
+    fn expression_supported(expression: &parser::Expression, parameters: &[String], locals: &HashSet<String>, string_parameters: bool, known: &HashMap<String, FunctionReturnKind>) -> bool {
         match expression {
             parser::Expression::Number(_) | parser::Expression::Boolean(_) => true,
             parser::Expression::String(value) => value.is_ascii() && !value.chars().any(|character| character.is_ascii_control()),
             parser::Expression::Variable(name) => parameters.contains(name) || locals.contains(name),
-            parser::Expression::UnaryMinus(value) => expression_supported(value, parameters, locals, known),
-            parser::Expression::Binary { left, right, .. } => !contains_string_expression(left, known) && !contains_string_expression(right, known) && expression_supported(left, parameters, locals, known) && expression_supported(right, parameters, locals, known),
+            parser::Expression::UnaryMinus(value) => expression_supported(value, parameters, locals, string_parameters, known),
+            parser::Expression::Binary { left, op, right } => {
+                let string_comparison = string_parameters
+                    && matches!(op, parser::BinaryOp::Equal | parser::BinaryOp::NotEqual)
+                    && ((matches!(&**left, parser::Expression::String(_)) && matches!(&**right, parser::Expression::Variable(name) if parameters.contains(name)))
+                        || (matches!(&**right, parser::Expression::String(_)) && matches!(&**left, parser::Expression::Variable(name) if parameters.contains(name))));
+                if string_comparison {
+                    expression_supported(left, parameters, locals, string_parameters, known)
+                        && expression_supported(right, parameters, locals, string_parameters, known)
+                } else {
+                    !contains_string_expression(left, known) && !contains_string_expression(right, known)
+                        && expression_supported(left, parameters, locals, string_parameters, known)
+                        && expression_supported(right, parameters, locals, string_parameters, known)
+                }
+            },
             parser::Expression::Call { name, arguments } => {
                 (known.get(name).is_some_and(|kind| *kind != FunctionReturnKind::String) || (!known.contains_key(name) && matches!(name.as_str(), "abs" | "round" | "floor" | "ceil" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "sqrt" | "pow")))
-                    && arguments.iter().all(|argument| !contains_string_expression(argument, known) && expression_supported(argument, parameters, locals, known))
+                    && arguments.iter().all(|argument| !contains_string_expression(argument, known) && expression_supported(argument, parameters, locals, string_parameters, known))
             }
             _ => false,
         }
     }
 
     statements.iter().all(|statement| match statement {
-        parser::Statement::Return(expression) => expression_supported(expression, parameters, locals, known),
+        parser::Statement::Return(expression) => expression_supported(expression, parameters, locals, string_parameters, known),
         parser::Statement::Assign { name, value, constant } =>
             !constant && (parameters.contains(name) || locals.contains(name)) && !contains_string_expression(value, known) && !expression_returns_boolean(value, known) && expression_supported(value, parameters, locals, known),
         parser::Statement::PrivateAssign { name, value } =>
@@ -1433,14 +1447,14 @@ fn runtime_function_body_supported(
             (parameters.contains(name) || locals.contains(name)) && !contains_string_expression(value, known) && expression_supported(value, parameters, locals, known),
         parser::Statement::Exit(_) | parser::Statement::Break | parser::Statement::Continue => true,
         parser::Statement::If { condition, then_branch, else_branch } =>
-            expression_supported(condition, parameters, locals, known)
+            expression_supported(condition, parameters, locals, string_parameters, known)
                 && expression_returns_boolean(condition, known)
-                && runtime_function_body_supported(then_branch, parameters, locals, known)
-                && runtime_function_body_supported(else_branch, parameters, locals, known),
+                && runtime_function_body_supported(then_branch, parameters, locals, string_parameters, known)
+                && runtime_function_body_supported(else_branch, parameters, locals, string_parameters, known),
         parser::Statement::While { condition, body } =>
             expression_supported(condition, parameters, locals, known)
                 && expression_returns_boolean(condition, known)
-                && runtime_function_body_supported(body, parameters, locals, known),
+                && runtime_function_body_supported(body, parameters, locals, string_parameters, known),
         parser::Statement::Expression(parser::Expression::Call { name, arguments }) =>
             known.contains_key(name) && arguments.iter().all(|argument| expression_supported(argument, parameters, locals, known)),
         _ => false,

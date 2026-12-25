@@ -2150,6 +2150,7 @@ fn infer_runtime_function_kinds(functions: &mut HashMap<String, UserFunction>, s
     for (name, function) in functions.iter_mut() {
         function.runtime_array_return = known_arrays.contains(name);
     }
+    known_arrays.extend(global_arrays.iter().cloned());
 
     let mut inferred = global_types.clone();
     for _ in 0..functions.len().max(1) {
@@ -8983,9 +8984,10 @@ fn generate_runtime_function_source(program: &parser::Program) -> Result<String,
         let string_local_names = collect_runtime_string_private_names(
             &function.body, &function.parameters, &function.runtime_string_parameters, &known,
         );
-        let array_return_names = functions.iter()
+        let mut array_return_names = functions.iter()
             .filter_map(|(function_name, function)| function.runtime_array_return.then_some(function_name.clone()))
             .collect::<HashSet<_>>();
+        array_return_names.extend(function.runtime_global_arrays.iter().cloned());
         let array_local_names = collect_runtime_array_private_names(
             &function.body, &function.parameters, &function.runtime_string_parameters, &known, &array_return_names,
         );

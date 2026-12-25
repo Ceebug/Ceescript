@@ -6664,6 +6664,7 @@ fn generate_runtime_function_source(program: &parser::Program) -> Result<String,
         let return_type = match function.runtime_kind.unwrap() {
             FunctionReturnKind::Number => "double",
             FunctionReturnKind::Boolean => "int32_t",
+            FunctionReturnKind::String => "char *",
         };
         let parameters = function.parameters.iter().enumerate()
             .map(|(index, parameter)| (parameter.clone(), index))

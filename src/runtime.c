@@ -838,6 +838,12 @@ intptr_t cs_udp_open_dynamic(double port) {
     return cs_udp_open((uint32_t)port);
 }
 
+int32_t cs_udp_send_dynamic(intptr_t handle, const char *text, const char *host, double port) {
+    if (text == NULL || host == NULL || host[0] == '\0' || !isfinite(port) ||
+        trunc(port) != port || port < 1.0 || port > 65535.0) return -1;
+    return cs_udp_send(handle, text, host, (uint32_t)port);
+}
+
 const char *cs_argument_at(int argc, char **argv, int32_t index) {
 #ifdef _WIN32
     (void)argc;

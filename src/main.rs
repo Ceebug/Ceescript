@@ -7262,15 +7262,17 @@ StreamKind::Stderr => stderr_write_id,
 fn c_runtime_expression_is_string(
     expression: &parser::Expression,
     parameters: &HashMap<String, usize>,
+    locals: &HashMap<String, String>,
     string_parameters: &[bool],
     functions: &HashMap<String, UserFunction>,
 ) -> bool {
     match expression {
         parser::Expression::String(_) | parser::Expression::FileRead(_) => true,
-        parser::Expression::Variable(name) => runtime_c_parameter_is_string(parameters, string_parameters, name),
+        parser::Expression::Variable(name) => runtime_c_parameter_is_string(parameters, string_parameters, name)
+            || locals.get(name).is_some_and(|local| local.starts_with("@string:")),
         parser::Expression::Binary { left, op: parser::BinaryOp::Add, right } =>
-            c_runtime_expression_is_string(left, parameters, string_parameters, functions)
-                && c_runtime_expression_is_string(right, parameters, string_parameters, functions),
+            c_runtime_expression_is_string(left, parameters, locals, string_parameters, functions)
+                && c_runtime_expression_is_string(right, parameters, locals, string_parameters, functions),
         parser::Expression::MethodCall { name, .. } =>
             matches!(name.as_str(), "slice" | "tolowercase" | "touppercase"),
         parser::Expression::Call { name, .. } =>
@@ -7286,10 +7288,11 @@ fn c_runtime_expression_is_string(
 fn c_runtime_expression_is_owned_string(
     expression: &parser::Expression,
     parameters: &HashMap<String, usize>,
+    locals: &HashMap<String, String>,
     string_parameters: &[bool],
     functions: &HashMap<String, UserFunction>,
 ) -> bool {
-    c_runtime_expression_is_string(expression, parameters, string_parameters, functions)
+    c_runtime_expression_is_string(expression, parameters, locals, string_parameters, functions)
         && !matches!(expression, parser::Expression::Variable(name) if runtime_c_parameter_is_string(parameters, string_parameters, name))
 }
 
@@ -7364,9 +7367,9 @@ fn c_runtime_interpolation_expression(
                 let code = c_runtime_expression(expression, parameters, locals, string_parameters, functions)?;
                 format!("cs_boolean_to_string({code})")
             }
-            expression if c_runtime_expression_is_string(expression, parameters, string_parameters, functions) => {
+            expression if c_runtime_expression_is_string(expression, parameters, locals, string_parameters, functions) => {
                 let code = c_runtime_expression(expression, parameters, locals, string_parameters, functions)?;
-                if c_runtime_expression_is_owned_string(expression, parameters, string_parameters, functions) {
+                if c_runtime_expression_is_owned_string(expression, parameters, locals, string_parameters, functions) {
                     code
                 } else {
                     format!("cs_duplicate_text({code})")
@@ -7422,11 +7425,15 @@ fn c_runtime_expression(
         parser::Expression::Boolean(value) => Ok(if *value { "1".into() } else { "0".into() }),
         parser::Expression::Variable(name) => parameters.get(name)
             .map(|index| format!("arg{index}"))
-            .or_else(|| locals.get(name).cloned())
+            .or_else(|| locals.get(name).map(|local| {
+                local.strip_prefix("@string:")
+                    .map(|value| format!("cs_duplicate_text({value})"))
+                    .unwrap_or_else(|| local.clone())
+            }))
             .ok_or_else(|| format!("Runtime-native function references unsupported variable '{name}'")),
         parser::Expression::MethodCall { receiver, name, arguments } => {
             let receiver_value = c_runtime_expression(receiver, parameters, locals, string_parameters, functions)?;
-            let receiver_owned = c_runtime_expression_is_owned_string(receiver, parameters, string_parameters, functions);
+            let receiver_owned = c_runtime_expression_is_owned_string(receiver, parameters, locals, string_parameters, functions);
             match name.as_str() {
                 "length" if arguments.is_empty() => {
                     if receiver_owned { Ok(format!("((double)cs_utf8_length_owned({receiver_value}))")) }
@@ -7451,9 +7458,9 @@ fn c_runtime_expression(
                         Ok(format!("cs_utf8_case_convert({receiver_value}, {uppercase})"))
                     }
                 }
-                "indexof" if arguments.len() == 1 && c_runtime_expression_is_string(&arguments[0], parameters, string_parameters, functions) => {
+                "indexof" if arguments.len() == 1 && c_runtime_expression_is_string(&arguments[0], parameters, locals, string_parameters, functions) => {
                     let needle = c_runtime_expression(&arguments[0], parameters, locals, string_parameters, functions)?;
-                    let needle_owned = c_runtime_expression_is_owned_string(&arguments[0], parameters, string_parameters, functions);
+                    let needle_owned = c_runtime_expression_is_owned_string(&arguments[0], parameters, locals, string_parameters, functions);
                     let helper = match (receiver_owned, needle_owned) {
                         (true, true) => "cs_utf8_index_of_owned",
                         (true, false) => "cs_utf8_index_of_receiver_owned",
@@ -7466,11 +7473,11 @@ fn c_runtime_expression(
             }
         }
         parser::Expression::Property { receiver, name } if name == "length" => {
-            if !c_runtime_expression_is_string(receiver, parameters, string_parameters, functions) {
+            if !c_runtime_expression_is_string(receiver, parameters, locals, string_parameters, functions) {
                 return Err("Runtime-native .length currently requires a string value".into());
             }
             let value = c_runtime_expression(receiver, parameters, locals, string_parameters, functions)?;
-            if c_runtime_expression_is_owned_string(receiver, parameters, string_parameters, functions) {
+            if c_runtime_expression_is_owned_string(receiver, parameters, locals, string_parameters, functions) {
                 Ok(format!("((double)cs_utf8_length_owned({value}))"))
             } else {
                 Ok(format!("((double)cs_utf8_length({value}))"))
@@ -7478,14 +7485,14 @@ fn c_runtime_expression(
         }
         parser::Expression::UnaryMinus(value) => Ok(format!("(-{})", c_runtime_expression(value, parameters, locals, string_parameters, functions)?)),
         parser::Expression::Binary { left, op, right } => {
-            let left_is_string = c_runtime_expression_is_string(left, parameters, string_parameters, functions);
-            let right_is_string = c_runtime_expression_is_string(right, parameters, string_parameters, functions);
+            let left_is_string = c_runtime_expression_is_string(left, parameters, locals, string_parameters, functions);
+            let right_is_string = c_runtime_expression_is_string(right, parameters, locals, string_parameters, functions);
             if matches!(op, parser::BinaryOp::Equal | parser::BinaryOp::NotEqual | parser::BinaryOp::Greater | parser::BinaryOp::Less | parser::BinaryOp::GreaterEqual | parser::BinaryOp::LessEqual)
                 && left_is_string && right_is_string {
                 let left_value = c_runtime_expression(left, parameters, locals, string_parameters, functions)?;
                 let right_value = c_runtime_expression(right, parameters, locals, string_parameters, functions)?;
-                let left_owned = c_runtime_expression_is_owned_string(left, parameters, string_parameters, functions);
-                let right_owned = c_runtime_expression_is_owned_string(right, parameters, string_parameters, functions);
+                let left_owned = c_runtime_expression_is_owned_string(left, parameters, locals, string_parameters, functions);
+                let right_owned = c_runtime_expression_is_owned_string(right, parameters, locals, string_parameters, functions);
                 let helper = match (left_owned, right_owned) {
                     (true, true) => "cs_string_compare_owned",
                     (true, false) => "cs_string_compare_left_owned",
@@ -7507,8 +7514,8 @@ fn c_runtime_expression(
             if *op == parser::BinaryOp::Add && left_is_string && right_is_string {
                 let left_value = c_runtime_expression(left, parameters, locals, string_parameters, functions)?;
                 let right_value = c_runtime_expression(right, parameters, locals, string_parameters, functions)?;
-                let left_owned = c_runtime_expression_is_owned_string(left, parameters, string_parameters, functions);
-                let right_owned = c_runtime_expression_is_owned_string(right, parameters, string_parameters, functions);
+                let left_owned = c_runtime_expression_is_owned_string(left, parameters, locals, string_parameters, functions);
+                let right_owned = c_runtime_expression_is_owned_string(right, parameters, locals, string_parameters, functions);
                 let helper = match (left_owned, right_owned) {
                     (true, true) => "cs_string_concat_owned",
                     (true, false) => "cs_string_concat_left_owned",
@@ -7639,14 +7646,6 @@ fn c_runtime_expression(
                 if function.runtime_kind.is_none() || arguments.len() != function.parameters.len() {
                     return Err(format!("Runtime-native function call '{name}' is not supported"));
                 }
-                fn argument_is_string(
-                    expression: &parser::Expression,
-                    parameters: &HashMap<String, usize>,
-                    string_parameters: &[bool],
-                    functions: &HashMap<String, UserFunction>,
-                ) -> bool {
-                    c_runtime_expression_is_string(expression, parameters, string_parameters, functions)
-                }
                 fn argument_is_number(
                     expression: &parser::Expression,
                     parameters: &HashMap<String, usize>,
@@ -7673,7 +7672,7 @@ fn c_runtime_expression(
                 }
                 for (index, argument) in arguments.iter().enumerate() {
                     let matches_type = if function.runtime_string_parameters.get(index).copied().unwrap_or(false) {
-                        c_runtime_expression_is_string(argument, parameters, string_parameters, functions)
+                        c_runtime_expression_is_string(argument, parameters, locals, string_parameters, functions)
                     } else {
                         argument_is_number(argument, parameters, locals, string_parameters, functions)
                     };
@@ -7697,6 +7696,10 @@ fn c_runtime_expression(
         }
         _ => Err("Expression is not supported in a runtime-native function".into()),
     }
+}
+
+fn c_runtime_local_name(locals: &HashMap<String, String>, name: &str) -> Option<String> {
+    locals.get(name).map(|local| local.strip_prefix("@string:").unwrap_or(local).to_owned())
 }
 
 fn c_runtime_statements(
@@ -7725,7 +7728,7 @@ fn c_runtime_statements(
             }
             parser::Statement::Print(expression) => {
                 let value = c_runtime_expression(expression, parameters, locals, string_parameters, functions)?;
-                let is_string = c_runtime_expression_is_string(expression, parameters, string_parameters, functions);
+                let is_string = c_runtime_expression_is_string(expression, parameters, locals, string_parameters, functions);
                 let is_boolean = matches!(expression, parser::Expression::Boolean(_))
                     || matches!(expression, parser::Expression::Binary { op, .. } if matches!(op,
                         parser::BinaryOp::Equal | parser::BinaryOp::NotEqual | parser::BinaryOp::Greater
@@ -7789,24 +7792,24 @@ fn c_runtime_statements(
             parser::Statement::Assign { name, value, .. }
             | parser::Statement::PrivateAssign { name, value } => {
                 let target = parameters.get(name).map(|index| format!("arg{index}"))
-                    .or_else(|| locals.get(name).cloned())
+                    .or_else(|| c_runtime_local_name(locals, name))
                     .ok_or_else(|| format!("Unsupported runtime-native assignment target '{name}'"))?;
                 output.push_str(&format!("{pad}{target} = {};\n", c_runtime_expression(value, parameters, locals, string_parameters, functions)?));
             }
             parser::Statement::Increment { name, amount } => {
                 let target = parameters.get(name).map(|index| format!("arg{index}"))
-                    .or_else(|| locals.get(name).cloned())
+                    .or_else(|| c_runtime_local_name(locals, name))
                     .ok_or_else(|| format!("Unsupported runtime-native increment target '{name}'"))?;
                 output.push_str(&format!("{pad}{target} += ({amount:?});\n"));
             }
             parser::Statement::CompoundAssign { name, op, value } => {
                 let target = parameters.get(name).map(|index| format!("arg{index}"))
-                    .or_else(|| locals.get(name).cloned())
+                    .or_else(|| c_runtime_local_name(locals, name))
                     .ok_or_else(|| format!("Unsupported runtime-native compound assignment target '{name}'"))?;
                 let value_expression = value;
                 let value = c_runtime_expression(value_expression, parameters, locals, string_parameters, functions)?;
                 if runtime_c_parameter_is_string(parameters, string_parameters, name) && *op == parser::BinaryOp::Add {
-                    let helper = if c_runtime_expression_is_owned_string(value_expression, parameters, string_parameters, functions) {
+                    let helper = if c_runtime_expression_is_owned_string(value_expression, parameters, locals, string_parameters, functions) {
                         "cs_string_concat_right_owned"
                     } else {
                         "cs_string_concat"
@@ -7843,7 +7846,7 @@ fn c_runtime_statements(
             parser::Statement::Continue => output.push_str(&format!("{pad}continue;\n")),
             parser::Statement::Expression(expression) => {
                 let value = c_runtime_expression(expression, parameters, locals, string_parameters, functions)?;
-                if c_runtime_expression_is_string(expression, parameters, string_parameters, functions) {
+                if c_runtime_expression_is_string(expression, parameters, locals, string_parameters, functions) {
                     output.push_str(&format!("{pad}{{ char *discarded_result = {value}; free(discarded_result); }}\n"));
                 } else {
                     output.push_str(&format!("{pad}(void){value};\n"));

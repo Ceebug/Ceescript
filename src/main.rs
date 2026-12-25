@@ -1021,6 +1021,7 @@ enum CompiledAction {
     Sleep {
         milliseconds: u32,
     },
+    SleepRuntime { milliseconds: RuntimeNumberSource },
     EnvironmentSet {
         name: String,
         value: String,
@@ -2982,16 +2983,14 @@ fn execute_statements(
                         if arguments.len() != 1 {
                             return Err("time.sleep expects exactly one argument".into());
                         }
-                        let milliseconds = match evaluate(&arguments[0], variables, constants, functions, file_actions, in_function, return_value)? {
-                        Value::Number(value)
-                            if value.is_finite()
-                                && value.fract() == 0.0
-                                && value >= 0.0
-                                && value <= u32::MAX as f64 => value as u32,
-                        Value::Number(_) => return Err("time.sleep duration must be a non-negative whole number within the 32-bit range".into()),
-                        _ => return Err("time.sleep duration must be a number".into()),
-                    };
-                        file_actions.push(CompiledAction::Sleep { milliseconds });
+                        match evaluate(&arguments[0], variables, constants, functions, file_actions, in_function, return_value)? {
+                            Value::Number(value) if value.is_finite() && value.fract() == 0.0 && value >= 0.0 && value <= u32::MAX as f64 => {
+                                file_actions.push(CompiledAction::Sleep { milliseconds: value as u32 });
+                            }
+                            Value::Number(_) => return Err("time.sleep duration must be a non-negative whole number within the 32-bit range".into()),
+                            Value::RuntimeNumber(milliseconds) => file_actions.push(CompiledAction::SleepRuntime { milliseconds }),
+                            _ => return Err("time.sleep duration must be a number".into()),
+                        }
                     }
                     parser::Expression::Call { name, .. } if functions.contains_key(name) => {
                         let _ = evaluate(
@@ -5380,18 +5379,26 @@ StreamKind::Stderr => stderr_write_id,
                         let microseconds = (*milliseconds % 1000) * 1000;
                         if seconds > 0 {
                             let duration = builder.ins().iconst(types::I32, seconds as i64);
-                            let sleep_ref =
-                                module.declare_func_in_func(sleep_seconds_id, builder.func);
+                            let sleep_ref = module.declare_func_in_func(sleep_seconds_id, builder.func);
                             builder.ins().call(sleep_ref, &[duration]);
                         }
                         if microseconds > 0 {
                             let duration = builder.ins().iconst(types::I32, microseconds as i64);
-                            let sleep_ref =
-                                module.declare_func_in_func(sleep_microseconds_id, builder.func);
+                            let sleep_ref = module.declare_func_in_func(sleep_microseconds_id, builder.func);
                             builder.ins().call(sleep_ref, &[duration]);
                         }
                     }
                     None
+                }
+                CompiledAction::SleepRuntime { milliseconds } => {
+                    let imports = RuntimeImports { fopen: fopen_id, fclose: fclose_id, getenv: getenv_id, fseek: fseek_id, ftell: ftell_id, calloc: calloc_id, fread: fread_id, strlen: strlen_id, memcpy: memcpy_id, stdin_read: stdin_read_id, tcp_receive: tcp_receive_id, udp_receive: udp_receive_id, secure_random: secure_random_id };
+                    let value = emit_runtime_number(milliseconds, index, &mut module, &mut builder, pointer_type, long_type, &imports, argc, argv, &runtime_strings, &runtime_numbers, &network_handles)?;
+                    let mut signature = module.make_signature();
+                    signature.params.push(AbiParam::new(types::F64));
+                    signature.returns.push(AbiParam::new(types::I32));
+                    let function = module.declare_function("cs_sleep_milliseconds", Linkage::Import, &signature).map_err(|error| error.to_string())?;
+                    let function_ref = module.declare_func_in_func(function, builder.func);
+                    Some(builder.ins().call(function_ref, &[value]))
                 }
                 CompiledAction::EnvironmentSet { name, value } => {
                     let name_address =

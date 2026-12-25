@@ -1751,6 +1751,7 @@ fn runtime_function_body_supported(
         parser::Statement::CompoundAssign { name, value, .. } =>
             (parameters.contains(name) || locals.contains(name)) && !contains_string_expression(value, known) && expression_supported(value, parameters, locals, string_parameters, known),
         parser::Statement::Exit(_) | parser::Statement::Break | parser::Statement::Continue => true,
+        parser::Statement::ExitApp(expression) => numeric_expression_supported(expression, parameters, locals, string_parameters, known),
         parser::Statement::If { condition, then_branch, else_branch } =>
             expression_supported(condition, parameters, locals, string_parameters, known)
                 && expression_returns_boolean(condition, known)
@@ -7197,6 +7198,10 @@ fn c_runtime_statements(
                 ));
             }
             parser::Statement::Exit(_) => output.push_str(&format!("{pad}return result;\n")),
+            parser::Statement::ExitApp(expression) => {
+                let code = c_runtime_expression(expression, parameters, locals, string_parameters, functions)?;
+                output.push_str(&format!("{pad}exit((int)({code}));\n"));
+            },
             parser::Statement::Assign { name, value, .. }
             | parser::Statement::PrivateAssign { name, value } => {
                 let target = parameters.get(name).map(|index| format!("arg{index}"))

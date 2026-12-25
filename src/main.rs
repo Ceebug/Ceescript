@@ -1734,7 +1734,8 @@ fn runtime_function_body_supported(
     fn numeric_expression_supported(expression: &parser::Expression, parameters: &[String], locals: &HashSet<String>, string_parameters: &[bool], known: &HashMap<String, FunctionReturnKind>) -> bool {
         match expression {
             parser::Expression::Number(_) => true,
-            parser::Expression::Variable(name) => locals.contains(name) || (!runtime_parameter_is_string(parameters, string_parameters, name)),
+            parser::Expression::Variable(name) => locals.contains(name)
+                || (parameters.contains(name) && !runtime_parameter_is_string(parameters, string_parameters, name)),
             parser::Expression::UnaryMinus(value) => numeric_expression_supported(value, parameters, locals, string_parameters, known),
             parser::Expression::Binary { left, op, right } if matches!(op,
                 parser::BinaryOp::Add | parser::BinaryOp::Subtract | parser::BinaryOp::Multiply
@@ -7422,13 +7423,7 @@ fn c_runtime_expression(
                     string_parameters: &[bool],
                     functions: &HashMap<String, UserFunction>,
                 ) -> bool {
-                    match expression {
-                        parser::Expression::String(_) | parser::Expression::FileRead(_) => true,
-                        parser::Expression::Variable(variable) => runtime_c_parameter_is_string(parameters, string_parameters, variable),
-                        parser::Expression::Call { name, .. } => matches!(name.as_str(), "input" | "env.get" | "stdin.read" | "numbertostring" | "numbertohexstring" | "system.info" | "terminal.info" | "cursor.hide" | "cursor.show" | "cls" | "clear" | "warn" | "info")
-                            || functions.get(name).is_some_and(|called| called.runtime_kind == Some(FunctionReturnKind::String)),
-                        _ => false,
-                    }
+                    c_runtime_expression_is_string(expression, parameters, string_parameters, functions)
                 }
                 fn argument_is_number(
                     expression: &parser::Expression,

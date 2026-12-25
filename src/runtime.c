@@ -2126,3 +2126,11 @@ double cs_hex_to_number_owned(char *text) {
     free(text);
     return value;
 }
+
+
+char *cs_native_message_owned(uint32_t operation, char *message) {
+    if (message == NULL) return NULL;
+    char *result = cs_native_call(operation, message, "", "");
+    free(message);
+    return result;
+}

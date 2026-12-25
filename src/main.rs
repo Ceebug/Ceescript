@@ -2290,6 +2290,16 @@ fn evaluate(
         Expression::Call { name, arguments } if name.contains('.') && variables.get(&format!("\0private:{}", name.split('.').next().unwrap_or(""))).or_else(|| variables.get(&format!("\0fileprivate:{}", name.split('.').next().unwrap_or("")))).or_else(|| variables.get(name.split('.').next().unwrap_or(""))).is_some_and(|value| matches!(value, Value::RuntimeArray(_))) => {
             let (receiver, method) = name.split_once('.').unwrap();
             let source = match variables.get(&format!("\0private:{receiver}")).or_else(|| variables.get(&format!("\0fileprivate:{receiver}"))).or_else(|| variables.get(receiver)).cloned().unwrap() { Value::RuntimeArray(source) => source, _ => unreachable!() };
+            let receiver_key = if variables.contains_key(&format!("\0private:{receiver}")) {
+                format!("\0private:{receiver}")
+            } else if variables.contains_key(&format!("\0fileprivate:{receiver}")) {
+                format!("\0fileprivate:{receiver}")
+            } else {
+                receiver.to_owned()
+            };
+            if constants.contains(&receiver_key) && matches!(method, "push" | "pop" | "shift" | "unshift" | "splice") {
+                return Err(format!("Cannot modify constant array '{receiver}'"));
+            }
             let mut evaluated = Vec::with_capacity(arguments.len());
             for argument in arguments { evaluated.push(evaluate(argument, variables, constants, functions, file_actions, in_function, return_value)?); }
             match method {

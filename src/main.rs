@@ -9279,6 +9279,84 @@ fn generate_runtime_function_source(program: &parser::Program) -> Result<String,
     Ok(source)
 }
 
+fn first_unsupported_runtime_statement_shape(
+    function: &UserFunction,
+    known_functions: &HashMap<String, FunctionReturnKind>,
+) -> String {
+    let mut locals = collect_runtime_private_names(&function.body);
+    for (index, parameter) in function.parameters.iter().enumerate() {
+        if function.runtime_array_parameters.get(index).copied().unwrap_or(false) {
+            locals.insert(format!("@array:{parameter}"));
+        }
+    }
+    for local in collect_runtime_string_private_names(
+        &function.body,
+        &function.parameters,
+        &function.runtime_string_parameters,
+        known_functions,
+    ) {
+        locals.insert(format!("@string:{local}"));
+    }
+    for local in collect_runtime_array_private_names(
+        &function.body,
+        &function.parameters,
+        &function.runtime_string_parameters,
+        known_functions,
+        &function.runtime_global_arrays,
+    ) {
+        locals.insert(format!("@array:{local}"));
+    }
+    for global in &function.runtime_global_arrays {
+        locals.insert(format!("@array:{global}"));
+    }
+    for (global, kind) in &function.runtime_global_types {
+        locals.insert(global.clone());
+        match kind {
+            FunctionReturnKind::String => { locals.insert(format!("@string:{global}")); }
+            FunctionReturnKind::Boolean => { locals.insert(format!("@globalboolean:{global}")); }
+            FunctionReturnKind::Number => {}
+        }
+    }
+    fn find(
+        statements: &[parser::Statement],
+        function: &UserFunction,
+        locals: &HashSet<String>,
+        known_functions: &HashMap<String, FunctionReturnKind>,
+    ) -> Option<String> {
+        for statement in statements {
+            if runtime_function_body_supported(
+                std::slice::from_ref(statement),
+                &function.parameters,
+                locals,
+                &function.runtime_string_parameters,
+                known_functions,
+            ) {
+                continue;
+            }
+            match statement {
+                parser::Statement::If { then_branch, else_branch, .. } => {
+                    if let Some(shape) = find(then_branch, function, locals, known_functions) {
+                        return Some(shape);
+                    }
+                    if let Some(shape) = find(else_branch, function, locals, known_functions) {
+                        return Some(shape);
+                    }
+                }
+                parser::Statement::While { body, .. } => {
+                    if let Some(shape) = find(body, function, locals, known_functions) {
+                        return Some(shape);
+                    }
+                }
+                _ => {}
+            }
+            return Some(runtime_function_shape(std::slice::from_ref(statement)));
+        }
+        None
+    }
+    find(&function.body, function, &locals, known_functions)
+        .unwrap_or_else(|| "unknown".to_string())
+}
+
 fn runtime_program_with_entry(program: &parser::Program) -> Result<parser::Program, String> {
     const ENTRY_NAME: &str = "__csc_internal_program_entry";
     if program.statements.iter().any(|statement| matches!(
@@ -9317,9 +9395,10 @@ fn compile_runtime_support(object: &Path, program: &parser::Program) -> Result<(
         .ok_or_else(|| "Native program entry function was not collected".to_string())?;
     if entry_function.runtime_kind.is_none() {
         return Err(format!(
-            "Top-level program could not be lowered to native runtime code: {}; AST shape: {}",
+            "Top-level program could not be lowered to native runtime code: {}; AST shape: {}; first unsupported operation: {}",
             runtime_function_rejection_reason(entry_function, &runtime_functions),
-            runtime_function_shape(&entry_function.body)
+            runtime_function_shape(&entry_function.body),
+            first_unsupported_runtime_statement_shape(entry_function, &runtime_functions.iter().filter_map(|(name, function)| function.runtime_kind.map(|kind| (name.clone(), kind))).collect())
         ));
     }
     let runtime_function_source = generate_runtime_function_source(&runtime_program)?;

@@ -1529,6 +1529,17 @@ fn evaluate(
             if arguments.len() != expected {
                 return Err(format!("{name} expects {expected} argument(s)"));
             }
+            if name == "file.watch" {
+                let path = match evaluate(&arguments[0], variables, constants, functions, file_actions, in_function, return_value)? {
+                    Value::String(path) => RuntimeStringSource::Literal(path),
+                    Value::RuntimeString(path) => path,
+                    _ => return Err("file.watch path must be a string".into()),
+                };
+                return Ok(Value::RuntimeString(match path {
+                    RuntimeStringSource::Literal(path) => RuntimeStringSource::NativeCall { operation, arguments: vec![path] },
+                    path => RuntimeStringSource::NativeCallRuntime { operation, arguments: vec![path] },
+                }));
+            }
             let mut values = Vec::with_capacity(arguments.len());
             for (index, argument) in arguments.iter().enumerate() {
                 let value = evaluate(

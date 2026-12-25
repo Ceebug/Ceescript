@@ -6924,7 +6924,11 @@ fn c_runtime_statements(
                 if string_return && matches!(expression, parser::Expression::Variable(name) if parameters.contains_key(name)) {
                     value = format!("cs_duplicate_text({value})");
                 }
-                output.push_str(&format!("{pad}result = {value};\n"));
+                if string_return {
+                    output.push_str(&format!("{pad}{{ char *next_result = {value}; free(result); result = next_result; }}\n"));
+                } else {
+                    output.push_str(&format!("{pad}result = {value};\n"));
+                }
             }
             parser::Statement::Print(expression) => {
                 let value = c_runtime_expression(expression, parameters, locals, string_parameters, functions)?;

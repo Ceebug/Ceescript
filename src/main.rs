@@ -7363,6 +7363,18 @@ fn c_runtime_expression_is_string(
     }
 }
 
+fn c_runtime_expression_is_array(
+    expression: &parser::Expression,
+    locals: &HashMap<String, String>,
+) -> bool {
+    match expression {
+        parser::Expression::Array(_) => true,
+        parser::Expression::Variable(name) => locals.get(name).is_some_and(|local| local.starts_with("@array:")),
+        parser::Expression::MethodCall { receiver, name, .. } if name == "slice" => c_runtime_expression_is_array(receiver, locals),
+        _ => false,
+    }
+}
+
 fn c_runtime_expression_is_owned_string(
     expression: &parser::Expression,
     parameters: &HashMap<String, usize>,
@@ -7549,7 +7561,10 @@ fn c_runtime_expression(
             let receiver_owned = c_runtime_expression_is_owned_string(receiver, parameters, locals, string_parameters, functions);
             match name.as_str() {
                 "length" if arguments.is_empty() => {
-                    if receiver_owned { Ok(format!("((double)cs_utf8_length_owned({receiver_value}))")) }
+                    if c_runtime_expression_is_array(receiver, locals) {
+                        if receiver_owned { Ok(format!("cs_array_length_owned({receiver_value})")) }
+                        else { Ok(format!("((double)cs_array_length({receiver_value}))")) }
+                    } else if receiver_owned { Ok(format!("((double)cs_utf8_length_owned({receiver_value}))")) }
                     else { Ok(format!("((double)cs_utf8_length({receiver_value}))")) }
                 }
                 "slice" if (1..=2).contains(&arguments.len()) => {
@@ -7557,7 +7572,10 @@ fn c_runtime_expression(
                     let end = if arguments.len() == 2 {
                         c_runtime_expression(&arguments[1], parameters, locals, string_parameters, functions)?
                     } else { "NAN".to_owned() };
-                    if receiver_owned {
+                    if c_runtime_expression_is_array(receiver, locals) {
+                        if receiver_owned { Ok(format!("cs_array_slice_owned({receiver_value}, {start}, {end})")) }
+                        else { Ok(format!("cs_array_slice({receiver_value}, {start}, {end})")) }
+                    } else if receiver_owned {
                         Ok(format!("cs_utf8_substring_dynamic_owned({receiver_value}, {start}, {end})"))
                     } else {
                         Ok(format!("cs_utf8_substring_dynamic({receiver_value}, {start}, {end})"))

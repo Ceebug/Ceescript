@@ -2293,7 +2293,7 @@ fn evaluate(
             }
 
             match flow {
-                ExecutionFlow::Continue | ExecutionFlow::FunctionExit => {}
+                ExecutionFlow::Continue | ExecutionFlow::RuntimeExit | ExecutionFlow::FunctionExit => {}
                 ExecutionFlow::Exit(code) => {
                     return Err(format!("Function '{name}' attempted to exit the application with code {code}"));
                 }
@@ -3431,7 +3431,7 @@ fn execute_statements(
             )? {
                 Value::Boolean(true) => {
                     match execute_statements(then_branch, variables, constants, functions, file_actions, in_function, return_value)? {
-                        ExecutionFlow::Continue => {}
+                        ExecutionFlow::Continue | ExecutionFlow::RuntimeExit => {}
                         flow => return Ok(flow),
                     }
                 }
@@ -3451,7 +3451,7 @@ fn execute_statements(
                         let _branch = RuntimeBranchGuard::enter();
                         execute_statements(then_branch, &mut then_variables, &mut then_constants, functions, file_actions, in_function, &mut then_return)?
                     };
-                    if !matches!(then_flow, ExecutionFlow::Continue | ExecutionFlow::FunctionExit) {
+                    if !matches!(then_flow, ExecutionFlow::Continue | ExecutionFlow::RuntimeExit | ExecutionFlow::FunctionExit) {
                         return Err("Application exit cannot be used inside a runtime-dependent if branch".into());
                     }
                     let return_slot = format!("\0branch_return:{id}");
@@ -3467,7 +3467,7 @@ fn execute_statements(
                         let _branch = RuntimeBranchGuard::enter();
                         execute_statements(else_branch, &mut else_variables, &mut else_constants, functions, file_actions, in_function, &mut else_return)?
                     };
-                    if !matches!(else_flow, ExecutionFlow::Continue | ExecutionFlow::FunctionExit) {
+                    if !matches!(else_flow, ExecutionFlow::Continue | ExecutionFlow::RuntimeExit | ExecutionFlow::FunctionExit) {
                         return Err("Application exit cannot be used inside a runtime-dependent if branch".into());
                     }
                     let else_runtime_return = match else_return.clone() {
@@ -5144,6 +5144,34 @@ let ftell_id = module
                 Ok(builder.ins().symbol_value(pointer_type, global))
             };
             let call_result = match action {
+                CompiledAction::ExitRuntime { code } => {
+                    let imports = RuntimeImports {
+                        fopen: fopen_id, fclose: fclose_id, getenv: getenv_id, fseek: fseek_id,
+                        ftell: ftell_id, calloc: calloc_id, fread: fread_id, strlen: strlen_id,
+                        memcpy: memcpy_id, stdin_read: stdin_read_id, tcp_receive: tcp_receive_id,
+                        udp_receive: udp_receive_id, secure_random: secure_random_id,
+                    };
+                    let value = emit_runtime_number(
+                        code, index, &mut module, &mut builder, pointer_type, long_type,
+                        &imports, argc, argv, &runtime_strings, &runtime_numbers, &network_handles,
+                    )?;
+                    let minimum = builder.ins().f64const(i32::MIN as f64);
+                    let maximum = builder.ins().f64const(i32::MAX as f64);
+                    let above_minimum = builder.ins().fcmp(FloatCC::GreaterThanOrEqual, value, minimum);
+                    let below_maximum = builder.ins().fcmp(FloatCC::LessThanOrEqual, value, maximum);
+                    let in_range = builder.ins().band(above_minimum, below_maximum);
+                    let converted = builder.ins().fcvt_to_sint_sat(types::I32, value);
+                    let round_trip = builder.ins().fcvt_from_sint(types::F64, converted);
+                    let whole_number = builder.ins().fcmp(FloatCC::Equal, value, round_trip);
+                    let valid = builder.ins().band(in_range, whole_number);
+                    let invalid = builder.ins().bnot(valid);
+                    emit_return_if(&mut builder, invalid);
+                    builder.ins().return_(&[converted]);
+                    let unreachable = builder.create_block();
+                    builder.switch_to_block(unreachable);
+                    builder.seal_block(unreachable);
+                    None
+                }
                 CompiledAction::Print { contents } => {
                     let address = declare_string("print", contents, &mut module, &mut builder)?;
                     let print_ref = module.declare_func_in_func(print_id, builder.func);

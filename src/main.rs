@@ -7029,7 +7029,9 @@ let ftell_id = module
                         let global_name = name.strip_prefix("\0fileprivate:").unwrap_or(name);
                         let name_address = declare_string("global_name", global_name, &mut module, &mut builder)?;
                         let setter = module.declare_func_in_func(global_boolean_set_id, builder.func);
-                        let boolean_value = builder.ins().uextend(types::I32, value);
+                        let one32 = builder.ins().iconst(types::I32, 1);
+                        let zero32 = builder.ins().iconst(types::I32, 0);
+                        let boolean_value = builder.ins().select(value, one32, zero32);
                         builder.ins().call(setter, &[name_address, boolean_value]);
                     }
                     let true_address = declare_string("boolean_true", "true", &mut module, &mut builder)?;

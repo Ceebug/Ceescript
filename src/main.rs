@@ -1998,6 +1998,28 @@ fn runtime_function_body_supported(
                         && expression_supported(right, parameters, locals, string_parameters, known)
                 }
             },
+            parser::Expression::MethodCall { receiver, name, arguments } if name == "contains" =>
+                arguments.len() == 1
+                    && printable_string_expression(receiver, parameters, locals, string_parameters, known)
+                    && expression_supported(&arguments[0], parameters, locals, string_parameters, known),
+            parser::Expression::MethodCall { receiver, name, arguments } if matches!(name.as_str(), "append" | "prepend") =>
+                !arguments.is_empty()
+                    && printable_string_expression(receiver, parameters, locals, string_parameters, known)
+                    && arguments.iter().all(|argument| expression_supported(argument, parameters, locals, string_parameters, known)),
+            parser::Expression::MethodCall { receiver, name, arguments } if name == "length" =>
+                arguments.is_empty()
+                    && printable_string_expression(receiver, parameters, locals, string_parameters, known),
+            parser::Expression::MethodCall { receiver, name, arguments } if name == "indexof" =>
+                arguments.len() == 1
+                    && printable_string_expression(receiver, parameters, locals, string_parameters, known)
+                    && printable_string_expression(&arguments[0], parameters, locals, string_parameters, known),
+            parser::Expression::MethodCall { receiver, name, arguments } if name == "slice" =>
+                (1..=2).contains(&arguments.len())
+                    && printable_string_expression(receiver, parameters, locals, string_parameters, known)
+                    && arguments.iter().all(|argument| numeric_expression_supported(argument, parameters, locals, string_parameters, known)),
+            parser::Expression::MethodCall { receiver, name, arguments } if matches!(name.as_str(), "tolowercase" | "touppercase") =>
+                arguments.is_empty()
+                    && printable_string_expression(receiver, parameters, locals, string_parameters, known),
             parser::Expression::Call { name, arguments } if name == "file.isdir" || name == "input" || name == "env.get" || name == "warn" || name == "info" || name == "listInput" =>
                 arguments.len() == 1 && printable_string_expression(&arguments[0], parameters, locals, string_parameters, known),
             parser::Expression::Call { name, arguments } if known.get(name) == Some(&FunctionReturnKind::String) =>

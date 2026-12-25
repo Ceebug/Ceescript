@@ -7812,11 +7812,14 @@ fn c_runtime_statements(
                     .ok_or_else(|| format!("Unsupported runtime-native compound assignment target '{name}'"))?;
                 let value_expression = value;
                 let value = c_runtime_expression(value_expression, parameters, locals, string_parameters, functions)?;
-                if (runtime_c_parameter_is_string(parameters, string_parameters, name) || locals.get(name).is_some_and(|local| local.starts_with("@string:"))) && *op == parser::BinaryOp::Add {
-                    let helper = if c_runtime_expression_is_owned_string(value_expression, parameters, locals, string_parameters, functions) {
-                        "cs_string_concat_right_owned"
-                    } else {
-                        "cs_string_concat"
+                let target_owned = locals.get(name).is_some_and(|local| local.starts_with("@string:"));
+                if (runtime_c_parameter_is_string(parameters, string_parameters, name) || target_owned) && *op == parser::BinaryOp::Add {
+                    let value_owned = c_runtime_expression_is_owned_string(value_expression, parameters, locals, string_parameters, functions);
+                    let helper = match (target_owned, value_owned) {
+                        (true, true) => "cs_string_concat_owned",
+                        (true, false) => "cs_string_concat_left_owned",
+                        (false, true) => "cs_string_concat_right_owned",
+                        (false, false) => "cs_string_concat",
                     };
                     output.push_str(&format!("{pad}{target} = {helper}({target}, {value});\n"));
                     continue;

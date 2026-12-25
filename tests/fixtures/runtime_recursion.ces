@@ -1,5 +1,7 @@
 recursiveResult = recursiveAlias2(stringToNumber(args.get(0)));
 print recursiveResult;
+factorialResult = factorial(stringToNumber(args.get(2)));
+print factorialResult;
 parityResult = evenNumber(stringToNumber(args.get(1)));
 print parityResult;
 
@@ -8,6 +10,15 @@ fn recursiveCount n {
         return 0;
     } else {
         return recursiveCount(n - 1);
+    }
+    exit;
+}
+
+fn factorial n {
+    if n <= 1 {
+        return 1;
+    } else {
+        return n * factorial(n - 1);
     }
     exit;
 }

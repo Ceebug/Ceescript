@@ -1854,12 +1854,26 @@ fn runtime_function_body_supported(
             printable_string_expression(source, parameters, locals, string_parameters, known)
                 && printable_string_expression(destination, parameters, locals, string_parameters, known),
         parser::Statement::Assign { name, value, constant } =>
-            !constant && (parameters.contains(name) || locals.contains(name)) && !contains_string_expression(value, known) && !expression_returns_boolean(value, known) && expression_supported(value, parameters, locals, string_parameters, known),
+            !constant && (parameters.contains(name) || locals.contains(name))
+                && if runtime_parameter_is_string(parameters, string_parameters, name) {
+                    printable_string_expression(value, parameters, locals, string_parameters, known)
+                } else {
+                    !contains_string_expression(value, known)
+                        && !expression_returns_boolean(value, known)
+                        && expression_supported(value, parameters, locals, string_parameters, known)
+                },
         parser::Statement::PrivateAssign { name, value } =>
             locals.contains(name) && !contains_string_expression(value, known) && !expression_returns_boolean(value, known) && expression_supported(value, parameters, locals, string_parameters, known),
         parser::Statement::Increment { name, .. } => parameters.contains(name) || locals.contains(name),
-        parser::Statement::CompoundAssign { name, value, .. } =>
-            (parameters.contains(name) || locals.contains(name)) && !contains_string_expression(value, known) && expression_supported(value, parameters, locals, string_parameters, known),
+        parser::Statement::CompoundAssign { name, op, value } =>
+            (parameters.contains(name) || locals.contains(name))
+                && if runtime_parameter_is_string(parameters, string_parameters, name) {
+                    *op == parser::BinaryOp::Add
+                        && printable_string_expression(value, parameters, locals, string_parameters, known)
+                } else {
+                    !contains_string_expression(value, known)
+                        && expression_supported(value, parameters, locals, string_parameters, known)
+                },
         parser::Statement::Exit(_) | parser::Statement::Break | parser::Statement::Continue => true,
         parser::Statement::ExitApp(expression) => numeric_expression_supported(expression, parameters, locals, string_parameters, known),
         parser::Statement::If { condition, then_branch, else_branch } =>
@@ -7567,6 +7581,15 @@ fn c_runtime_statements(
                     .or_else(|| locals.get(name).cloned())
                     .ok_or_else(|| format!("Unsupported runtime-native compound assignment target '{name}'"))?;
                 let value = c_runtime_expression(value, parameters, locals, string_parameters, functions)?;
+                if runtime_c_parameter_is_string(parameters, string_parameters, name) && *op == parser::BinaryOp::Add {
+                    let helper = if c_runtime_expression_is_owned_string(value.as_str(), parameters, string_parameters, functions) {
+                        "cs_string_concat_right_owned"
+                    } else {
+                        "cs_string_concat"
+                    };
+                    output.push_str(&format!("{pad}{target} = {helper}({target}, {value});\n"));
+                    continue;
+                }
                 match op {
                     parser::BinaryOp::Add => output.push_str(&format!("{pad}{target} += ({value});\n")),
                     parser::BinaryOp::Subtract => output.push_str(&format!("{pad}{target} -= ({value});\n")),

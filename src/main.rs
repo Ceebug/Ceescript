@@ -1268,7 +1268,19 @@ fn infer_runtime_string_parameters(
                     }
                 }
             }
-            parser::Expression::Call { arguments, .. } | parser::Expression::Array(arguments) => {
+            parser::Expression::Call { name, arguments } if matches!(name.as_str(),
+                "abs" | "round" | "floor" | "ceil" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "sqrt" | "pow"
+                | "numbertostring" | "numbertohexstring"
+            ) => {
+                for argument in arguments {
+                    mark_non_string(argument, parameters, others);
+                    visit_expression(argument, parameters, strings, others);
+                }
+            }
+            parser::Expression::Call { arguments, .. } => {
+                for argument in arguments { visit_expression(argument, parameters, strings, others); }
+            }
+            parser::Expression::Array(arguments) => {
                 for argument in arguments {
                     mark_non_string(argument, parameters, others);
                     visit_expression(argument, parameters, strings, others);

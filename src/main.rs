@@ -1277,7 +1277,9 @@ fn infer_runtime_string_parameters(function: &UserFunction) -> Option<bool> {
         for statement in statements {
             match statement {
                 parser::Statement::Return(expression) | parser::Statement::Exit(expression) | parser::Statement::ExitApp(expression)
-                | parser::Statement::Print(expression) | parser::Statement::Expression(expression) => visit_expression(expression, parameters, strings, others),
+                | parser::Statement::Expression(expression) => visit_expression(expression, parameters, strings, others),
+                parser::Statement::Print(parser::Expression::Variable(name)) if parameters.contains(name) => { strings.insert(name.clone()); }
+                parser::Statement::Print(expression) => visit_expression(expression, parameters, strings, others),
                 parser::Statement::Assign { value, .. } | parser::Statement::PrivateAssign { value, .. } => visit_expression(value, parameters, strings, others),
                 parser::Statement::CompoundAssign { name, value, .. } => {
                     if parameters.contains(name) { others.insert(name.clone()); }
@@ -1440,7 +1442,7 @@ fn runtime_function_body_supported(
     fn printable_string_expression(expression: &parser::Expression, parameters: &[String], locals: &HashSet<String>, string_parameters: bool, known: &HashMap<String, FunctionReturnKind>) -> bool {
         match expression {
             parser::Expression::String(value) => value.is_ascii() && !value.chars().any(|character| character.is_ascii_control()),
-            parser::Expression::Variable(name) => (string_parameters && parameters.contains(name)) || locals.contains(name),
+            parser::Expression::Variable(name) => string_parameters && parameters.contains(name),
             parser::Expression::Call { name, arguments } => known.get(name) == Some(&FunctionReturnKind::String)
                 && arguments.iter().all(|argument| expression_supported(argument, parameters, locals, string_parameters, known)),
             _ => false,

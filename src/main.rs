@@ -1738,7 +1738,7 @@ fn infer_function_return_kind(
             parser::Expression::Boolean(_) => Some(FunctionReturnKind::Boolean),
             parser::Expression::String(_) | parser::Expression::FileRead(_) => Some(FunctionReturnKind::String),
             parser::Expression::Variable(name) if parameters.contains(name) => Some(if runtime_parameter_is_string(parameters, string_parameters, name) { FunctionReturnKind::String } else { FunctionReturnKind::Number }),
-            parser::Expression::Variable(name) if locals.contains(name) => Some(FunctionReturnKind::Number),
+            parser::Expression::Variable(name) if locals.contains(name) => Some(if runtime_local_is_string(locals, name) { FunctionReturnKind::String } else { FunctionReturnKind::Number }),
             parser::Expression::Property { name, .. } if name == "length" => Some(FunctionReturnKind::Number),
             parser::Expression::Binary { left, op, right } => match op {
                 parser::BinaryOp::Equal | parser::BinaryOp::NotEqual | parser::BinaryOp::Greater
@@ -1822,7 +1822,7 @@ fn runtime_function_body_supported(
     fn numeric_expression_supported(expression: &parser::Expression, parameters: &[String], locals: &HashSet<String>, string_parameters: &[bool], known: &HashMap<String, FunctionReturnKind>) -> bool {
         match expression {
             parser::Expression::Number(_) => true,
-            parser::Expression::Variable(name) => locals.contains(name)
+            parser::Expression::Variable(name) => (locals.contains(name) && !runtime_local_is_string(locals, name))
                 || (parameters.contains(name) && !runtime_parameter_is_string(parameters, string_parameters, name)),
             parser::Expression::UnaryMinus(value) => numeric_expression_supported(value, parameters, locals, string_parameters, known),
             parser::Expression::Binary { left, op, right } if matches!(op,
@@ -1850,7 +1850,8 @@ fn runtime_function_body_supported(
         match expression {
             parser::Expression::String(value) => value.is_ascii() && !value.chars().any(|character| character.is_ascii_control()),
             parser::Expression::FileRead(path) => printable_string_expression(path, parameters, locals, string_parameters, known),
-            parser::Expression::Variable(name) => runtime_parameter_is_string(parameters, string_parameters, name),
+            parser::Expression::Variable(name) => runtime_parameter_is_string(parameters, string_parameters, name)
+                || runtime_local_is_string(locals, name),
             parser::Expression::Binary { left, op: parser::BinaryOp::Add, right } =>
                 printable_string_expression(left, parameters, locals, string_parameters, known)
                     && printable_string_expression(right, parameters, locals, string_parameters, known),
@@ -1941,7 +1942,7 @@ fn runtime_function_body_supported(
                 && printable_string_expression(destination, parameters, locals, string_parameters, known),
         parser::Statement::Assign { name, value, constant } =>
             !constant && (parameters.contains(name) || locals.contains(name))
-                && if runtime_parameter_is_string(parameters, string_parameters, name) {
+                && if runtime_parameter_is_string(parameters, string_parameters, name) || runtime_local_is_string(locals, name) {
                     printable_string_expression(value, parameters, locals, string_parameters, known)
                 } else {
                     !contains_string_expression(value, known)
@@ -1949,11 +1950,17 @@ fn runtime_function_body_supported(
                         && expression_supported(value, parameters, locals, string_parameters, known)
                 },
         parser::Statement::PrivateAssign { name, value } =>
-            locals.contains(name) && !contains_string_expression(value, known) && !expression_returns_boolean(value, known) && expression_supported(value, parameters, locals, string_parameters, known),
+            locals.contains(name) && if runtime_local_is_string(locals, name) {
+                printable_string_expression(value, parameters, locals, string_parameters, known)
+            } else {
+                !contains_string_expression(value, known)
+                    && !expression_returns_boolean(value, known)
+                    && expression_supported(value, parameters, locals, string_parameters, known)
+            },
         parser::Statement::Increment { name, .. } => parameters.contains(name) || locals.contains(name),
         parser::Statement::CompoundAssign { name, op, value } =>
             (parameters.contains(name) || locals.contains(name))
-                && if runtime_parameter_is_string(parameters, string_parameters, name) {
+                && if runtime_parameter_is_string(parameters, string_parameters, name) || runtime_local_is_string(locals, name) {
                     *op == parser::BinaryOp::Add
                         && printable_string_expression(value, parameters, locals, string_parameters, known)
                 } else {

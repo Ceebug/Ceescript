@@ -1877,7 +1877,7 @@ fn infer_callsite_array_parameters(
     ) {
         match expression {
             parser::Expression::Call { name, arguments } => {
-                if let Some(function) = functions.get(name) {
+                if functions.contains_key(name) {
                     let values = arguments.iter().map(|argument| is_array(argument, arrays)).collect::<Vec<_>>();
                     observations.entry(name.clone()).or_default().push(values);
                 }

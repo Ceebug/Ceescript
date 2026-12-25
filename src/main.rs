@@ -1571,7 +1571,7 @@ fn evaluate(
                             }
                         }
                         if choices.is_empty() { return Err("listInput expects at least one choice".into()); }
-                        return Ok(Value::RuntimeString(RuntimeStringSource::NativeCall { operation: 9, arguments: vec![choices.join("\u{1f}")] }));
+                        return Ok(Value::RuntimeString(RuntimeStringSource::NativeCall { operation: 9, arguments: vec![choices.iter().map(|choice| encode_runtime_array_item(choice)).collect::<Vec<_>>().join("\u{1f}")] }));
                     }
                     _ => return Err("listInput expects an array or strings".into()),
                 }

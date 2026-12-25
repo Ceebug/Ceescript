@@ -9018,7 +9018,13 @@ fn generate_runtime_function_source(program: &parser::Program) -> Result<String,
             }
         }
         for (index, is_array) in function.runtime_array_parameters.iter().enumerate() {
-            if *is_array { source.push_str(&format!("    free(arg{index});\n")); }
+            if *is_array {
+                if function.runtime_kind == Some(FunctionReturnKind::String) {
+                    source.push_str(&format!("    if (result != arg{index}) free(arg{index});\n"));
+                } else {
+                    source.push_str(&format!("    free(arg{index});\n"));
+                }
+            }
         }
         source.push_str("    return result;\n}\n");
     }

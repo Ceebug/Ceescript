@@ -1324,11 +1324,11 @@ fn add_runtime_global_locals(
 }
 
 fn runtime_local_is_string(locals: &HashSet<String>, name: &str) -> bool {
-    locals.contains(&format!("@string:{name}")) || locals.contains(&format!("@array:{name}")) || locals.contains(&format!("@globalarray:{name}")) || locals.contains(&format!("@globalstring:{name}")) || locals.contains(&format!("@globalarray:{name}"))
+    locals.contains(&format!("@string:{name}")) || locals.contains(&format!("@array:{name}")) || locals.contains(&format!("@globalstring:{name}")) || locals.contains(&format!("@globalarray:{name}"))
 }
 
 fn runtime_local_is_array(locals: &HashSet<String>, name: &str) -> bool {
-    locals.contains(&format!("@array:{name}"))
+    locals.contains(&format!("@array:{name}")) || locals.contains(&format!("@globalarray:{name}"))
 }
 
 fn runtime_local_is_boolean(locals: &HashSet<String>, name: &str) -> bool {
@@ -8015,7 +8015,7 @@ fn c_runtime_expression_is_array(
 ) -> bool {
     match expression {
         parser::Expression::Array(_) => true,
-        parser::Expression::Variable(name) => locals.get(name).is_some_and(|local| local.starts_with("@array:")),
+        parser::Expression::Variable(name) => locals.get(name).is_some_and(|local| local.starts_with("@array:") || local.starts_with("@globalarray:")),
         parser::Expression::Call { name, .. } => matches!(name.as_str(), "file.list" | "getkey")
             || functions.get(name).is_some_and(|function| function.runtime_array_return),
         parser::Expression::MethodCall { receiver, name, .. } if matches!(name.as_str(), "slice" | "splice") => c_runtime_expression_is_array(receiver, locals, functions),

@@ -2111,3 +2111,18 @@ char *cs_native_env_get_owned(char *name) {
     free(name);
     return result;
 }
+
+
+double cs_string_to_number_owned(char *text) {
+    if (text == NULL) return NAN;
+    double value = cs_string_to_number(text);
+    free(text);
+    return value;
+}
+
+double cs_hex_to_number_owned(char *text) {
+    if (text == NULL) return NAN;
+    double value = cs_hex_to_number(text);
+    free(text);
+    return value;
+}

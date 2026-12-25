@@ -866,6 +866,11 @@ const char *cs_argument_at(int argc, char **argv, int32_t index) {
 #endif
 }
 
+const char *cs_argument_at_dynamic(int argc, char **argv, double index) {
+    if (!isfinite(index) || trunc(index) != index || index < 0.0 || index >= (double)INT32_MAX) return NULL;
+    return cs_argument_at(argc, argv, (int32_t)index);
+}
+
 static char *cs_duplicate_text(const char *text) {
     size_t length = strlen(text);
     char *copy = (char *)malloc(length + 1);

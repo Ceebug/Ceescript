@@ -1028,6 +1028,9 @@ enum CompiledAction {
     EnvironmentRemove {
         name: String,
     },
+    EnvironmentSetRuntime { name: StringOperand, value: StringOperand },
+    EnvironmentRemoveRuntime { name: StringOperand },
+
     ProcessStart {
         variable: String,
         path: String,
@@ -2940,55 +2943,40 @@ fn execute_statements(
                         if arguments.len() != 2 {
                             return Err("env.set expects exactly two arguments".into());
                         }
-                        let name = match evaluate(
-                            &arguments[0],
-                            variables,
-                            constants,
-                            functions,
-                            file_actions,
-                            in_function,
-                            return_value,
-                        )? {
-                            Value::String(value) if !value.is_empty() => value,
-                            Value::String(_) => {
-                                return Err("env.set variable name cannot be empty".into());
-                            }
+                        let name = match evaluate(&arguments[0], variables, constants, functions, file_actions, in_function, return_value)? {
+                            Value::String(value) if !value.is_empty() => StringOperand::Static(value),
+                            Value::String(_) => return Err("env.set variable name cannot be empty".into()),
+                            Value::RuntimeString(source) => StringOperand::Runtime(source),
                             _ => return Err("env.set variable name must be a string".into()),
                         };
-                        let value = match evaluate(
-                            &arguments[1],
-                            variables,
-                            constants,
-                            functions,
-                            file_actions,
-                            in_function,
-                            return_value,
-                        )? {
-                            Value::String(value) => value,
+                        let value = match evaluate(&arguments[1], variables, constants, functions, file_actions, in_function, return_value)? {
+                            Value::String(value) => StringOperand::Static(value),
+                            Value::RuntimeString(source) => StringOperand::Runtime(source),
                             _ => return Err("env.set value must be a string".into()),
                         };
-                        file_actions.push(CompiledAction::EnvironmentSet { name, value });
+                        match (&name, &value) {
+                            (StringOperand::Static(name), _) if name.is_empty() => return Err("env.set variable name cannot be empty".into()),
+                            (StringOperand::Static(_), StringOperand::Static(_)) => {
+                                let (StringOperand::Static(name), StringOperand::Static(value)) = (name, value) else { unreachable!() };
+                                file_actions.push(CompiledAction::EnvironmentSet { name, value });
+                            }
+                            _ => file_actions.push(CompiledAction::EnvironmentSetRuntime { name, value }),
+                        }
                     }
                     parser::Expression::Call { name, arguments } if name == "env.remove" => {
                         if arguments.len() != 1 {
                             return Err("env.remove expects exactly one argument".into());
                         }
-                        let name = match evaluate(
-                            &arguments[0],
-                            variables,
-                            constants,
-                            functions,
-                            file_actions,
-                            in_function,
-                            return_value,
-                        )? {
-                            Value::String(value) if !value.is_empty() => value,
-                            Value::String(_) => {
-                                return Err("env.remove variable name cannot be empty".into());
-                            }
+                        let name = match evaluate(&arguments[0], variables, constants, functions, file_actions, in_function, return_value)? {
+                            Value::String(value) if !value.is_empty() => StringOperand::Static(value),
+                            Value::String(_) => return Err("env.remove variable name cannot be empty".into()),
+                            Value::RuntimeString(source) => StringOperand::Runtime(source),
                             _ => return Err("env.remove variable name must be a string".into()),
                         };
-                        file_actions.push(CompiledAction::EnvironmentRemove { name });
+                        match name {
+                            StringOperand::Static(name) => file_actions.push(CompiledAction::EnvironmentRemove { name }),
+                            name => file_actions.push(CompiledAction::EnvironmentRemoveRuntime { name }),
+                        }
                     }
                     parser::Expression::Call { name, arguments } if name == "time.sleep" => {
                         if arguments.len() != 1 {
@@ -5436,6 +5424,50 @@ StreamKind::Stderr => stderr_write_id,
                                 .call(env_ref, &[name_address, value_address, overwrite]),
                         )
                     }
+                }
+                CompiledAction::EnvironmentSetRuntime { name, value } => {
+                    let imports = RuntimeImports { fopen: fopen_id, fclose: fclose_id, getenv: getenv_id, fseek: fseek_id, ftell: ftell_id, calloc: calloc_id, fread: fread_id, strlen: strlen_id, memcpy: memcpy_id, stdin_read: stdin_read_id, tcp_receive: tcp_receive_id, udp_receive: udp_receive_id, secure_random: secure_random_id };
+                    let mut owned = Vec::new();
+                    let mut emit_operand = |operand: &StringOperand, index: usize, module: &mut ObjectModule, builder: &mut FunctionBuilder| -> Result<IrValue, String> {
+                        match operand {
+                            StringOperand::Static(value) => declare_runtime_string(module, builder, pointer_type, "environment_value", index, value),
+                            StringOperand::Runtime(source) => {
+                                let (address, should_free) = emit_runtime_string_source(source, index, module, builder, pointer_type, long_type, &imports, argc, argv, &runtime_strings, &runtime_numbers, &network_handles)?;
+                                if should_free { owned.push(address); }
+                                Ok(address)
+                            }
+                        }
+                    };
+                    let name_address = emit_operand(name, index * 2, &mut module, &mut builder)?;
+                    let value_address = emit_operand(value, index * 2 + 1, &mut module, &mut builder)?;
+                    let env_ref = module.declare_func_in_func(env_set_id, builder.func);
+                    #[cfg(target_os = "windows")]
+                    let call = builder.ins().call(env_ref, &[name_address, value_address]);
+                    #[cfg(not(target_os = "windows"))]
+                    let call = {
+                        let overwrite = builder.ins().iconst(types::I32, 1);
+                        builder.ins().call(env_ref, &[name_address, value_address, overwrite])
+                    };
+                    let free_ref = module.declare_func_in_func(free_id, builder.func);
+                    for address in owned { builder.ins().call(free_ref, &[address]); }
+                    Some(call)
+                }
+                CompiledAction::EnvironmentRemoveRuntime { name } => {
+                    let imports = RuntimeImports { fopen: fopen_id, fclose: fclose_id, getenv: getenv_id, fseek: fseek_id, ftell: ftell_id, calloc: calloc_id, fread: fread_id, strlen: strlen_id, memcpy: memcpy_id, stdin_read: stdin_read_id, tcp_receive: tcp_receive_id, udp_receive: udp_receive_id, secure_random: secure_random_id };
+                    let (name_address, should_free) = match name {
+                        StringOperand::Static(value) => (declare_runtime_string(&mut module, &mut builder, pointer_type, "environment_name", index, value)?, false),
+                        StringOperand::Runtime(source) => emit_runtime_string_source(source, index, &mut module, &mut builder, pointer_type, long_type, &imports, argc, argv, &runtime_strings, &runtime_numbers, &network_handles)?,
+                    };
+                    let env_ref = module.declare_func_in_func(env_remove_id, builder.func);
+                    #[cfg(target_os = "windows")]
+                    let call = {
+                        let empty = declare_runtime_string(&mut module, &mut builder, pointer_type, "environment_empty", index, "")?;
+                        builder.ins().call(env_ref, &[name_address, empty])
+                    };
+                    #[cfg(not(target_os = "windows"))]
+                    let call = builder.ins().call(env_ref, &[name_address]);
+                    if should_free { let free_ref = module.declare_func_in_func(free_id, builder.func); builder.ins().call(free_ref, &[name_address]); }
+                    Some(call)
                 }
                 CompiledAction::EnvironmentRemove { name } => {
                     let name_address =

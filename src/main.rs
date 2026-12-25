@@ -1313,9 +1313,23 @@ fn infer_runtime_string_parameters(
                 mark_non_string(receiver, parameters, others);
                 mark_non_string(index, parameters, others);
             }
-            parser::Expression::MethodCall { receiver, arguments, .. } => {
-                mark_non_string(receiver, parameters, others);
-                for argument in arguments { mark_non_string(argument, parameters, others); }
+            parser::Expression::MethodCall { receiver, name, arguments } => {
+                if let parser::Expression::Variable(variable) = &**receiver {
+                    if parameters.contains(variable) { strings.insert(variable.clone()); }
+                } else {
+                    visit_expression(receiver, parameters, strings, others);
+                }
+                if name == "indexof" {
+                    for argument in arguments {
+                        if let parser::Expression::Variable(variable) = argument {
+                            if parameters.contains(variable) { strings.insert(variable.clone()); }
+                        } else {
+                            visit_expression(argument, parameters, strings, others);
+                        }
+                    }
+                } else {
+                    for argument in arguments { mark_non_string(argument, parameters, others); }
+                }
             }
             parser::Expression::Property { receiver, name } if name == "length" => {
                 if let parser::Expression::Variable(variable) = &**receiver {
@@ -1628,6 +1642,8 @@ fn infer_function_return_kind(
                     Some(FunctionReturnKind::String),
                 _ => Some(FunctionReturnKind::Number),
             },
+            parser::Expression::MethodCall { name, .. } if matches!(name.as_str(), "slice" | "tolowercase" | "touppercase") => Some(FunctionReturnKind::String),
+            parser::Expression::MethodCall { name, .. } if matches!(name.as_str(), "length" | "indexof") => Some(FunctionReturnKind::Number),
             parser::Expression::Call { name, .. } if name == "file.isdir" => Some(FunctionReturnKind::Boolean),
             parser::Expression::Call { name, .. } if matches!(name.as_str(), "input" | "env.get" | "stdin.read" | "numbertostring" | "numbertohexstring" | "random.secure" | "system.info" | "terminal.info" | "cursor.hide" | "cursor.show" | "cls" | "clear" | "warn" | "info" | "random.secure") => Some(FunctionReturnKind::String),
             parser::Expression::Call { name, .. } if name == "stringtonumber" || name == "hexstringtonumber" || name == "time.sleep" => Some(FunctionReturnKind::Number),
@@ -1734,11 +1750,22 @@ fn runtime_function_body_supported(
                 arguments.len() == 1 && printable_string_expression(&arguments[0], parameters, locals, string_parameters, known),
             parser::Expression::Call { name, arguments } if name == "stringtonumber" || name == "hexstringtonumber" =>
                 arguments.len() == 1 && printable_string_expression(&arguments[0], parameters, locals, string_parameters, known),
+            parser::Expression::MethodCall { receiver, name, arguments } if name == "length" =>
+                arguments.is_empty() && printable_string_expression(receiver, parameters, locals, string_parameters, known),
+            parser::Expression::MethodCall { receiver, name, arguments } if name == "indexof" =>
+                arguments.len() == 1 && printable_string_expression(receiver, parameters, locals, string_parameters, known)
+                    && printable_string_expression(&arguments[0], parameters, locals, string_parameters, known),
             parser::Expression::Call { name, arguments } if name == "time.sleep" =>
                 arguments.len() == 1 && numeric_expression_supported(&arguments[0], parameters, locals, string_parameters, known),
             parser::Expression::Call { name, arguments } if matches!(name.as_str(), "stdin.read" | "system.info" | "terminal.info" | "cursor.hide" | "cursor.show" | "cls" | "clear") => arguments.is_empty(),
             parser::Expression::Call { name, arguments } if name == "numbertostring" || name == "numbertohexstring" || name == "random.secure" =>
                 arguments.len() == 1 && numeric_expression_supported(&arguments[0], parameters, locals, string_parameters, known),
+            parser::Expression::MethodCall { receiver, name, arguments } if matches!(name.as_str(), "slice" | "tolowercase" | "touppercase") =>
+                printable_string_expression(receiver, parameters, locals, string_parameters, known)
+                    && arguments.iter().all(|argument| expression_supported(argument, parameters, locals, string_parameters, known)),
+            parser::Expression::MethodCall { receiver, name, arguments } if matches!(name.as_str(), "length" | "indexof") =>
+                expression_supported(receiver, parameters, locals, string_parameters, known)
+                    && arguments.iter().all(|argument| expression_supported(argument, parameters, locals, string_parameters, known)),
             parser::Expression::Call { name, arguments } => known.get(name) == Some(&FunctionReturnKind::String)
                 && arguments.iter().all(|argument| expression_supported(argument, parameters, locals, string_parameters, known)),
             _ => false,
@@ -7000,6 +7027,8 @@ fn c_runtime_expression_is_string(
         parser::Expression::Binary { left, op: parser::BinaryOp::Add, right } =>
             c_runtime_expression_is_string(left, parameters, string_parameters, functions)
                 && c_runtime_expression_is_string(right, parameters, string_parameters, functions),
+        parser::Expression::MethodCall { name, .. } =>
+            matches!(name.as_str(), "slice" | "tolowercase" | "touppercase"),
         parser::Expression::Call { name, .. } =>
             matches!(name.as_str(),
                 "input" | "env.get" | "stdin.read" | "numbertostring" | "numbertohexstring"
@@ -7045,6 +7074,47 @@ fn c_runtime_expression(
             .map(|index| format!("arg{index}"))
             .or_else(|| locals.get(name).cloned())
             .ok_or_else(|| format!("Runtime-native function references unsupported variable '{name}'")),
+        parser::Expression::MethodCall { receiver, name, arguments } => {
+            let receiver_value = c_runtime_expression(receiver, parameters, locals, string_parameters, functions)?;
+            let receiver_owned = c_runtime_expression_is_owned_string(receiver, parameters, string_parameters, functions);
+            match name.as_str() {
+                "length" if arguments.is_empty() => {
+                    if receiver_owned { Ok(format!("((double)cs_utf8_length_owned({receiver_value}))")) }
+                    else { Ok(format!("((double)cs_utf8_length({receiver_value}))")) }
+                }
+                "slice" if (1..=2).contains(&arguments.len()) => {
+                    let start = c_runtime_expression(&arguments[0], parameters, locals, string_parameters, functions)?;
+                    let end = if arguments.len() == 2 {
+                        c_runtime_expression(&arguments[1], parameters, locals, string_parameters, functions)?
+                    } else { "NAN".to_owned() };
+                    if receiver_owned {
+                        Ok(format!("cs_utf8_substring_dynamic_owned({receiver_value}, {start}, {end})"))
+                    } else {
+                        Ok(format!("cs_utf8_substring_dynamic({receiver_value}, {start}, {end})"))
+                    }
+                }
+                "tolowercase" | "touppercase" if arguments.is_empty() => {
+                    let uppercase = if name == "touppercase" { 1 } else { 0 };
+                    if receiver_owned {
+                        Ok(format!("cs_utf8_case_convert_owned({receiver_value}, {uppercase})"))
+                    } else {
+                        Ok(format!("cs_utf8_case_convert({receiver_value}, {uppercase})"))
+                    }
+                }
+                "indexof" if arguments.len() == 1 && c_runtime_expression_is_string(&arguments[0], parameters, string_parameters, functions) => {
+                    let needle = c_runtime_expression(&arguments[0], parameters, locals, string_parameters, functions)?;
+                    let needle_owned = c_runtime_expression_is_owned_string(&arguments[0], parameters, string_parameters, functions);
+                    let helper = match (receiver_owned, needle_owned) {
+                        (true, true) => "cs_utf8_index_of_owned",
+                        (true, false) => "cs_utf8_index_of_receiver_owned",
+                        (false, true) => "cs_utf8_index_of_needle_owned",
+                        (false, false) => "cs_utf8_index_of",
+                    };
+                    Ok(format!("((double){helper}({receiver_value}, {needle}))"))
+                }
+                _ => Err(format!("Unsupported runtime-native string method '{name}'")),
+            }
+        }
         parser::Expression::Property { receiver, name } if name == "length" => {
             match &**receiver {
                 parser::Expression::String(value) => Ok(format!("((double)cs_utf8_length({value:?}))")),

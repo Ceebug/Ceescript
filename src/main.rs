@@ -1825,7 +1825,7 @@ fn infer_callsite_parameter_types(
             }
             parser::Expression::Property { .. } => Some(false),
             parser::Expression::MethodCall { name, .. } if matches!(name.as_str(), "slice" | "tolowercase" | "touppercase") => Some(true),
-            parser::Expression::MethodCall { name, .. } if matches!(name.as_str(), "length" | "indexof") => Some(false),
+            parser::Expression::MethodCall { name, .. } if matches!(name.as_str(), "length" | "indexof" | "contains" | "includes") => Some(false),
             parser::Expression::Call { name, arguments } => {
                 if let Some(method) = runtime_dotted_method_expression(name, arguments) {
                     expression_type(&method, functions, variables)

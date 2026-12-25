@@ -117,9 +117,13 @@ pub fn emit_c_tables(program: &RuntimeProgram) -> Result<String, String> {
 
     fn emit_code(name: &str, code: &[Instruction], output: &mut String) {
         output.push_str(&format!("static const CsVmInstruction {name}[] = {{\n"));
-        for instruction in code {
-            let (op, number, text, argument) = opcode(instruction);
-            output.push_str(&format!("    {{{op}, {number}, {text}, {argument}}},\n"));
+        if code.is_empty() {
+            output.push_str("    {CS_VM_PUSH_NULL, 0.0, NULL, 0},\n");
+        } else {
+            for instruction in code {
+                let (op, number, text, argument) = opcode(instruction);
+                output.push_str(&format!("    {{{op}, {number}, {text}, {argument}}},\n"));
+            }
         }
         output.push_str("};\n");
     }

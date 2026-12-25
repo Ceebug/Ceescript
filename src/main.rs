@@ -1229,7 +1229,7 @@ fn runtime_expression_is_string_for_function(
     known: &HashMap<String, FunctionReturnKind>,
 ) -> bool {
     match expression {
-        parser::Expression::String(_) | parser::Expression::FileRead(_) => true,
+        parser::Expression::String(_) | parser::Expression::FileRead(_) | parser::Expression::Array(_) | parser::Expression::Index(_, _) => true,
         parser::Expression::Variable(name) =>
             runtime_parameter_is_string(parameters, parameter_types, name)
                 || string_locals.contains(name),
@@ -1404,8 +1404,13 @@ fn infer_runtime_string_parameters(
                 }
             }
             parser::Expression::Index(receiver, index) => {
-                mark_non_string(receiver, parameters, others);
+                if let parser::Expression::Variable(name) = &**receiver {
+                    if parameters.contains(name) { strings.insert(name.clone()); }
+                } else {
+                    visit_expression(receiver, parameters, strings, others);
+                }
                 mark_non_string(index, parameters, others);
+                visit_expression(index, parameters, strings, others);
             }
             parser::Expression::MethodCall { receiver, name, arguments } => {
                 if let parser::Expression::Variable(variable) = &**receiver {
@@ -1510,7 +1515,7 @@ fn infer_callsite_parameter_types(
         variables: &HashMap<String, bool>,
     ) -> Option<bool> {
         match expression {
-            parser::Expression::String(_) | parser::Expression::FileRead(_) => Some(true),
+            parser::Expression::String(_) | parser::Expression::FileRead(_) | parser::Expression::Array(_) | parser::Expression::Index(_, _) => Some(true),
             parser::Expression::Number(_) => Some(false),
             parser::Expression::Variable(name) => variables.get(name).copied(),
             parser::Expression::UnaryMinus(value) => (expression_type(value, functions, variables) == Some(false)).then_some(false),
@@ -1809,7 +1814,7 @@ fn runtime_function_body_supported(
 
     fn contains_string_expression(expression: &parser::Expression, known: &HashMap<String, FunctionReturnKind>) -> bool {
         match expression {
-            parser::Expression::String(_) | parser::Expression::FileRead(_) => true,
+            parser::Expression::String(_) | parser::Expression::FileRead(_) | parser::Expression::Array(_) | parser::Expression::Index(_, _) => true,
             parser::Expression::Call { name, .. } => matches!(name.as_str(), "input" | "env.get" | "stdin.read" | "numbertostring" | "numbertohexstring" | "random.secure" | "system.info" | "terminal.info" | "cursor.hide" | "cursor.show" | "cls" | "clear" | "warn" | "info")
                 || known.get(name) == Some(&FunctionReturnKind::String),
             parser::Expression::Binary { left, right, .. } => contains_string_expression(left, known) || contains_string_expression(right, known),
@@ -1849,6 +1854,9 @@ fn runtime_function_body_supported(
     fn printable_string_expression(expression: &parser::Expression, parameters: &[String], locals: &HashSet<String>, string_parameters: &[bool], known: &HashMap<String, FunctionReturnKind>) -> bool {
         match expression {
             parser::Expression::String(value) => value.is_ascii() && !value.chars().any(|character| character.is_ascii_control()),
+            parser::Expression::Array(items) => items.iter().all(|item| expression_supported(item, parameters, locals, string_parameters, known)),
+            parser::Expression::Index(receiver, index) => printable_string_expression(receiver, parameters, locals, string_parameters, known)
+                && numeric_expression_supported(index, parameters, locals, string_parameters, known),
             parser::Expression::FileRead(path) => printable_string_expression(path, parameters, locals, string_parameters, known),
             parser::Expression::Variable(name) => runtime_parameter_is_string(parameters, string_parameters, name)
                 || runtime_local_is_string(locals, name),
@@ -7271,7 +7279,7 @@ fn c_runtime_expression_is_string(
     functions: &HashMap<String, UserFunction>,
 ) -> bool {
     match expression {
-        parser::Expression::String(_) | parser::Expression::FileRead(_) => true,
+        parser::Expression::String(_) | parser::Expression::FileRead(_) | parser::Expression::Array(_) | parser::Expression::Index(_, _) => true,
         parser::Expression::Variable(name) => runtime_c_parameter_is_string(parameters, string_parameters, name)
             || locals.get(name).is_some_and(|local| local.starts_with("@string:")),
         parser::Expression::Binary { left, op: parser::BinaryOp::Add, right } =>
@@ -7409,6 +7417,36 @@ fn c_runtime_expression(
 ) -> Result<String, String> {
     match expression {
         parser::Expression::Number(value) if value.is_finite() => Ok(format!("{value:?}")),
+        parser::Expression::Null => Ok("cs_duplicate_text(\\"null\\")".into()),
+        parser::Expression::Array(items) => {
+            let values = items.iter().map(|item| {
+                if matches!(item, parser::Expression::Null) {
+                    return Ok("cs_duplicate_text(\\"null\\")".to_owned());
+                }
+                let value = c_runtime_expression(item, parameters, locals, string_parameters, functions)?;
+                if c_runtime_expression_is_boolean(item, functions) {
+                    Ok(format!("cs_boolean_to_string({value})"))
+                } else if c_runtime_expression_is_string(item, parameters, locals, string_parameters, functions) {
+                    if c_runtime_expression_is_owned_string(item, parameters, locals, string_parameters, functions) {
+                        Ok(value)
+                    } else {
+                        Ok(format!("cs_duplicate_text({value})"))
+                    }
+                } else {
+                    Ok(format!("cs_number_to_string({value})"))
+                }
+            }).collect::<Result<Vec<_>, String>>()?;
+            if values.is_empty() {
+                Ok("cs_array_build_owned(NULL, 0)".into())
+            } else {
+                Ok(format!("cs_array_build_owned((char *[]){{{}}}, {})", values.join(", "), values.len()))
+            }
+        }
+        parser::Expression::Index(array, index) => {
+            let array_value = c_runtime_expression(array, parameters, locals, string_parameters, functions)?;
+            let index_value = c_runtime_expression(index, parameters, locals, string_parameters, functions)?;
+            Ok(format!("cs_array_get_dynamic({array_value}, {index_value})"))
+        }
         parser::Expression::FileRead(path) => match &**path {
             parser::Expression::String(value) => Ok(format!("cs_file_read_text({value:?})")),
             parser::Expression::Variable(name) if runtime_c_parameter_is_string(parameters, string_parameters, name) => {

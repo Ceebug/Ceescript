@@ -5256,10 +5256,12 @@ let ftell_id = module
                     let function_ref = module.declare_func_in_func(function, builder.func);
                     let call = builder.ins().call(function_ref, &[array_address, from_start, updated_address]);
                     let removed = builder.inst_results(call)[0];
-                    let updated = builder.ins().stack_load(pointer_type, pointer_type, updated_slot, 0);
                     let null = builder.ins().iconst(pointer_type, 0);
                     let failed = builder.ins().icmp(IntCC::Equal, removed, null);
                     emit_return_if(&mut builder, failed);
+                    let updated = builder.ins().stack_load(pointer_type, pointer_type, updated_slot, 0);
+                    let update_failed = builder.ins().icmp(IntCC::Equal, updated, null);
+                    emit_return_if(&mut builder, update_failed);
                     builder.ins().stack_store(pointer_type, updated, array_slot, 0);
                     let result_slot = *runtime_strings.entry(result_variable.clone()).or_insert_with(|| builder.create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot, pointer_type.bytes(), pointer_type.bytes().trailing_zeros() as u8)));
                     builder.ins().stack_store(pointer_type, removed, result_slot, 0);

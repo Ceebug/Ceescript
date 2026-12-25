@@ -2567,3 +2567,10 @@ char *cs_native_env_remove_owned(char *name) {
     free(name);
     return status == 0 ? cs_duplicate_text("") : NULL;
 }
+
+intptr_t cs_process_start_owned_path(char *path) {
+    if (path == NULL) return (intptr_t)-1;
+    intptr_t handle = cs_process_start(path);
+    free(path);
+    return handle;
+}

@@ -2219,10 +2219,7 @@ fn evaluate(
             if constants.contains(&receiver_key) && matches!(method, "push" | "pop" | "shift" | "unshift" | "splice") {
                 return Err(format!("Cannot modify constant array '{receiver}'"));
             }
-            if method == "unshift" {
-                return Err("array.unshift cannot yet be lowered to runtime execution".into());
-            }
-            if matches!(method, "push" | "pop" | "shift" | "splice") {
+            if matches!(method, "push" | "pop" | "shift" | "unshift" | "splice") {
                 let encoded = value_to_runtime_array_encoding(&Value::Array(values))?;
                 file_actions.push(CompiledAction::LoadRuntimeString {
                     name: receiver_key.clone(),

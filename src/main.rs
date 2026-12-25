@@ -845,6 +845,7 @@ enum RuntimeStringSource {
     ArrayItem { source: Box<RuntimeStringSource>, index: usize },
     Slice { source: Box<RuntimeStringSource>, start: usize, end: Option<usize> },
     SliceDynamic { source: Box<RuntimeStringSource>, start: RuntimeNumberOperand, end: Option<RuntimeNumberOperand> },
+    ArraySliceDynamic { source: Box<RuntimeStringSource>, start: RuntimeNumberOperand, end: Option<RuntimeNumberOperand> },
     CaseConvert { source: Box<RuntimeStringSource>, uppercase: bool },
 }
 
@@ -1964,6 +1965,18 @@ fn evaluate(
             for argument in arguments { evaluated.push(evaluate(argument, variables, constants, functions, file_actions, in_function, return_value)?); }
             match method {
                 "length" if evaluated.is_empty() => Ok(Value::RuntimeNumber(RuntimeNumberSource::ArrayLength(Box::new(source)))),
+                "slice" if (1..=2).contains(&evaluated.len()) => {
+                    let to_operand = |value: Value, label: &str| -> Result<RuntimeNumberOperand, String> {
+                        match value {
+                            Value::Number(number) => Ok(RuntimeNumberOperand::Static(number)),
+                            Value::RuntimeNumber(number) => Ok(RuntimeNumberOperand::Runtime(Box::new(number))),
+                            _ => Err(format!("{label} must be a number")),
+                        }
+                    };
+                    let start = to_operand(evaluated.remove(0), "array slice start")?;
+                    let end = if evaluated.is_empty() { None } else { Some(to_operand(evaluated.remove(0), "array slice end")?) };
+                    Ok(Value::RuntimeArray(RuntimeStringSource::ArraySliceDynamic { source: Box::new(source), start, end }))
+                }
                 "pop" | "shift" if evaluated.is_empty() => {
                     let key = if variables.contains_key(&format!("\0private:{receiver}")) {
                         format!("\0private:{receiver}")
@@ -3933,6 +3946,38 @@ fn emit_runtime_string_source(
                 let mut free_signature = module.make_signature(); free_signature.params.push(AbiParam::new(pointer_type));
                 let free = module.declare_function("free", Linkage::Import, &free_signature).map_err(|e| e.to_string())?;
                 let free_ref = module.declare_func_in_func(free, builder.func); builder.ins().call(free_ref, &[input]);
+            }
+            let address = builder.inst_results(call)[0];
+            let null = builder.ins().iconst(pointer_type, 0);
+            let failed = builder.ins().icmp(IntCC::Equal, address, null);
+            emit_return_if(builder, failed);
+            Ok((address, true))
+        }
+        RuntimeStringSource::ArraySliceDynamic { source, start, end } => {
+            let (input, should_free) = emit_runtime_string_source(source, index, module, builder, pointer_type, long_type, imports, argc, argv, runtime_strings, runtime_numbers, network_handles)?;
+            let start_value = match start {
+                RuntimeNumberOperand::Static(value) => builder.ins().f64const(*value),
+                RuntimeNumberOperand::Runtime(value) => emit_runtime_number(value, index, module, builder, pointer_type, long_type, imports, argc, argv, runtime_strings, runtime_numbers, network_handles)?,
+            };
+            let end_value = match end {
+                Some(RuntimeNumberOperand::Static(value)) => builder.ins().f64const(*value),
+                Some(RuntimeNumberOperand::Runtime(value)) => emit_runtime_number(value, index + 1, module, builder, pointer_type, long_type, imports, argc, argv, runtime_strings, runtime_numbers, network_handles)?,
+                None => builder.ins().f64const(f64::NAN),
+            };
+            let mut signature = module.make_signature();
+            signature.params.push(AbiParam::new(pointer_type));
+            signature.params.push(AbiParam::new(types::F64));
+            signature.params.push(AbiParam::new(types::F64));
+            signature.returns.push(AbiParam::new(pointer_type));
+            let function = module.declare_function("cs_array_slice", Linkage::Import, &signature).map_err(|error| error.to_string())?;
+            let function_ref = module.declare_func_in_func(function, builder.func);
+            let call = builder.ins().call(function_ref, &[input, start_value, end_value]);
+            if should_free {
+                let mut free_signature = module.make_signature();
+                free_signature.params.push(AbiParam::new(pointer_type));
+                let free = module.declare_function("free", Linkage::Import, &free_signature).map_err(|error| error.to_string())?;
+                let free_ref = module.declare_func_in_func(free, builder.func);
+                builder.ins().call(free_ref, &[input]);
             }
             let address = builder.inst_results(call)[0];
             let null = builder.ins().iconst(pointer_type, 0);

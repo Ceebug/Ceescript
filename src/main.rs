@@ -1356,7 +1356,7 @@ fn runtime_local_is_array(locals: &HashSet<String>, name: &str) -> bool {
 }
 
 fn runtime_local_is_boolean(locals: &HashSet<String>, name: &str) -> bool {
-    locals.contains(&format!("@globalboolean:{name}"))
+    locals.contains(&format!("@boolean:{name}")) || locals.contains(&format!("@globalboolean:{name}"))
 }
 
 fn runtime_expression_is_string_for_function(
@@ -1382,6 +1382,67 @@ fn runtime_expression_is_string_for_function(
                 || known.get(name) == Some(&FunctionReturnKind::String),
         _ => false,
     }
+}
+
+fn runtime_expression_is_boolean_for_function(
+    expression: &parser::Expression,
+    boolean_locals: &HashSet<String>,
+    known: &HashMap<String, FunctionReturnKind>,
+) -> bool {
+    match expression {
+        parser::Expression::Boolean(_) => true,
+        parser::Expression::Variable(name) =>
+            boolean_locals.contains(name)
+                || boolean_locals.contains(&format!("@boolean:{name}"))
+                || known.get(name) == Some(&FunctionReturnKind::Boolean),
+        parser::Expression::Binary { op, .. } => matches!(op,
+            parser::BinaryOp::Equal | parser::BinaryOp::NotEqual | parser::BinaryOp::Greater
+            | parser::BinaryOp::Less | parser::BinaryOp::GreaterEqual | parser::BinaryOp::LessEqual
+            | parser::BinaryOp::And | parser::BinaryOp::Or),
+        parser::Expression::MethodCall { name, .. } => matches!(name.as_str(), "contains" | "includes"),
+        parser::Expression::Call { name, .. } =>
+            name == "file.isdir" || known.get(name) == Some(&FunctionReturnKind::Boolean),
+        _ => false,
+    }
+}
+
+fn collect_runtime_boolean_private_names(
+    statements: &[parser::Statement],
+    known: &HashMap<String, FunctionReturnKind>,
+) -> HashSet<String> {
+    let private_names = collect_runtime_private_names(statements);
+    let mut boolean_names = HashSet::new();
+    let mut other_names = HashSet::new();
+    fn visit(
+        statements: &[parser::Statement],
+        private_names: &HashSet<String>,
+        known: &HashMap<String, FunctionReturnKind>,
+        booleans: &mut HashSet<String>,
+        others: &mut HashSet<String>,
+    ) {
+        for statement in statements {
+            match statement {
+                parser::Statement::PrivateAssign { name, value }
+                | parser::Statement::Assign { name, value, .. } if private_names.contains(name) => {
+                    if runtime_expression_is_boolean_for_function(value, booleans, known) {
+                        booleans.insert(name.clone());
+                    } else {
+                        others.insert(name.clone());
+                    }
+                }
+                parser::Statement::If { then_branch, else_branch, .. } => {
+                    visit(then_branch, private_names, known, booleans, others);
+                    visit(else_branch, private_names, known, booleans, others);
+                }
+                parser::Statement::While { body, .. } =>
+                    visit(body, private_names, known, booleans, others),
+                _ => {}
+            }
+        }
+    }
+    visit(statements, &private_names, known, &mut boolean_names, &mut other_names);
+    boolean_names.retain(|name| !other_names.contains(name));
+    boolean_names
 }
 
 fn collect_runtime_string_private_names(
@@ -8375,7 +8436,7 @@ fn c_runtime_string_coercion(
         return Ok(("cs_duplicate_text(\"null\")".into(), true));
     }
     let value = c_runtime_expression(expression, parameters, locals, string_parameters, functions)?;
-    if c_runtime_expression_is_boolean(expression, functions) {
+    if c_runtime_expression_is_boolean(expression, locals, functions) {
         return Ok((format!("cs_boolean_to_string({value})"), true));
     }
     if c_runtime_expression_is_string(expression, parameters, locals, string_parameters, functions) {
@@ -8398,6 +8459,7 @@ fn c_runtime_expression_is_owned_string(
 
 fn c_runtime_expression_is_boolean(
     expression: &parser::Expression,
+    locals: &HashMap<String, String>,
     functions: &HashMap<String, UserFunction>,
 ) -> bool {
     match expression {
@@ -8406,7 +8468,9 @@ fn c_runtime_expression_is_boolean(
             parser::BinaryOp::Equal | parser::BinaryOp::NotEqual | parser::BinaryOp::Greater
             | parser::BinaryOp::Less | parser::BinaryOp::GreaterEqual | parser::BinaryOp::LessEqual
             | parser::BinaryOp::And | parser::BinaryOp::Or),
-        parser::Expression::Variable(name) => functions.values().any(|function| function.runtime_global_types.get(name) == Some(&FunctionReturnKind::Boolean)),
+        parser::Expression::Variable(name) =>
+            locals.get(name).is_some_and(|local| local.starts_with("@boolean:") || local.starts_with("@globalboolean:"))
+                || functions.values().any(|function| function.runtime_global_types.get(name) == Some(&FunctionReturnKind::Boolean)),
         parser::Expression::Call { name, .. } => name == "file.isdir"
             || functions.get(name).is_some_and(|function| function.runtime_kind == Some(FunctionReturnKind::Boolean)),
         parser::Expression::MethodCall { name, .. } => matches!(name.as_str(), "contains" | "includes"),
@@ -8465,7 +8529,7 @@ fn c_runtime_interpolation_expression(
         };
         let part = match expression {
             parser::Expression::Null => "cs_duplicate_text(\"null\")".to_owned(),
-            expression if c_runtime_expression_is_boolean(expression, functions) => {
+            expression if c_runtime_expression_is_boolean(expression, locals, functions) => {
                 let code = c_runtime_expression(expression, parameters, locals, string_parameters, functions)?;
                 format!("cs_boolean_to_string({code})")
             }
@@ -8514,7 +8578,7 @@ fn c_runtime_expression(
                     return Ok("cs_duplicate_text(\"null\")".to_owned());
                 }
                 let value = c_runtime_expression(item, parameters, locals, string_parameters, functions)?;
-                if c_runtime_expression_is_boolean(item, functions) {
+                if c_runtime_expression_is_boolean(item, locals, functions) {
                     Ok(format!("cs_boolean_to_string({value})"))
                 } else if c_runtime_expression_is_string(item, parameters, locals, string_parameters, functions) {
                     if c_runtime_expression_is_owned_string(item, parameters, locals, string_parameters, functions) {
@@ -8626,7 +8690,7 @@ fn c_runtime_expression(
                             return Ok("cs_duplicate_text(\"null\")".to_owned());
                         }
                         let value = c_runtime_expression(argument, parameters, locals, string_parameters, functions)?;
-                        if c_runtime_expression_is_boolean(argument, functions) {
+                        if c_runtime_expression_is_boolean(argument, locals, functions) {
                             Ok(format!("cs_boolean_to_string({value})"))
                         } else if c_runtime_expression_is_string(argument, parameters, locals, string_parameters, functions) {
                             if c_runtime_expression_is_owned_string(argument, parameters, locals, string_parameters, functions) { Ok(value) }
@@ -8658,7 +8722,7 @@ fn c_runtime_expression(
                             return Ok("cs_duplicate_text(\"null\")".to_owned());
                         }
                         let value = c_runtime_expression(argument, parameters, locals, string_parameters, functions)?;
-                        if c_runtime_expression_is_boolean(argument, functions) {
+                        if c_runtime_expression_is_boolean(argument, locals, functions) {
                             Ok(format!("cs_boolean_to_string({value})"))
                         } else if c_runtime_expression_is_string(argument, parameters, locals, string_parameters, functions) {
                             if c_runtime_expression_is_owned_string(argument, parameters, locals, string_parameters, functions) { Ok(value) }
@@ -8691,7 +8755,7 @@ fn c_runtime_expression(
                     let argument = &arguments[0];
                     let (needle, needle_owned) = if matches!(argument, parser::Expression::Null) {
                         ("cs_duplicate_text(\"null\")".to_owned(), true)
-                    } else if c_runtime_expression_is_boolean(argument, functions) {
+                    } else if c_runtime_expression_is_boolean(argument, locals, functions) {
                         (format!("cs_boolean_to_string({})", c_runtime_expression(argument, parameters, locals, string_parameters, functions)?), true)
                     } else if c_runtime_expression_is_string(argument, parameters, locals, string_parameters, functions) {
                         (c_runtime_expression(argument, parameters, locals, string_parameters, functions)?, c_runtime_expression_is_owned_string(argument, parameters, locals, string_parameters, functions))
@@ -8710,7 +8774,7 @@ fn c_runtime_expression(
                     let argument = &arguments[0];
                     let (needle, needle_owned) = if matches!(argument, parser::Expression::Null) {
                         ("cs_duplicate_text(\"null\")".to_owned(), true)
-                    } else if c_runtime_expression_is_boolean(argument, functions) {
+                    } else if c_runtime_expression_is_boolean(argument, locals, functions) {
                         (format!("cs_boolean_to_string({})", c_runtime_expression(argument, parameters, locals, string_parameters, functions)?), true)
                     } else if c_runtime_expression_is_string(argument, parameters, locals, string_parameters, functions) {
                         (c_runtime_expression(argument, parameters, locals, string_parameters, functions)?, c_runtime_expression_is_owned_string(argument, parameters, locals, string_parameters, functions))
@@ -9137,7 +9201,7 @@ fn c_runtime_statements(
             parser::Statement::Print(expression) => {
                 let value = c_runtime_expression(expression, parameters, locals, string_parameters, functions)?;
                 let is_string = c_runtime_expression_is_string(expression, parameters, locals, string_parameters, functions);
-                let is_boolean = c_runtime_expression_is_boolean(expression, functions);
+                let is_boolean = c_runtime_expression_is_boolean(expression, locals, functions);
                 if is_string && matches!(expression, parser::Expression::Variable(name) if parameters.contains_key(name)) {
                     output.push_str(&format!("{pad}(void)cs_print({value});\n"));
                 } else if is_string && matches!(expression, parser::Expression::String(_)) {

@@ -1749,7 +1749,8 @@ char *cs_native_call(uint32_t operation, const char *argument1, const char *argu
         char result[64];
         if (strcmp(argument1, "x") == 0) snprintf(result, sizeof(result), "%u", columns);
         else if (strcmp(argument1, "y") == 0) snprintf(result, sizeof(result), "%u", rows);
-        else snprintf(result, sizeof(result), "%ux%u", columns, rows);
+        else if (argument1[0] == '\0') snprintf(result, sizeof(result), "%ux%u", columns, rows);
+        else return NULL;
         return cs_duplicate_text(result);
     }
     if (operation == 10) {

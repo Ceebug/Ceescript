@@ -7410,7 +7410,7 @@ fn c_runtime_expression_is_string(
                 && c_runtime_expression_is_string(right, parameters, locals, string_parameters, functions),
         parser::Expression::MethodCall { receiver, name, .. } =>
             matches!(name.as_str(), "slice" | "tolowercase" | "touppercase" | "pop" | "shift")
-                || (matches!(name.as_str(), "append" | "prepend" | "push" | "unshift") && c_runtime_expression_is_array(receiver, locals)),
+                || (matches!(name.as_str(), "append" | "prepend" | "push" | "unshift" | "splice") && c_runtime_expression_is_array(receiver, locals)),
         parser::Expression::Call { name, .. } =>
             matches!(name.as_str(),
                 "input" | "env.get" | "stdin.read" | "numbertostring" | "numbertohexstring"

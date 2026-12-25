@@ -5108,6 +5108,38 @@ fn emit_runtime_boolean(
             let zero = builder.ins().iconst(types::I32, 0);
             Ok(builder.ins().icmp(IntCC::NotEqual, result, zero))
         }
+        RuntimeBooleanSource::UserFunctionStringCall { symbol, arguments } => {
+            let mut signature = module.make_signature();
+            let mut values = Vec::with_capacity(arguments.len());
+            let mut owned_arguments = Vec::new();
+            for (argument, argument_index) in arguments.iter().zip(0..) {
+                signature.params.push(AbiParam::new(pointer_type));
+                let source = match argument {
+                    StringOperand::Static(value) => RuntimeStringSource::Literal(value.clone()),
+                    StringOperand::Runtime(source) => source.clone(),
+                };
+                let (address, should_free) = emit_runtime_string_source(
+                    &source, index + argument_index, module, builder, pointer_type, long_type,
+                    imports, argc, argv, runtime_strings, runtime_numbers, network_handles,
+                )?;
+                values.push(address);
+                if should_free { owned_arguments.push(address); }
+            }
+            signature.returns.push(AbiParam::new(types::I32));
+            let function = module.declare_function(symbol, Linkage::Import, &signature).map_err(|e| e.to_string())?;
+            let function_ref = module.declare_func_in_func(function, builder.func);
+            let call = builder.ins().call(function_ref, &values);
+            if !owned_arguments.is_empty() {
+                let mut free_signature = module.make_signature();
+                free_signature.params.push(AbiParam::new(pointer_type));
+                let free = module.declare_function("free", Linkage::Import, &free_signature).map_err(|e| e.to_string())?;
+                let free_ref = module.declare_func_in_func(free, builder.func);
+                for address in owned_arguments { builder.ins().call(free_ref, &[address]); }
+            }
+            let result = builder.inst_results(call)[0];
+            let zero = builder.ins().iconst(types::I32, 0);
+            Ok(builder.ins().icmp(IntCC::NotEqual, result, zero))
+        }
         RuntimeBooleanSource::Variable(name) => runtime_booleans.get(name)
             .map(|slot| { let value = builder.ins().stack_load(pointer_type, types::I8, *slot, 0); let zero = builder.ins().iconst(types::I8, 0); builder.ins().icmp(IntCC::NotEqual, value, zero) })
             .ok_or_else(|| format!("Runtime boolean '{name}' was used before it was initialized")),

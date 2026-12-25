@@ -1527,11 +1527,23 @@ fn evaluate(
             if arguments.len() > 1 { return Err("getConsoleSize expects zero or one argument".into()); }
             let axis = if let Some(argument) = arguments.first() {
                 match argument {
-                    Expression::Variable(axis) if axis == "x" || axis == "y" => axis.clone(),
-                    _ => return Err("getConsoleSize argument must be x or y".into()),
+                    Expression::Variable(axis) if axis == "x" || axis == "y" => {
+                        RuntimeStringSource::Literal(axis.clone())
+                    }
+                    _ => match evaluate(argument, variables, constants, functions, file_actions, in_function, return_value)? {
+                        Value::String(axis) if axis == "x" || axis == "y" => RuntimeStringSource::Literal(axis),
+                        Value::RuntimeString(axis) => return Ok(Value::RuntimeString(RuntimeStringSource::NativeCallRuntime {
+                            operation: 14,
+                            arguments: vec![axis],
+                        })),
+                        _ => return Err("getConsoleSize argument must be x or y".into()),
+                    },
                 }
-            } else { String::new() };
-            Ok(Value::RuntimeString(RuntimeStringSource::NativeCall { operation: 14, arguments: vec![axis] }))
+            } else { RuntimeStringSource::Literal(String::new()) };
+            Ok(Value::RuntimeString(match axis {
+                RuntimeStringSource::Literal(axis) => RuntimeStringSource::NativeCall { operation: 14, arguments: vec![axis] },
+                axis => RuntimeStringSource::NativeCallRuntime { operation: 14, arguments: vec![axis] },
+            }))
         }
         Expression::Call { name, arguments } if matches!(name.as_str(), "cls" | "clearscreen" | "clear") => {
             if !arguments.is_empty() {

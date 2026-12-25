@@ -1,6 +1,3 @@
-# Runtime conversion compile fixture.
-# This program deliberately uses runtime-only inputs so CSC must lower dynamic
-# values, expressions, branches, loops, functions, arrays, and filesystem paths.
 
 runtimeSource = args.get(0);
 runtimeDestination = args.get(1);

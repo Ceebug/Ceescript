@@ -9350,6 +9350,24 @@ fn first_unsupported_runtime_statement_shape(
         locals.insert(format!("@array:{local}"));
     }
     add_runtime_global_locals(&mut locals, &function.runtime_global_types, &function.runtime_global_arrays, &function.parameters);
+    fn expression_kind(expression: &parser::Expression) -> String {
+        match expression {
+            parser::Expression::Number(_) => "number".into(),
+            parser::Expression::Boolean(_) => "boolean".into(),
+            parser::Expression::String(_) => "string".into(),
+            parser::Expression::Null => "null".into(),
+            parser::Expression::Variable(name) => format!("variable:{name}"),
+            parser::Expression::Call { name, arguments } => format!("call:{name}/{}", arguments.len()),
+            parser::Expression::MethodCall { name, arguments, .. } => format!("method:{name}/{}", arguments.len()),
+            parser::Expression::Binary { op, .. } => format!("binary:{op:?}"),
+            parser::Expression::UnaryMinus(_) => "unary-minus".into(),
+            parser::Expression::Array(items) => format!("array:{}", items.len()),
+            parser::Expression::Index(_, _) => "index".into(),
+            parser::Expression::Property { name, .. } => format!("property:{name}"),
+            parser::Expression::FileRead(_) => "file-read".into(),
+        }
+    }
+
     fn find(
         statements: &[parser::Statement],
         function: &UserFunction,
@@ -9396,7 +9414,7 @@ fn first_unsupported_runtime_statement_shape(
                         "number-or-untyped"
                     };
                     let target_known = function.parameters.contains(name) || locals.contains(name);
-                    return Some(format!("assign[name={name},value={value_kind},constant={constant},target={target_kind},target_known={target_known},known_globals={:?}]", function.runtime_global_types.keys().collect::<Vec<_>>()));
+                    return Some(format!("assign[name={name},value={value_kind},value_shape={},constant={constant},target={target_kind},target_known={target_known},known_globals={:?}]", expression_kind(value), function.runtime_global_types.keys().collect::<Vec<_>>()));
                 }
                 _ => {}
             }

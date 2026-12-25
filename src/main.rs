@@ -4197,7 +4197,7 @@ if ch == '"' {
             }
             Value::RuntimeBoolean(RuntimeBooleanSource::Constant(value)) => output.push_str(if value { "true" } else { "false" }),
             Value::RuntimeBoolean(RuntimeBooleanSource::And(_, _) | RuntimeBooleanSource::Or(_, _)) => return Err("Runtime boolean operators cannot be interpolated yet".into()),
-            Value::RuntimeBoolean(RuntimeBooleanSource::UserFunctionCall { .. } | RuntimeBooleanSource::UserFunctionStringCall { .. }) => return Err("Runtime function boolean values cannot be interpolated yet".into()),
+            Value::RuntimeBoolean(RuntimeBooleanSource::UserFunctionCall { .. } | RuntimeBooleanSource::UserFunctionStringCall { .. } | RuntimeBooleanSource::UserFunctionMixedCall { .. }) => return Err("Runtime function boolean values cannot be interpolated yet".into()),
             Value::RuntimeBoolean(RuntimeBooleanSource::NumberComparison { .. } | RuntimeBooleanSource::ArrayIncludes { .. } | RuntimeBooleanSource::FileIsDir(_)) => return Err("This runtime boolean expression cannot be interpolated yet".into()),
             Value::RuntimeBoolean(RuntimeBooleanSource::Variable(name)) => {
                 if !output.is_empty() {
@@ -5498,7 +5498,8 @@ fn emit_runtime_boolean(
             let right_block = builder.create_block();
             let short_block = builder.create_block();
             let merge_block = builder.create_block();
-            builder.append_block_param(merge_block, types::B1);
+            let boolean_type = builder.func.dfg.value_type(left);
+            builder.append_block_param(merge_block, boolean_type);
             if is_and {
                 builder.ins().brif(left, right_block, &[], short_block, &[]);
             } else {
@@ -5509,7 +5510,8 @@ fn emit_runtime_boolean(
             let short_integer = builder.ins().iconst(types::I8, if is_and { 0 } else { 1 });
             let zero = builder.ins().iconst(types::I8, 0);
             let short_value = builder.ins().icmp(IntCC::NotEqual, short_integer, zero);
-            builder.ins().jump(merge_block, &[short_value]);
+            let short_argument = cranelift_codegen::ir::instructions::BlockArg::Value(short_value);
+            builder.ins().jump(merge_block, &[&short_argument]);
             builder.seal_block(short_block);
 
             builder.switch_to_block(right_block);
@@ -5517,7 +5519,8 @@ fn emit_runtime_boolean(
                 right, index * 2 + 1, module, builder, pointer_type, long_type, imports,
                 argc, argv, runtime_strings, runtime_booleans, runtime_numbers, network_handles,
             )?;
-            builder.ins().jump(merge_block, &[right_value]);
+            let right_argument = cranelift_codegen::ir::instructions::BlockArg::Value(right_value);
+            builder.ins().jump(merge_block, &[&right_argument]);
             builder.seal_block(right_block);
 
             builder.switch_to_block(merge_block);

@@ -1414,6 +1414,34 @@ char *cs_array_remove(const char *encoded, int32_t from_start, char **updated) {
     return removed;
 }
 
+char *cs_array_slice(const char *encoded, double start_value, double end_value) {
+    if (encoded == NULL || !isfinite(start_value) || !isfinite(end_value) ||
+        trunc(start_value) != start_value || trunc(end_value) != end_value ||
+        start_value < 0.0 || end_value < 0.0 ||
+        start_value >= (double)SIZE_MAX || end_value >= (double)SIZE_MAX) return NULL;
+    size_t count = cs_array_count(encoded);
+    size_t start = (size_t)start_value;
+    size_t end = (size_t)end_value;
+    if (start > count) start = count;
+    if (end > count) end = count;
+    if (end < start) end = start;
+    size_t length = end - start;
+    char **items = length == 0 ? NULL : (char **)calloc(length, sizeof(char *));
+    if (length != 0 && items == NULL) return NULL;
+    for (size_t index = 0; index < length; index++) {
+        items[index] = cs_array_get(encoded, start + index);
+        if (items[index] == NULL) {
+            for (size_t cleanup = 0; cleanup < index; cleanup++) free(items[cleanup]);
+            free(items);
+            return NULL;
+        }
+    }
+    char *result = cs_array_build((const char *const *)items, length);
+    for (size_t index = 0; index < length; index++) free(items[index]);
+    free(items);
+    return result;
+}
+
 int32_t cs_file_is_dir(const char *path) {
     if (path == NULL) return 0;
 #ifdef _WIN32

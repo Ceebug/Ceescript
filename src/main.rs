@@ -1426,11 +1426,17 @@ fn evaluate(
         Expression::Call { name, arguments } if name == "warn" || name == "info" => {
             if arguments.len() != 1 { return Err(format!("{name} expects exactly one message")); }
             let message = match evaluate(&arguments[0], variables, constants, functions, file_actions, in_function, return_value)? {
-                Value::String(message) => message,
+                Value::String(message) => RuntimeStringSource::Literal(message),
+                Value::RuntimeString(message) => message,
                 _ => return Err(format!("{name} message must be a string")),
             };
-            Ok(Value::RuntimeString(RuntimeStringSource::NativeCall {
-                operation: if name == "warn" { 15 } else { 16 }, arguments: vec![message],
+            Ok(Value::RuntimeString(match message {
+                RuntimeStringSource::Literal(message) => RuntimeStringSource::NativeCall {
+                    operation: if name == "warn" { 15 } else { 16 }, arguments: vec![message],
+                },
+                message => RuntimeStringSource::NativeCallRuntime {
+                    operation: if name == "warn" { 15 } else { 16 }, arguments: vec![message],
+                },
             }))
         }
         Expression::Call { name, arguments } if name == "getconsolesize" => {
@@ -1454,10 +1460,14 @@ fn evaluate(
                 return Err("input expects exactly one prompt string".into());
             }
             let prompt = match evaluate(&arguments[0], variables, constants, functions, file_actions, in_function, return_value)? {
-                Value::String(value) => value,
+                Value::String(value) => RuntimeStringSource::Literal(value),
+                Value::RuntimeString(value) => value,
                 _ => return Err("input prompt must be a string".into()),
             };
-            Ok(Value::RuntimeString(RuntimeStringSource::NativeCall { operation: 12, arguments: vec![prompt] }))
+            Ok(Value::RuntimeString(match prompt {
+                RuntimeStringSource::Literal(prompt) => RuntimeStringSource::NativeCall { operation: 12, arguments: vec![prompt] },
+                prompt => RuntimeStringSource::NativeCallRuntime { operation: 12, arguments: vec![prompt] },
+            }))
         }
         Expression::Call { name, arguments } if name == "listinput" => {
             if arguments.is_empty() {
@@ -1498,10 +1508,14 @@ fn evaluate(
                 return Err(format!("{name} expects exactly one string argument"));
             }
             let contents = match evaluate(&arguments[0], variables, constants, functions, file_actions, in_function, return_value)? {
-                Value::String(value) => value,
+                Value::String(value) => RuntimeStringSource::Literal(value),
+                Value::RuntimeString(value) => value,
                 _ => return Err(format!("{name} argument must be a string")),
             };
-            Ok(Value::RuntimeString(RuntimeStringSource::NativeCall { operation: 10, arguments: vec![contents] }))
+            Ok(Value::RuntimeString(match contents {
+                RuntimeStringSource::Literal(contents) => RuntimeStringSource::NativeCall { operation: 10, arguments: vec![contents] },
+                contents => RuntimeStringSource::NativeCallRuntime { operation: 10, arguments: vec![contents] },
+            }))
         }
         Expression::Call { name, arguments }
             if matches!(
@@ -1795,13 +1809,15 @@ fn evaluate(
                 in_function,
                 return_value,
             )? {
-                Value::String(name) if !name.is_empty() => name,
+                Value::String(name) if !name.is_empty() => RuntimeStringSource::Literal(name),
                 Value::String(_) => return Err("env.get variable name cannot be empty".into()),
+                Value::RuntimeString(name) => name,
                 _ => return Err("env.get variable name must be a string".into()),
             };
-            Ok(Value::RuntimeString(RuntimeStringSource::EnvironmentGet(
-                name,
-            )))
+            Ok(Value::RuntimeString(match name {
+                RuntimeStringSource::Literal(name) => RuntimeStringSource::EnvironmentGet(name),
+                name => RuntimeStringSource::NativeCallRuntime { operation: 19, arguments: vec![name] },
+            }))
         }
         Expression::Call { name, arguments } if name.contains('.') && variables.get(&format!("\0private:{}", name.split('.').next().unwrap_or(""))).or_else(|| variables.get(&format!("\0fileprivate:{}", name.split('.').next().unwrap_or("")))).or_else(|| variables.get(name.split('.').next().unwrap_or(""))).is_some_and(|value| matches!(value, Value::Array(_) | Value::String(_))) => {
             let (receiver, method) = name.split_once('.').unwrap();

@@ -1892,7 +1892,14 @@ fn evaluate(
                 Value::Array(values) => values,
                 _ => return Err(format!("'{receiver}' does not support method calls")),
             };
-            if constants.contains(receiver) && matches!(method, "push" | "pop" | "shift" | "unshift" | "splice") {
+            let receiver_key = if variables.contains_key(&format!("\0private:{receiver}")) {
+                format!("\0private:{receiver}")
+            } else if variables.contains_key(&format!("\0fileprivate:{receiver}")) {
+                format!("\0fileprivate:{receiver}")
+            } else {
+                receiver.to_owned()
+            };
+            if constants.contains(&receiver_key) && matches!(method, "push" | "pop" | "shift" | "unshift" | "splice") {
                 return Err(format!("Cannot modify constant array '{receiver}'"));
             }
             let mut evaluated = Vec::with_capacity(arguments.len());
@@ -1934,13 +1941,15 @@ fn evaluate(
                 _ => return Err(format!("Unknown array method or invalid argument count: {name}")),
             };
             if RUNTIME_BRANCH_DEPTH.with(|depth| depth.get() > 0) {
-                let json = value_to_runtime_array_encoding(&Value::Array(values.clone()))?;
+                let encoded = value_to_runtime_array_encoding(&Value::Array(values.clone()))?;
                 file_actions.push(CompiledAction::LoadRuntimeString {
-                    name: receiver.to_owned(),
-                    source: RuntimeStringSource::Literal(json),
+                    name: receiver_key.clone(),
+                    source: RuntimeStringSource::Literal(encoded),
                 });
+                variables.insert(receiver_key.clone(), Value::RuntimeArray(RuntimeStringSource::Variable(receiver_key)));
+            } else {
+                variables.insert(receiver_key, Value::Array(values));
             }
-            variables.insert(receiver.to_owned(), Value::Array(values));
             Ok(result)
         }
         Expression::Call { name, arguments } if name.contains('.') && variables.get(&format!("\0private:{}", name.split('.').next().unwrap_or(""))).or_else(|| variables.get(&format!("\0fileprivate:{}", name.split('.').next().unwrap_or("")))).or_else(|| variables.get(name.split('.').next().unwrap_or(""))).is_some_and(|value| matches!(value, Value::RuntimeArray(_))) => {
@@ -2490,7 +2499,7 @@ fn execute_statements(
                                 name: key.clone(),
                                 source: RuntimeStringSource::Literal(json),
                             });
-                            Value::Array(values)
+                            Value::RuntimeArray(RuntimeStringSource::Variable(key.clone()))
                         }
                         Value::RuntimeArray(source) => {
                             file_actions.push(CompiledAction::LoadRuntimeString {
@@ -2782,7 +2791,7 @@ fn execute_statements(
                                 name: target.clone(),
                                 source: RuntimeStringSource::Literal(json),
                             });
-                            Value::Array(values)
+                            Value::RuntimeArray(RuntimeStringSource::Variable(target.clone()))
                         }
                         other => other,
                     };

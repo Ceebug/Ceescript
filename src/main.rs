@@ -8715,15 +8715,17 @@ fn c_runtime_statements(
             parser::Statement::Assign { name, value, .. }
             | parser::Statement::PrivateAssign { name, value } => {
                 if let Some(global_type) = locals.get(name).filter(|local| local.starts_with("@globalstring:") || local.starts_with("@globalnumber:") || local.starts_with("@globalboolean:")) {
-                    let value_code = c_runtime_expression(value, parameters, locals, string_parameters, functions)?;
                     if global_type.starts_with("@globalstring:") {
-                        let owned = c_runtime_expression_is_owned_string(value, parameters, locals, string_parameters, functions);
+                        let (value_code, owned) = c_runtime_string_coercion(value, parameters, locals, string_parameters, functions)?;
                         output.push_str(&format!("{pad}{{ char *next_global = {value_code}; cs_global_set_string({name:?}, next_global); {} }}\\n",
                             if owned { "free(next_global);" } else { "" }));
-                    } else if global_type.starts_with("@globalboolean:") {
-                        output.push_str(&format!("{pad}cs_global_set_boolean({name:?}, (int32_t)({value_code}));\\n"));
                     } else {
-                        output.push_str(&format!("{pad}cs_global_set_number({name:?}, (double)({value_code}));\\n"));
+                        let value_code = c_runtime_expression(value, parameters, locals, string_parameters, functions)?;
+                        if global_type.starts_with("@globalboolean:") {
+                            output.push_str(&format!("{pad}cs_global_set_boolean({name:?}, (int32_t)({value_code}));\\n"));
+                        } else {
+                            output.push_str(&format!("{pad}cs_global_set_number({name:?}, (double)({value_code}));\\n"));
+                        }
                     }
                     continue;
                 }

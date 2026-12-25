@@ -838,6 +838,7 @@ enum RuntimeStringSource {
         operation: u32,
         arguments: Vec<RuntimeStringSource>,
     },
+    UserFunctionCall { symbol: String },
     Concat(Vec<RuntimeStringPart>),
     Boolean(Box<RuntimeComparison>),
     BooleanVariable(String),
@@ -856,6 +857,7 @@ enum RuntimeStringSource {
 enum FunctionReturnKind {
     Number,
     Boolean,
+    String,
 }
 
 #[derive(Clone)]
@@ -1234,6 +1236,7 @@ fn infer_function_return_kind(
         match expression {
             parser::Expression::Number(_) | parser::Expression::UnaryMinus(_) => Some(FunctionReturnKind::Number),
             parser::Expression::Boolean(_) => Some(FunctionReturnKind::Boolean),
+            parser::Expression::String(_) => Some(FunctionReturnKind::String),
             parser::Expression::Variable(name) if parameters.contains(name) || locals.contains(name) => Some(FunctionReturnKind::Number),
             parser::Expression::Binary { op, .. } => match op {
                 parser::BinaryOp::Equal | parser::BinaryOp::NotEqual | parser::BinaryOp::Greater
@@ -1291,7 +1294,7 @@ fn runtime_function_body_supported(
 
     fn expression_supported(expression: &parser::Expression, parameters: &[String], locals: &HashSet<String>, known: &HashMap<String, FunctionReturnKind>) -> bool {
         match expression {
-            parser::Expression::Number(_) | parser::Expression::Boolean(_) => true,
+            parser::Expression::Number(_) | parser::Expression::Boolean(_) | parser::Expression::String(_) => true,
             parser::Expression::Variable(name) => parameters.contains(name) || locals.contains(name),
             parser::Expression::UnaryMinus(value) => expression_supported(value, parameters, locals, known),
             parser::Expression::Binary { left, right, .. } => expression_supported(left, parameters, locals, known) && expression_supported(right, parameters, locals, known),
@@ -2309,6 +2312,8 @@ fn evaluate(
                     return Ok(match kind {
                         FunctionReturnKind::Number => Value::RuntimeNumber(RuntimeNumberSource::UserFunctionCall { symbol, arguments: runtime_arguments }),
                         FunctionReturnKind::Boolean => Value::RuntimeBoolean(RuntimeBooleanSource::UserFunctionCall { symbol, arguments: runtime_arguments }),
+                        FunctionReturnKind::String if runtime_arguments.is_empty() => Value::RuntimeString(RuntimeStringSource::UserFunctionCall { symbol }),
+                        FunctionReturnKind::String => return Err(format!("Runtime string function '{name}' does not accept numeric arguments")),
                     });
                 }
             }

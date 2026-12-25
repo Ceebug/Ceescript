@@ -9060,6 +9060,16 @@ fn c_runtime_statements(
             },
             parser::Statement::Assign { name, value, .. }
             | parser::Statement::PrivateAssign { name, value } => {
+                if matches!(statement, parser::Statement::Assign { constant: true, .. }) {
+                    if parameters.contains_key(name) {
+                        return Err(format!("Runtime-native constant '{name}' cannot replace a function parameter"));
+                    }
+                    if let Some(local) = locals.get(name).filter(|local| !local.starts_with("@global")) {
+                        let local_name = local.strip_prefix("@string:").or_else(|| local.strip_prefix("@array:")).unwrap_or(local);
+                        let escaped_name = name.replace('\\', "\\\\").replace('"', "\\\"");
+                        output.push_str(&format!("{pad}if ({local_name}_initialized) {{ (void)cs_stderr_write(\"Ceescript runtime error: constant '{escaped_name}' cannot be reassigned\\n\"); exit(EXIT_FAILURE); }} {local_name}_initialized = 1;\\n"));
+                    }
+                }
                 if let Some(global_type) = locals.get(name).filter(|local| local.starts_with("@globalstring:") || local.starts_with("@globalarray:") || local.starts_with("@globalnumber:") || local.starts_with("@globalboolean:")) {
                     if global_type.starts_with("@globalstring:") || global_type.starts_with("@globalarray:") {
                         let (value_code, owned) = c_runtime_string_coercion(value, parameters, locals, string_parameters, functions)?;
@@ -9271,11 +9281,13 @@ fn generate_runtime_function_source(program: &parser::Program) -> Result<String,
         /* Array arguments arrive as owned values and are released at this call boundary. */
         for (name, local) in &locals {
             if parameters.contains_key(name) || local.starts_with("@global") { continue; }
-            if let Some(local_name) = local.strip_prefix("@string:").or_else(|| local.strip_prefix("@array:")) {
-                source.push_str(&format!("    char *{local_name} = NULL;\n"));
+            let local_name = local.strip_prefix("@string:").or_else(|| local.strip_prefix("@array:")).unwrap_or(local);
+            if local.starts_with("@string:") || local.starts_with("@array:") {
+                source.push_str(&format!("    char *{local_name} = NULL;\\n"));
             } else {
-                source.push_str(&format!("    double {local} = 0.0;\n"));
+                source.push_str(&format!("    double {local_name} = 0.0;\\n"));
             }
+            source.push_str(&format!("    int {local_name}_initialized = 0;\\n"));
         }
         source.push_str(&c_runtime_statements(
             &function.body,

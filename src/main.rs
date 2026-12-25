@@ -808,7 +808,7 @@ fn desktop_exec_escape(path: &Path) -> String {
 #[derive(Clone)]
 enum RuntimeStringSource {
     Literal(String),
-    FileRead(String),
+    FileRead(Box<RuntimeStringSource>),
     EnvironmentGet(String),
     Argument(u32),
     StdinRead,
@@ -1236,10 +1236,11 @@ fn evaluate(
                 in_function,
                 return_value,
             )? {
-                Value::String(path) => path,
+                Value::String(path) => RuntimeStringSource::Literal(path),
+                Value::RuntimeString(path) => path,
                 _ => return Err("file.read path must be a string".into()),
             };
-            Ok(Value::RuntimeString(RuntimeStringSource::FileRead(path)))
+            Ok(Value::RuntimeString(RuntimeStringSource::FileRead(Box::new(path))))
         }
         Expression::MethodCall { receiver, name, arguments } => {
             let receiver = evaluate(receiver, variables, constants, functions, file_actions, in_function, return_value)?;
@@ -3904,8 +3905,10 @@ fn emit_runtime_string_source(
             Ok((copy, true))
         }
         RuntimeStringSource::FileRead(path) => {
-            let path_address =
-                declare_runtime_string(module, builder, pointer_type, "read_path", index, path)?;
+            let (path_address, _) = emit_runtime_string_source(
+                path, index, module, builder, pointer_type, long_type, imports,
+                argc, argv, runtime_strings, runtime_numbers, network_handles,
+            )?;
             let mode_address =
                 declare_runtime_string(module, builder, pointer_type, "read_mode", index, "rb")?;
             let fopen_ref = module.declare_func_in_func(imports.fopen, builder.func);

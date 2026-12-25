@@ -884,6 +884,7 @@ typedef struct cs_global_value {
     char *string_value;
     double number_value;
     int32_t boolean_value;
+    int is_constant;
     struct cs_global_value *next;
 } cs_global_value;
 
@@ -904,9 +905,20 @@ static cs_global_value *cs_global_slot(const char *name, int create) {
     return slot;
 }
 
+static void cs_global_reassignment_error(const char *name) {
+    (void)fprintf(stderr, "Ceescript runtime error: Cannot reassign constant '%s'\\n", name == NULL ? "" : name);
+    exit(1);
+}
+
+void cs_global_mark_constant(const char *name) {
+    cs_global_value *slot = cs_global_slot(name, 1);
+    if (slot != NULL) slot->is_constant = 1;
+}
+
 void cs_global_set_string(const char *name, const char *value) {
     cs_global_value *slot = cs_global_slot(name, 1);
     if (slot == NULL) return;
+    if (slot->is_constant) { cs_global_reassignment_error(name); return; }
     char *copy = cs_duplicate_text(value == NULL ? "null" : value);
     if (copy == NULL) return;
     free(slot->string_value);
@@ -917,6 +929,7 @@ void cs_global_set_string(const char *name, const char *value) {
 void cs_global_set_number(const char *name, double value) {
     cs_global_value *slot = cs_global_slot(name, 1);
     if (slot == NULL) return;
+    if (slot->is_constant) { cs_global_reassignment_error(name); return; }
     free(slot->string_value);
     slot->string_value = NULL;
     slot->number_value = value;
@@ -926,6 +939,7 @@ void cs_global_set_number(const char *name, double value) {
 void cs_global_set_boolean(const char *name, int32_t value) {
     cs_global_value *slot = cs_global_slot(name, 1);
     if (slot == NULL) return;
+    if (slot->is_constant) { cs_global_reassignment_error(name); return; }
     free(slot->string_value);
     slot->string_value = NULL;
     slot->boolean_value = value != 0;

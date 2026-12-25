@@ -2267,6 +2267,7 @@ fn runtime_function_body_supported(
 
     fn printable_string_expression(expression: &parser::Expression, parameters: &[String], locals: &HashSet<String>, string_parameters: &[bool], known: &HashMap<String, FunctionReturnKind>) -> bool {
         match expression {
+            parser::Expression::Null => true,
             parser::Expression::String(value) => value.is_ascii() && !value.chars().any(|character| character.is_ascii_control()),
             parser::Expression::Array(items) => items.iter().all(|item| expression_supported(item, parameters, locals, string_parameters, known)),
             parser::Expression::Index(receiver, index) => printable_string_expression(receiver, parameters, locals, string_parameters, known)
@@ -2344,7 +2345,7 @@ fn runtime_function_body_supported(
 
     fn expression_supported(expression: &parser::Expression, parameters: &[String], locals: &HashSet<String>, string_parameters: &[bool], known: &HashMap<String, FunctionReturnKind>) -> bool {
         match expression {
-            parser::Expression::Number(_) | parser::Expression::Boolean(_) => true,
+            parser::Expression::Number(_) | parser::Expression::Boolean(_) | parser::Expression::Null => true,
             parser::Expression::String(value) => value.is_ascii() && !value.chars().any(|character| character.is_ascii_control()),
             parser::Expression::Array(items) => items.iter().all(|item| matches!(item, parser::Expression::Null)
                 || expression_supported(item, parameters, locals, string_parameters, known)),

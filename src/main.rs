@@ -1241,7 +1241,7 @@ fn runtime_expression_is_string_for_function(
             runtime_expression_is_string_for_function(left, parameters, parameter_types, string_locals, known)
                 && runtime_expression_is_string_for_function(right, parameters, parameter_types, string_locals, known),
         parser::Expression::MethodCall { name, .. } =>
-            matches!(name.as_str(), "slice" | "tolowercase" | "touppercase" | "append" | "prepend" | "push" | "unshift"),
+            matches!(name.as_str(), "slice" | "tolowercase" | "touppercase" | "append" | "prepend" | "push" | "unshift" | "pop" | "shift"),
         parser::Expression::Call { name, .. } =>
             matches!(name.as_str(), "input" | "env.get" | "stdin.read" | "numbertostring" | "numbertohexstring" | "random.secure" | "system.info" | "terminal.info" | "cursor.hide" | "cursor.show" | "cls" | "clear" | "warn" | "info" | "listInput")
                 || known.get(name) == Some(&FunctionReturnKind::String),
@@ -1823,7 +1823,7 @@ fn infer_function_return_kind(
                     Some(FunctionReturnKind::String),
                 _ => Some(FunctionReturnKind::Number),
             },
-            parser::Expression::MethodCall { name, .. } if matches!(name.as_str(), "slice" | "tolowercase" | "touppercase" | "append" | "prepend") => Some(FunctionReturnKind::String),
+            parser::Expression::MethodCall { name, .. } if matches!(name.as_str(), "slice" | "tolowercase" | "touppercase" | "append" | "prepend" | "push" | "unshift" | "pop" | "shift") => Some(FunctionReturnKind::String),
             parser::Expression::MethodCall { name, .. } if matches!(name.as_str(), "contains" | "includes") => Some(FunctionReturnKind::Boolean),
             parser::Expression::MethodCall { name, .. } if matches!(name.as_str(), "length" | "indexof") => Some(FunctionReturnKind::Number),
             parser::Expression::Call { name, .. } if name == "file.isdir" => Some(FunctionReturnKind::Boolean),
@@ -2006,7 +2006,8 @@ fn runtime_function_body_supported(
                 !arguments.is_empty()
                     && printable_string_expression(receiver, parameters, locals, string_parameters, known)
                     && arguments.iter().all(|argument| expression_supported(argument, parameters, locals, string_parameters, known)),
-            parser::Expression::MethodCall { receiver, name, arguments } if name == "length" =>
+            parser::Expression::MethodCall { receiver, name, arguments } if matches!(name.as_str(), "pop" | "shift") =>
+                arguments.is_empty() && printable_string_expression(receiver, parameters, locals, string_parameters, known),            parser::Expression::MethodCall { receiver, name, arguments } if name == "length" =>
                 arguments.is_empty()
                     && printable_string_expression(receiver, parameters, locals, string_parameters, known),
             parser::Expression::MethodCall { receiver, name, arguments } if name == "indexof" =>

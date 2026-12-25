@@ -2621,7 +2621,7 @@ fn runtime_function_body_supported(
             (parameters.contains(name) || locals.contains(name))
                 && if runtime_parameter_is_string(parameters, string_parameters, name) || runtime_local_is_string(locals, name) {
                     *op == parser::BinaryOp::Add
-                        && printable_string_expression(value, parameters, locals, string_parameters, known)
+                        && expression_supported(value, parameters, locals, string_parameters, known)
                 } else {
                     !contains_string_expression(value, known)
                         && expression_supported(value, parameters, locals, string_parameters, known)
@@ -8823,6 +8823,13 @@ fn c_runtime_statements(
                 output.push_str(&format!("{pad}{target} += ({amount:?});\n"));
             }
             parser::Statement::CompoundAssign { name, op, value } => {
+                if locals.get(name).is_some_and(|local| local.starts_with("@globalstring:") || local.starts_with("@globalarray:")) {
+                    if *op != parser::BinaryOp::Add { return Err("String globals only support += in runtime-native functions".into()); }
+                    let (right_value, right_owned) = c_runtime_string_coercion(value, parameters, locals, string_parameters, functions)?;
+                    let concat = if right_owned { "cs_string_concat_owned" } else { "cs_string_concat_left_owned" };
+                    output.push_str(&format!("{pad}{{ char *next_global = {concat}(cs_global_get_string_owned({name:?}), {right_value}); cs_global_set_string({name:?}, next_global); free(next_global); }}\n"));
+                    continue;
+                }
                 if locals.get(name).is_some_and(|local| local.starts_with("@globalnumber:")) {
                     let value_code = c_runtime_expression(value, parameters, locals, string_parameters, functions)?;
                     let current = format!("cs_global_get_number({name:?})");
@@ -8844,7 +8851,7 @@ fn c_runtime_statements(
                 let value = c_runtime_expression(value_expression, parameters, locals, string_parameters, functions)?;
                 let target_owned = locals.get(name).is_some_and(|local| local.starts_with("@string:") || local.starts_with("@array:"));
                 if (runtime_c_parameter_is_string(parameters, string_parameters, name) || target_owned) && *op == parser::BinaryOp::Add {
-                    let value_owned = c_runtime_expression_is_owned_string(value_expression, parameters, locals, string_parameters, functions);
+                    let (value, value_owned) = c_runtime_string_coercion(value_expression, parameters, locals, string_parameters, functions)?;
                     let helper = match (target_owned, value_owned) {
                         (true, true) => "cs_string_concat_owned",
                         (true, false) => "cs_string_concat_left_owned",

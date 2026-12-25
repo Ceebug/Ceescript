@@ -1209,7 +1209,9 @@ fn infer_runtime_function_kinds(functions: &mut HashMap<String, UserFunction>) {
     loop {
         let mut rejected = Vec::new();
         for (name, function) in functions.iter() {
-            if inferred.contains_key(name) && !runtime_function_body_supported(&function.body, &function.parameters, &collect_runtime_private_names(&function.body), &inferred) {
+            let locals = collect_runtime_private_names(&function.body);
+            let shadows_parameter = locals.iter().any(|local| function.parameters.contains(local));
+            if inferred.contains_key(name) && (shadows_parameter || !runtime_function_body_supported(&function.body, &function.parameters, &locals, &inferred)) {
                 rejected.push(name.clone());
             }
         }

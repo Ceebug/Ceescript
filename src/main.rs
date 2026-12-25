@@ -7665,7 +7665,7 @@ fn c_runtime_expression(
                     let target = local.strip_prefix("@array:").unwrap();
                     let items = arguments.iter().map(|argument| {
                         if matches!(argument, parser::Expression::Null) {
-                            return Ok("cs_duplicate_text(\\"null\\")".to_owned());
+                            return Ok("cs_duplicate_text(\"null\")".to_owned());
                         }
                         let value = c_runtime_expression(argument, parameters, locals, string_parameters, functions)?;
                         if c_runtime_expression_is_boolean(argument, functions) {

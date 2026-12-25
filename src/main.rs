@@ -2868,7 +2868,8 @@ fn runtime_function_body_supported(
                     *op == parser::BinaryOp::Add
                         && expression_supported(value, parameters, locals, string_parameters, known)
                 } else {
-                    !contains_string_expression(value, known)
+                    !runtime_local_is_boolean(locals, name)
+                        && !contains_string_expression(value, known)
                         && expression_supported(value, parameters, locals, string_parameters, known)
                 },
         parser::Statement::Exit(_) | parser::Statement::Break | parser::Statement::Continue => true,

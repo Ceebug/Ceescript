@@ -2573,6 +2573,10 @@ fn runtime_function_body_supported(
                     && expression_supported(right, parameters, locals, string_parameters, known),
             parser::Expression::Call { name, arguments } if name == "input" || name == "env.get" || name == "warn" || name == "info" || name == "listInput" =>
                 arguments.len() == 1 && printable_string_expression(&arguments[0], parameters, locals, string_parameters, known),
+            parser::Expression::Call { name, arguments } if name == "args.get" =>
+                arguments.len() == 1 && numeric_expression_supported(&arguments[0], parameters, locals, string_parameters, known),
+            parser::Expression::Call { name, arguments } if name == "net.receive" || name == "net.udp.receive" =>
+                arguments.len() == 2 && arguments.iter().all(|argument| numeric_expression_supported(argument, parameters, locals, string_parameters, known)),
             parser::Expression::Call { name, arguments } if name == "file.list" =>
                 arguments.len() == 1 && printable_string_expression(&arguments[0], parameters, locals, string_parameters, known),
             parser::Expression::Call { name, arguments } if name == "env.set" =>
@@ -2614,6 +2618,8 @@ fn runtime_function_body_supported(
                     && numeric_expression_supported(&arguments[1], parameters, locals, string_parameters, known)
                     && printable_string_expression(&arguments[2], parameters, locals, string_parameters, known),
             parser::Expression::Call { name, arguments } if name == "bluetooth.scan" => arguments.is_empty(),
+            parser::Expression::Call { name, arguments } if name == "stringtonumber" || name == "hexstringtonumber" =>
+                arguments.len() == 1 && printable_string_expression(&arguments[0], parameters, locals, string_parameters, known),
             parser::Expression::Call { name, arguments } if name == "numbertostring" || name == "numbertohexstring" || name == "random.secure" =>
                 arguments.len() == 1 && numeric_expression_supported(&arguments[0], parameters, locals, string_parameters, known),
             parser::Expression::MethodCall { receiver, name, arguments } if name == "slice" =>

@@ -6,6 +6,8 @@
 #endif
 
 #include <stdint.h>
+#include <errno.h>
+#include <time.h>
 #include <limits.h>
 #include <math.h>
 #include <signal.h>
@@ -1411,6 +1413,23 @@ char *cs_number_to_string(double value) {
     if (result == NULL) return NULL;
     memcpy(result, buffer, (size_t)length + 1);
     return result;
+}
+
+int32_t cs_sleep_milliseconds(double milliseconds) {
+    if (!isfinite(milliseconds) || milliseconds < 0.0 ||
+        milliseconds > 4294967295.0 || trunc(milliseconds) != milliseconds) return 1;
+#ifdef _WIN32
+    Sleep((DWORD)milliseconds);
+#else
+    struct timespec remaining = {
+        .tv_sec = (time_t)(milliseconds / 1000.0),
+        .tv_nsec = (long)fmod(milliseconds, 1000.0) * 1000000L
+    };
+    while (nanosleep(&remaining, &remaining) != 0) {
+        if (errno != EINTR) return 1;
+    }
+#endif
+    return 0;
 }
 
 char *cs_native_call(uint32_t operation, const char *argument1, const char *argument2, const char *argument3) {

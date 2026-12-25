@@ -1420,8 +1420,13 @@ fn runtime_expression_is_boolean_for_function(
             | parser::BinaryOp::Less | parser::BinaryOp::GreaterEqual | parser::BinaryOp::LessEqual
             | parser::BinaryOp::And | parser::BinaryOp::Or),
         parser::Expression::MethodCall { name, .. } => matches!(name.as_str(), "contains" | "includes"),
-        parser::Expression::Call { name, .. } =>
-            name == "file.isdir" || known.get(name) == Some(&FunctionReturnKind::Boolean),
+        parser::Expression::Call { name, arguments } => {
+            if let Some(method) = runtime_dotted_method_expression(name, arguments) {
+                runtime_expression_is_boolean_for_function(&method, boolean_locals, known)
+            } else {
+                name == "file.isdir" || known.get(name) == Some(&FunctionReturnKind::Boolean)
+            }
+        },
         _ => false,
     }
 }

@@ -1506,7 +1506,6 @@ fn runtime_function_body_supported(
 
 thread_local! {
     static ACTIVE_LOOP_IDS: std::cell::RefCell<Vec<usize>> = const { std::cell::RefCell::new(Vec::new()) };
-    static USER_FUNCTION_CALL_DEPTH: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static RUNTIME_BRANCH_DEPTH: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static APPLICATION_EXIT_CODE: std::cell::Cell<Option<i32>> = const { std::cell::Cell::new(None) };
 }
@@ -1523,29 +1522,6 @@ impl RuntimeBranchGuard {
 impl Drop for RuntimeBranchGuard {
     fn drop(&mut self) {
         RUNTIME_BRANCH_DEPTH.with(|depth| depth.set(depth.get().saturating_sub(1)));
-    }
-}
-
-struct FunctionCallGuard;
-
-impl FunctionCallGuard {
-    fn enter(name: &str) -> Result<Self, String> {
-        USER_FUNCTION_CALL_DEPTH.with(|depth| {
-            let current = depth.get();
-            if current >= 256 {
-                return Err(format!(
-                    "Function call depth exceeded 256 while calling '{name}'"
-                ));
-            }
-            depth.set(current + 1);
-            Ok(Self)
-        })
-    }
-}
-
-impl Drop for FunctionCallGuard {
-    fn drop(&mut self) {
-        USER_FUNCTION_CALL_DEPTH.with(|depth| depth.set(depth.get().saturating_sub(1)));
     }
 }
 

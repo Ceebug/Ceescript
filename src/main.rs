@@ -6845,6 +6845,7 @@ fn c_runtime_statements(
     locals: &HashMap<String, String>,
     string_parameters: bool,
     functions: &HashMap<String, UserFunction>,
+    string_return: bool,
     indent: usize,
 ) -> Result<String, String> {
     let pad = "    ".repeat(indent);
@@ -6852,7 +6853,11 @@ fn c_runtime_statements(
     for statement in statements {
         match statement {
             parser::Statement::Return(expression) => {
-                output.push_str(&format!("{pad}result = {};\n", c_runtime_expression(expression, parameters, locals, string_parameters, functions)?));
+                let mut value = c_runtime_expression(expression, parameters, locals, string_parameters, functions)?;
+                if string_return && matches!(expression, parser::Expression::Variable(name) if parameters.contains_key(name)) {
+                    value = format!("cs_duplicate_text({value})");
+                }
+                output.push_str(&format!("{pad}result = {value};\n"));
             }
             parser::Statement::Print(expression) => {
                 let value = c_runtime_expression(expression, parameters, locals, string_parameters, functions)?;
@@ -6905,18 +6910,18 @@ fn c_runtime_statements(
             }
             parser::Statement::If { condition, then_branch, else_branch } => {
                 output.push_str(&format!("{pad}if ({}) {{\n", c_runtime_expression(condition, parameters, locals, string_parameters, functions)?));
-                output.push_str(&c_runtime_statements(then_branch, parameters, locals, string_parameters, functions, indent + 1)?);
+                output.push_str(&c_runtime_statements(then_branch, parameters, locals, string_parameters, functions, string_return, indent + 1)?);
                 if else_branch.is_empty() {
                     output.push_str(&format!("{pad}}}\n"));
                 } else {
                     output.push_str(&format!("{pad}}} else {{\n"));
-                    output.push_str(&c_runtime_statements(else_branch, parameters, locals, string_parameters, functions, indent + 1)?);
+                    output.push_str(&c_runtime_statements(else_branch, parameters, locals, string_parameters, functions, string_return, indent + 1)?);
                     output.push_str(&format!("{pad}}}\n"));
                 }
             }
             parser::Statement::While { condition, body } => {
                 output.push_str(&format!("{pad}while ({}) {{\n", c_runtime_expression(condition, parameters, locals, string_parameters, functions)?));
-                output.push_str(&c_runtime_statements(body, parameters, locals, string_parameters, functions, indent + 1)?);
+                output.push_str(&c_runtime_statements(body, parameters, locals, string_parameters, functions, string_return, indent + 1)?);
                 output.push_str(&format!("{pad}}}\n"));
             }
             parser::Statement::Break => output.push_str(&format!("{pad}break;\n")),
@@ -6975,7 +6980,15 @@ fn generate_runtime_function_source(program: &parser::Program) -> Result<String,
         for local in locals.values() {
             source.push_str(&format!("    double {local} = 0.0;\n"));
         }
-        source.push_str(&c_runtime_statements(&function.body, &parameters, &locals, function.runtime_string_parameters, &functions, 1)?);
+        source.push_str(&c_runtime_statements(
+            &function.body,
+            &parameters,
+            &locals,
+            function.runtime_string_parameters,
+            &functions,
+            function.runtime_kind == Some(FunctionReturnKind::String),
+            1,
+        )?);
         source.push_str("    return result;\n}\n");
     }
     Ok(source)

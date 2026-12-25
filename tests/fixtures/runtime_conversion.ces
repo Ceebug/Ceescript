@@ -25,10 +25,17 @@ print textSlice;
 print textIndex;
 predeclaredFunctionResult = greetingAliasTwo();
 print predeclaredFunctionResult;
+constantBooleanResult = alwaysTrue();
+print constantBooleanResult;
 file.write(runtimeDestination runtimeText overwrite);
 
 fn greeting {
     return "runtime";
+    exit;
+}
+
+fn alwaysTrue {
+    return true;
     exit;
 }
 

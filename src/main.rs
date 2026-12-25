@@ -839,6 +839,7 @@ enum RuntimeStringSource {
         arguments: Vec<RuntimeStringSource>,
     },
     UserFunctionCall { symbol: String },
+    UserFunctionStringCall { symbol: String, arguments: Vec<StringOperand> },
     Concat(Vec<RuntimeStringPart>),
     Boolean(Box<RuntimeComparison>),
     BooleanVariable(String),
@@ -865,6 +866,7 @@ struct UserFunction {
     parameters: Vec<String>,
     body: Vec<parser::Statement>,
     runtime_kind: Option<FunctionReturnKind>,
+    runtime_string_parameters: bool,
 }
 
 #[derive(Clone)]
@@ -950,6 +952,7 @@ enum RuntimeNumberSource {
     ArrayIndexOf { source: Box<RuntimeStringSource>, value: StringOperand },
     Binary { left: RuntimeNumberOperand, operator: parser::BinaryOp, right: RuntimeNumberOperand },
     UserFunctionCall { symbol: String, arguments: Vec<RuntimeNumberOperand> },
+    UserFunctionStringCall { symbol: String, arguments: Vec<StringOperand> },
 }
 
 #[derive(Clone)]
@@ -1133,6 +1136,7 @@ fn collect_functions(
                             parameters: parameters.clone(),
                             body: body.clone(),
                             runtime_kind: None,
+                            runtime_string_parameters: false,
                         },
                     )
                     .is_some()

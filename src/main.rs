@@ -3164,7 +3164,7 @@ fn execute_statements(
                     Value::String(_) | Value::RuntimeString(_)
                         | Value::Number(_) | Value::RuntimeNumber(_)
                         | Value::Boolean(_) | Value::RuntimeBoolean(_)
-                        | Value::Array(_) | Value::RuntimeArray(_)
+                        | Value::RuntimeArray(_)
                 ) {
                     value = store_runtime_value(value, target, file_actions)?;
                 }

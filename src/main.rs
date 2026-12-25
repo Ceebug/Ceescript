@@ -2758,8 +2758,6 @@ fn runtime_function_body_supported(
                 arguments.len() == 1 && printable_string_expression(&arguments[0], parameters, locals, string_parameters, known),
             parser::Expression::Call { name, arguments } if matches!(name.as_str(), "rpls" | "replacescreen" | "rplacescreen") =>
                 arguments.len() == 1 && printable_string_expression(&arguments[0], parameters, locals, string_parameters, known),
-            parser::Expression::Call { name, arguments } if matches!(name.as_str(), "rpls" | "replacescreen" | "rplacescreen") =>
-                arguments.len() == 1 && printable_string_expression(&arguments[0], parameters, locals, string_parameters, known),
             parser::Expression::Call { name, arguments } if name == "args.get" =>
                 arguments.len() == 1 && numeric_expression_supported(&arguments[0], parameters, locals, string_parameters, known),
             parser::Expression::Call { name, arguments } if name == "net.receive" || name == "net.udp.receive" =>
@@ -2918,6 +2916,8 @@ fn runtime_function_body_supported(
                     && printable_string_expression(&arguments[1], parameters, locals, string_parameters, known)
                     && printable_string_expression(&arguments[2], parameters, locals, string_parameters, known)
                     && numeric_expression_supported(&arguments[3], parameters, locals, string_parameters, known),
+            parser::Expression::Call { name, arguments } if matches!(name.as_str(), "rpls" | "replacescreen" | "rplacescreen") =>
+                arguments.len() == 1 && printable_string_expression(&arguments[0], parameters, locals, string_parameters, known),
             parser::Expression::Call { name, arguments } if name == "args.get" =>
                 arguments.len() == 1 && numeric_expression_supported(&arguments[0], parameters, locals, string_parameters, known),
             parser::Expression::Call { name, arguments } if name == "process.start" =>
@@ -8550,7 +8550,7 @@ fn c_runtime_expression_is_string(
                 c_runtime_expression_is_string(&method, parameters, locals, string_parameters, functions)
             } else {
                 matches!(name.as_str(),
-                    "input" | "args.get" | "env.get" | "env.set" | "env.remove" | "stdin.read" | "rpls" | "replacescreen" | "rplacescreen" | "rpls" | "replacescreen" | "rplacescreen" | "numbertostring" | "numbertohexstring" | "file.list" | "getkey" | "file.watch" | "serial.read" | "serial.write" | "bluetooth.scan" | "bluetooth.pair" | "signal.wait" | "net.receive" | "net.udp.receive"
+                    "input" | "args.get" | "env.get" | "env.set" | "env.remove" | "stdin.read" | "rpls" | "replacescreen" | "rplacescreen" | "numbertostring" | "numbertohexstring" | "file.list" | "getkey" | "file.watch" | "serial.read" | "serial.write" | "bluetooth.scan" | "bluetooth.pair" | "signal.wait" | "net.receive" | "net.udp.receive"
                     | "random.secure" | "system.info" | "terminal.info" | "cursor.hide"
                     | "cursor.show" | "cls" | "clear" | "warn" | "info" | "listInput")
                     || functions.get(name).is_some_and(|function| function.runtime_kind == Some(FunctionReturnKind::String))

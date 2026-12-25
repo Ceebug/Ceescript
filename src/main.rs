@@ -1618,10 +1618,10 @@ fn infer_function_return_kind(
     statements: &[parser::Statement],
     parameters: &[String],
     locals: &HashSet<String>,
-    string_parameters: bool,
+    string_parameters: &[bool],
     known: &HashMap<String, FunctionReturnKind>,
 ) -> Option<FunctionReturnKind> {
-    fn infer_expression(expression: &parser::Expression, parameters: &[String], locals: &HashSet<String>, string_parameters: bool, known: &HashMap<String, FunctionReturnKind>) -> Option<FunctionReturnKind> {
+    fn infer_expression(expression: &parser::Expression, parameters: &[String], locals: &HashSet<String>, string_parameters: &[bool], known: &HashMap<String, FunctionReturnKind>) -> Option<FunctionReturnKind> {
         match expression {
             parser::Expression::Number(_) | parser::Expression::UnaryMinus(_) => Some(FunctionReturnKind::Number),
             parser::Expression::Boolean(_) => Some(FunctionReturnKind::Boolean),
@@ -1655,7 +1655,7 @@ fn infer_function_return_kind(
         }
     }
 
-    fn visit(statements: &[parser::Statement], parameters: &[String], locals: &HashSet<String>, string_parameters: bool, known: &HashMap<String, FunctionReturnKind>, found: &mut Vec<FunctionReturnKind>) {
+    fn visit(statements: &[parser::Statement], parameters: &[String], locals: &HashSet<String>, string_parameters: &[bool], known: &HashMap<String, FunctionReturnKind>, found: &mut Vec<FunctionReturnKind>) {
         for statement in statements {
             match statement {
                 parser::Statement::Return(expression) => {
@@ -1681,7 +1681,7 @@ fn runtime_function_body_supported(
     statements: &[parser::Statement],
     parameters: &[String],
     locals: &HashSet<String>,
-    string_parameters: bool,
+    string_parameters: &[bool],
     known: &HashMap<String, FunctionReturnKind>,
 ) -> bool {
     fn expression_returns_boolean(expression: &parser::Expression, known: &HashMap<String, FunctionReturnKind>) -> bool {
@@ -1708,7 +1708,7 @@ fn runtime_function_body_supported(
         }
     }
 
-    fn numeric_expression_supported(expression: &parser::Expression, parameters: &[String], locals: &HashSet<String>, string_parameters: bool, known: &HashMap<String, FunctionReturnKind>) -> bool {
+    fn numeric_expression_supported(expression: &parser::Expression, parameters: &[String], locals: &HashSet<String>, string_parameters: &[bool], known: &HashMap<String, FunctionReturnKind>) -> bool {
         match expression {
             parser::Expression::Number(_) => true,
             parser::Expression::Variable(name) => locals.contains(name) || (!string_parameters && parameters.contains(name)),
@@ -1744,7 +1744,7 @@ fn runtime_function_body_supported(
         }
     }
 
-    fn printable_string_expression(expression: &parser::Expression, parameters: &[String], locals: &HashSet<String>, string_parameters: bool, known: &HashMap<String, FunctionReturnKind>) -> bool {
+    fn printable_string_expression(expression: &parser::Expression, parameters: &[String], locals: &HashSet<String>, string_parameters: &[bool], known: &HashMap<String, FunctionReturnKind>) -> bool {
         match expression {
             parser::Expression::String(value) => value.is_ascii() && !value.chars().any(|character| character.is_ascii_control()),
             parser::Expression::FileRead(path) => printable_string_expression(path, parameters, locals, string_parameters, known),
@@ -1776,7 +1776,7 @@ fn runtime_function_body_supported(
         }
     }
 
-    fn expression_supported(expression: &parser::Expression, parameters: &[String], locals: &HashSet<String>, string_parameters: bool, known: &HashMap<String, FunctionReturnKind>) -> bool {
+    fn expression_supported(expression: &parser::Expression, parameters: &[String], locals: &HashSet<String>, string_parameters: &[bool], known: &HashMap<String, FunctionReturnKind>) -> bool {
         match expression {
             parser::Expression::Number(_) | parser::Expression::Boolean(_) => true,
             parser::Expression::String(value) => value.is_ascii() && !value.chars().any(|character| character.is_ascii_control()),
@@ -7022,7 +7022,7 @@ StreamKind::Stderr => stderr_write_id,
 fn c_runtime_expression_is_string(
     expression: &parser::Expression,
     parameters: &HashMap<String, usize>,
-    string_parameters: bool,
+    string_parameters: &[bool],
     functions: &HashMap<String, UserFunction>,
 ) -> bool {
     match expression {
@@ -7046,7 +7046,7 @@ fn c_runtime_expression_is_string(
 fn c_runtime_expression_is_owned_string(
     expression: &parser::Expression,
     parameters: &HashMap<String, usize>,
-    string_parameters: bool,
+    string_parameters: &[bool],
     functions: &HashMap<String, UserFunction>,
 ) -> bool {
     c_runtime_expression_is_string(expression, parameters, string_parameters, functions)
@@ -7057,7 +7057,7 @@ fn c_runtime_expression(
     expression: &parser::Expression,
     parameters: &HashMap<String, usize>,
     locals: &HashMap<String, String>,
-    string_parameters: bool,
+    string_parameters: &[bool],
     functions: &HashMap<String, UserFunction>,
 ) -> Result<String, String> {
     match expression {
@@ -7293,7 +7293,7 @@ fn c_runtime_expression(
                 fn argument_is_string(
                     expression: &parser::Expression,
                     parameters: &HashMap<String, usize>,
-                    string_parameters: bool,
+                    string_parameters: &[bool],
                     functions: &HashMap<String, UserFunction>,
                 ) -> bool {
                     match expression {
@@ -7308,7 +7308,7 @@ fn c_runtime_expression(
                     expression: &parser::Expression,
                     parameters: &HashMap<String, usize>,
                     locals: &HashMap<String, String>,
-                    string_parameters: bool,
+                    string_parameters: &[bool],
                     functions: &HashMap<String, UserFunction>,
                 ) -> bool {
                     match expression {
@@ -7359,7 +7359,7 @@ fn c_runtime_statements(
     statements: &[parser::Statement],
     parameters: &HashMap<String, usize>,
     locals: &HashMap<String, String>,
-    string_parameters: bool,
+    string_parameters: &[bool],
     functions: &HashMap<String, UserFunction>,
     string_return: bool,
     indent: usize,

@@ -2891,7 +2891,9 @@ fn runtime_function_body_supported(
             parser::Expression::Call { name, arguments } if name == "args.get" =>
                 arguments.len() == 1 && numeric_expression_supported(&arguments[0], parameters, locals, string_parameters, known),
             parser::Expression::Call { name, arguments } if name == "process.start" =>
-                arguments.len() == 1 && printable_string_expression(&arguments[0], parameters, locals, string_parameters, known),
+                !arguments.is_empty()
+                    && printable_string_expression(&arguments[0], parameters, locals, string_parameters, known)
+                    && arguments[1..].iter().all(|argument| printable_string_expression(argument, parameters, locals, string_parameters, known)),
             parser::Expression::Call { name, arguments } if name == "process.wait" || name == "process.kill" =>
                 arguments.len() == 1 && numeric_expression_supported(&arguments[0], parameters, locals, string_parameters, known),
             parser::Expression::Call { name, arguments } if name == "file.isdir" || name == "input" || name == "env.get" || name == "warn" || name == "info" || name == "listInput" =>
@@ -9061,13 +9063,24 @@ fn c_runtime_expression(
             Ok(format!("cs_native_call_owned3({operation}, {path}, {baud}, {third})"))
         }
         parser::Expression::Call { name, arguments } if name == "process.start" => {
-            if arguments.len() != 1 { return Err("process.start expects exactly one executable path".into()); }
-            let (path, owned) = c_runtime_string_coercion(&arguments[0], parameters, locals, string_parameters, functions)?;
+            if arguments.is_empty() { return Err("process.start expects an executable path".into()); }
+            let (path, path_owned) = c_runtime_string_coercion(&arguments[0], parameters, locals, string_parameters, functions)?;
             if !c_runtime_expression_is_string(&arguments[0], parameters, locals, string_parameters, functions) {
                 return Err("process.start executable path must be a string".into());
             }
-            if owned { Ok(format!("((double)cs_process_start_owned_path({path}))")) }
-            else { Ok(format!("((double)cs_process_start({path}))")) }
+            let path = if path_owned { path } else { format!("cs_duplicate_text({path})") };
+            let mut argument_values = Vec::new();
+            for argument in arguments.iter().skip(1) {
+                if !c_runtime_expression_is_string(argument, parameters, locals, string_parameters, functions) {
+                    return Err("process.start arguments must be strings".into());
+                }
+                let (value, owned) = c_runtime_string_coercion(argument, parameters, locals, string_parameters, functions)?;
+                argument_values.push(if owned { value } else { format!("cs_duplicate_text({value})") });
+            }
+            let count = argument_values.len();
+            let array = if count == 0 { "(char *[]) { NULL }".to_owned() }
+                else { format!("(char *[]) {{ {} }}", argument_values.join(", ")) };
+            Ok(format!("((double)cs_process_start_with_args_owned({path}, {array}, {count}u))"))
         }
         parser::Expression::Call { name, arguments } if name == "process.wait" || name == "process.kill" => {
             if arguments.len() != 1 { return Err(format!("{name} expects exactly one process handle")); }

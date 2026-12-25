@@ -1437,6 +1437,16 @@ fn runtime_function_body_supported(
         }
     }
 
+    fn printable_string_expression(expression: &parser::Expression, parameters: &[String], locals: &HashSet<String>, string_parameters: bool, known: &HashMap<String, FunctionReturnKind>) -> bool {
+        match expression {
+            parser::Expression::String(value) => value.is_ascii() && !value.chars().any(|character| character.is_ascii_control()),
+            parser::Expression::Variable(name) => (string_parameters && parameters.contains(name)) || locals.contains(name),
+            parser::Expression::Call { name, arguments } => known.get(name) == Some(&FunctionReturnKind::String)
+                && arguments.iter().all(|argument| expression_supported(argument, parameters, locals, string_parameters, known)),
+            _ => false,
+        }
+    }
+
     fn expression_supported(expression: &parser::Expression, parameters: &[String], locals: &HashSet<String>, string_parameters: bool, known: &HashMap<String, FunctionReturnKind>) -> bool {
         match expression {
             parser::Expression::Number(_) | parser::Expression::Boolean(_) => true,
@@ -1468,6 +1478,7 @@ fn runtime_function_body_supported(
 
     statements.iter().all(|statement| match statement {
         parser::Statement::Return(expression) => expression_supported(expression, parameters, locals, string_parameters, known),
+        parser::Statement::Print(expression) => printable_string_expression(expression, parameters, locals, string_parameters, known),
         parser::Statement::Assign { name, value, constant } =>
             !constant && (parameters.contains(name) || locals.contains(name)) && !contains_string_expression(value, known) && !expression_returns_boolean(value, known) && expression_supported(value, parameters, locals, string_parameters, known),
         parser::Statement::PrivateAssign { name, value } =>
@@ -6827,6 +6838,14 @@ fn c_runtime_statements(
         match statement {
             parser::Statement::Return(expression) => {
                 output.push_str(&format!("{pad}result = {};\n", c_runtime_expression(expression, parameters, locals, string_parameters, functions)?));
+            }
+            parser::Statement::Print(expression) => {
+                let value = c_runtime_expression(expression, parameters, locals, string_parameters, functions)?;
+                if matches!(expression, parser::Expression::Variable(name) if parameters.contains_key(name)) {
+                    output.push_str(&format!("{pad}(void)cs_print({value});\n"));
+                } else {
+                    output.push_str(&format!("{pad}{{ char *printed = {value}; if (printed != NULL) {{ (void)cs_print(printed); free(printed); }} }}\n"));
+                }
             }
             parser::Statement::Exit(_) => output.push_str(&format!("{pad}return result;\n")),
             parser::Statement::Assign { name, value, .. }

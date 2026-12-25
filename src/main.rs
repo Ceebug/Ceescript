@@ -1666,7 +1666,7 @@ fn infer_callsite_parameter_types(
                 let left_type = expression_type(left, functions, variables);
                 let right_type = expression_type(right, functions, variables);
                 match op {
-                    parser::BinaryOp::Add if left_type == Some(true) && right_type == Some(true) => Some(true),
+                    parser::BinaryOp::Add if left_type == Some(true) || right_type == Some(true) => Some(true),
                     parser::BinaryOp::Add if left_type == Some(false) && right_type == Some(false) => Some(false),
                     parser::BinaryOp::Subtract | parser::BinaryOp::Multiply | parser::BinaryOp::Divide | parser::BinaryOp::Remainder
                         if left_type == Some(false) && right_type == Some(false) => Some(false),

@@ -1426,6 +1426,12 @@ char *cs_array_get_dynamic(const char *encoded, double wanted) {
     return cs_array_get(encoded, (size_t)wanted);
 }
 
+char *cs_array_get_dynamic_owned(char *encoded, double wanted) {
+    char *result = cs_array_get_dynamic(encoded, wanted);
+    free(encoded);
+    return result;
+}
+
 char *cs_array_build(const char *const *items, size_t count) {
     size_t total = 1;
     for (size_t index = 0; index < count; index++) {

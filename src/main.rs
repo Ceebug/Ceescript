@@ -3693,7 +3693,7 @@ fn emit_runtime_string_source(
             Ok((address, true))
         }
         RuntimeStringSource::CharacterAt { source, index: character } | RuntimeStringSource::ArrayItem { source, index: character } => {
-            let is_array = matches!(source.as_ref(), RuntimeStringSource::NativeCall { operation: 17 | 18, .. });
+            let is_array = matches!(source.as_ref(), RuntimeStringSource::NativeCall { operation: 17 | 18, .. } | RuntimeStringSource::NativeCallRuntime { operation: 17 | 18, .. });
             let (input, should_free) = emit_runtime_string_source(source, index, module, builder, pointer_type, long_type, imports, argc, argv, runtime_strings, runtime_numbers, network_handles)?;
             let mut signature = module.make_signature();
             signature.params.push(AbiParam::new(pointer_type)); signature.params.push(AbiParam::new(pointer_type));
@@ -4177,7 +4177,7 @@ fn emit_runtime_number(
             let result=builder.inst_results(call)[0]; Ok(builder.ins().fcvt_from_sint(types::F64,result))
         }
         RuntimeNumberSource::StringLength(source) | RuntimeNumberSource::ArrayLength(source) => {
-            let is_array = matches!(source.as_ref(), RuntimeStringSource::NativeCall { operation: 17 | 18, .. });
+            let is_array = matches!(source.as_ref(), RuntimeStringSource::NativeCall { operation: 17 | 18, .. } | RuntimeStringSource::NativeCallRuntime { operation: 17 | 18, .. });
             let (address, should_free) = emit_runtime_string_source(source, index, module, builder, pointer_type, long_type, imports, argc, argv, runtime_strings, runtime_numbers, network_handles)?;
             let mut signature = module.make_signature(); signature.params.push(AbiParam::new(pointer_type)); signature.returns.push(AbiParam::new(types::I64));
             let function = module.declare_function(if is_array { "cs_array_length" } else { "cs_utf8_length" }, Linkage::Import, &signature).map_err(|e| e.to_string())?;

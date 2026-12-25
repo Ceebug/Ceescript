@@ -7206,6 +7206,106 @@ fn c_runtime_expression_is_owned_string(
         && !matches!(expression, parser::Expression::Variable(name) if runtime_c_parameter_is_string(parameters, string_parameters, name))
 }
 
+fn c_runtime_expression_is_boolean(
+    expression: &parser::Expression,
+    functions: &HashMap<String, UserFunction>,
+) -> bool {
+    match expression {
+        parser::Expression::Boolean(_) => true,
+        parser::Expression::Binary { op, .. } => matches!(op,
+            parser::BinaryOp::Equal | parser::BinaryOp::NotEqual | parser::BinaryOp::Greater
+            | parser::BinaryOp::Less | parser::BinaryOp::GreaterEqual | parser::BinaryOp::LessEqual
+            | parser::BinaryOp::And | parser::BinaryOp::Or),
+        parser::Expression::Call { name, .. } => name == "file.isdir"
+            || functions.get(name).is_some_and(|function| function.runtime_kind == Some(FunctionReturnKind::Boolean)),
+        _ => false,
+    }
+}
+
+fn c_runtime_interpolation_expression(
+    value: &str,
+    parameters: &HashMap<String, usize>,
+    locals: &HashMap<String, String>,
+    string_parameters: &[bool],
+    functions: &HashMap<String, UserFunction>,
+) -> Result<String, String> {
+    let mut parts = Vec::<String>::new();
+    let mut remaining = value;
+    while let Some(open) = remaining.find('(') {
+        let static_text = &remaining[..open];
+        if !static_text.is_empty() {
+            parts.push(format!("cs_duplicate_text({static_text:?})"));
+        }
+        let after_open = &remaining[open + 1..];
+        let mut depth = 1usize;
+        let mut close = None;
+        let mut in_string = false;
+        let mut escaped = false;
+        for (index, character) in after_open.char_indices() {
+            if in_string {
+                if escaped {
+                    escaped = false;
+                    continue;
+                }
+                if character == '/' {
+                    escaped = true;
+                    continue;
+                }
+                if character == '"' { in_string = false; }
+                continue;
+            }
+            match character {
+                '"' => in_string = true,
+                '(' => depth += 1,
+                ')' => {
+                    depth -= 1;
+                    if depth == 0 { close = Some(index); break; }
+                }
+                _ => {}
+            }
+        }
+        let close = close.ok_or("Unclosed string interpolation in runtime-native function")?;
+        let source_expression = after_open[..close].trim();
+        let parsed = parser::parse(&format!("__interpolation = {source_expression};"))?;
+        let expression = match parsed.statements.first() {
+            Some(parser::Statement::Assign { value, .. }) => value,
+            _ => return Err("Invalid runtime string interpolation expression".into()),
+        };
+        let part = match expression {
+            parser::Expression::Null => "cs_duplicate_text(\"null\")".to_owned(),
+            expression if c_runtime_expression_is_boolean(expression, functions) => {
+                let code = c_runtime_expression(expression, parameters, locals, string_parameters, functions)?;
+                format!("cs_boolean_to_string({code})")
+            }
+            expression if c_runtime_expression_is_string(expression, parameters, string_parameters, functions) => {
+                let code = c_runtime_expression(expression, parameters, locals, string_parameters, functions)?;
+                if c_runtime_expression_is_owned_string(expression, parameters, string_parameters, functions) {
+                    code
+                } else {
+                    format!("cs_duplicate_text({code})")
+                }
+            }
+            expression => {
+                let code = c_runtime_expression(expression, parameters, locals, string_parameters, functions)?;
+                format!("cs_number_to_string({code})")
+            }
+        };
+        parts.push(part);
+        remaining = &after_open[close + 1..];
+    }
+    if !remaining.is_empty() {
+        parts.push(format!("cs_duplicate_text({remaining:?})"));
+    }
+    if parts.is_empty() {
+        return Ok("cs_duplicate_text(\"\")".into());
+    }
+    let mut result = parts.remove(0);
+    for part in parts {
+        result = format!("cs_string_concat_owned({result}, {part})");
+    }
+    Ok(result)
+}
+
 fn c_runtime_expression(
     expression: &parser::Expression,
     parameters: &HashMap<String, usize>,
@@ -7225,7 +7325,13 @@ fn c_runtime_expression(
                 Ok(format!("cs_file_read_owned_path({path_value})"))
             }
         },
-        parser::Expression::String(value) if value.is_ascii() && !value.chars().any(|character| character.is_ascii_control()) => Ok(format!("cs_duplicate_text({value:?})")),
+        parser::Expression::String(value) if value.is_ascii() && !value.chars().any(|character| character.is_ascii_control()) => {
+            if value.contains('(') {
+                c_runtime_interpolation_expression(value, parameters, locals, string_parameters, functions)
+            } else {
+                Ok(format!("cs_duplicate_text({value:?})"))
+            }
+        },
         parser::Expression::Boolean(value) => Ok(if *value { "1".into() } else { "0".into() }),
         parser::Expression::Variable(name) => parameters.get(name)
             .map(|index| format!("arg{index}"))

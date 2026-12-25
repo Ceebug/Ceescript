@@ -3304,6 +3304,7 @@ fn evaluate(
                 file_actions.push(CompiledAction::LoadRuntimeString {
                     name: receiver_key.clone(),
                     source: RuntimeStringSource::Literal(encoded),
+                    global: !in_function,
                 });
                 variables.insert(
                     receiver_key.clone(),
@@ -3462,7 +3463,7 @@ fn evaluate(
                     } else {
                         receiver.to_owned()
                     };
-                    file_actions.push(CompiledAction::LoadRuntimeString { name: key.clone(), source: updated.clone() });
+                    file_actions.push(CompiledAction::LoadRuntimeString { name: key.clone(), source: updated.clone(), global: !in_function });
                     variables.insert(key.clone(), Value::RuntimeArray(RuntimeStringSource::Variable(key.clone())));
                     Ok(Value::RuntimeNumber(RuntimeNumberSource::ArrayLength(Box::new(RuntimeStringSource::Variable(key)))))
                 }
@@ -3485,7 +3486,7 @@ fn evaluate(
                     } else {
                         receiver.to_owned()
                     };
-                    file_actions.push(CompiledAction::LoadRuntimeString { name: key.clone(), source: updated });
+                    file_actions.push(CompiledAction::LoadRuntimeString { name: key.clone(), source: updated, global: !in_function });
                     variables.insert(key.clone(), Value::RuntimeArray(RuntimeStringSource::Variable(key.clone())));
                     Ok(Value::RuntimeNumber(RuntimeNumberSource::ArrayLength(Box::new(RuntimeStringSource::Variable(key)))))
                 }
@@ -4453,10 +4454,12 @@ fn execute_statements(
                             Value::RuntimeBoolean(source) => file_actions.push(CompiledAction::LoadRuntimeBoolean {
                                 name: temporary,
                                 source,
+                                global: false,
                             }),
                             Value::RuntimeString(source) | Value::RuntimeArray(source) => file_actions.push(CompiledAction::LoadRuntimeString {
                                 name: temporary,
                                 source,
+                                global: false,
                             }),
                             Value::Null => {}
                             _ => return Err(format!("Runtime function '{name}' returned a value that cannot be discarded")),
@@ -4645,15 +4648,15 @@ fn execute_statements(
                         .ok_or_else(|| format!("Loop variable '{name}' must be initialized before the loop"))?;
                     match current {
                         Value::Number(value) => {
-                            file_actions.push(CompiledAction::LoadRuntimeNumber { name: target.clone(), source: RuntimeNumberSource::Constant(value) });
+                            file_actions.push(CompiledAction::LoadRuntimeNumber { name: target.clone(), source: RuntimeNumberSource::Constant(value), global: !in_function });
                             variables.insert(target.clone(), Value::RuntimeNumber(RuntimeNumberSource::Variable(target)));
                         }
                         Value::String(value) => {
-                            file_actions.push(CompiledAction::LoadRuntimeString { name: target.clone(), source: RuntimeStringSource::Literal(value) });
+                            file_actions.push(CompiledAction::LoadRuntimeString { name: target.clone(), source: RuntimeStringSource::Literal(value), global: !in_function });
                             variables.insert(target.clone(), Value::RuntimeString(RuntimeStringSource::Variable(target)));
                         }
                         Value::Boolean(value) => {
-                            file_actions.push(CompiledAction::LoadRuntimeBoolean { name: target.clone(), source: RuntimeBooleanSource::Constant(value) });
+                            file_actions.push(CompiledAction::LoadRuntimeBoolean { name: target.clone(), source: RuntimeBooleanSource::Constant(value), global: !in_function });
                             variables.insert(target.clone(), Value::RuntimeBoolean(RuntimeBooleanSource::Variable(target)));
                         }
                         Value::RuntimeNumber(_) | Value::RuntimeString(_) | Value::RuntimeBoolean(_) | Value::RuntimeArray(_) => {}

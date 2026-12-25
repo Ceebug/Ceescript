@@ -1036,6 +1036,7 @@ enum CompiledAction {
         host: String,
         port: u32,
     },
+    TcpConnectRuntime { variable: String, host: RuntimeStringSource, port: RuntimeNumberSource },
     TcpSend {
         variable: String,
         contents: StringOperand,
@@ -1047,6 +1048,7 @@ enum CompiledAction {
         variable: String,
         port: u32,
     },
+    UdpOpenRuntime { variable: String, port: RuntimeNumberSource },
     UdpSend {
         variable: String,
         contents: StringOperand,
@@ -2634,84 +2636,40 @@ fn execute_statements(
                         if arguments.len() != 1 {
                             return Err("net.udp.open expects exactly one local port".into());
                         }
-                        let port = match evaluate(
-                            &arguments[0],
-                            variables,
-                            constants,
-                            functions,
-                            file_actions,
-                            in_function,
-                            return_value,
-                        )? {
-                            Value::Number(value)
-                                if value.is_finite()
-                                    && value.fract() == 0.0
-                                    && value >= 0.0
-                                    && value <= 65535.0 =>
-                            {
-                                value as u32
+                        match evaluate(&arguments[0], variables, constants, functions, file_actions, in_function, return_value)? {
+                            Value::Number(value) if value.is_finite() && value.fract() == 0.0 && value >= 0.0 && value <= 65535.0 => {
+                                file_actions.push(CompiledAction::UdpOpen { variable: name.clone(), port: value as u32 });
                             }
-                            Value::Number(_) => {
-                                return Err(
-                                    "net.udp.open port must be a whole number from 0 to 65535"
-                                        .into(),
-                                );
-                            }
+                            Value::Number(_) => return Err("net.udp.open port must be a whole number from 0 to 65535".into()),
+                            Value::RuntimeNumber(port) => file_actions.push(CompiledAction::UdpOpenRuntime { variable: name.clone(), port }),
                             _ => return Err("net.udp.open port must be a number".into()),
-                        };
-                        file_actions.push(CompiledAction::UdpOpen {
-                            variable: name.clone(),
-                            port,
-                        });
+                        }
                         Value::NetworkHandle(name.clone())
                     } else if function == "net.tcp.connect" {
                         if arguments.len() != 2 {
                             return Err("net.tcp.connect expects a host and port".into());
                         }
-                        let host = match evaluate(
-                            &arguments[0],
-                            variables,
-                            constants,
-                            functions,
-                            file_actions,
-                            in_function,
-                            return_value,
-                        )? {
-                            Value::String(host) if !host.is_empty() => host,
-                            Value::String(_) => {
-                                return Err("net.tcp.connect host cannot be empty".into());
-                            }
+                        let host = match evaluate(&arguments[0], variables, constants, functions, file_actions, in_function, return_value)? {
+                            Value::String(host) if !host.is_empty() => RuntimeStringSource::Literal(host),
+                            Value::String(_) => return Err("net.tcp.connect host cannot be empty".into()),
+                            Value::RuntimeString(host) => host,
                             _ => return Err("net.tcp.connect host must be a string".into()),
                         };
-                        let port =
-                            match evaluate(
-                                &arguments[1],
-                                variables,
-                                constants,
-                                functions,
-                                file_actions,
-                                in_function,
-                                return_value,
-                            )? {
-                                Value::Number(value)
-                                    if value.is_finite()
-                                        && value.fract() == 0.0
-                                        && value >= 1.0
-                                        && value <= 65535.0 =>
-                                {
-                                    value as u32
-                                }
-                                Value::Number(_) => return Err(
-                                    "net.tcp.connect port must be a whole number from 1 to 65535"
-                                        .into(),
-                                ),
-                                _ => return Err("net.tcp.connect port must be a number".into()),
-                            };
-                        file_actions.push(CompiledAction::TcpConnect {
-                            variable: name.clone(),
-                            host,
-                            port,
-                        });
+                        let port = match evaluate(&arguments[1], variables, constants, functions, file_actions, in_function, return_value)? {
+                            Value::Number(value) if value.is_finite() && value.fract() == 0.0 && value >= 1.0 && value <= 65535.0 => Some(value as u32),
+                            Value::Number(_) => return Err("net.tcp.connect port must be a whole number from 1 to 65535".into()),
+                            Value::RuntimeNumber(port) => {
+                                file_actions.push(CompiledAction::TcpConnectRuntime { variable: name.clone(), host, port });
+                                None
+                            }
+                            _ => return Err("net.tcp.connect port must be a number".into()),
+                        };
+                        if let Some(port) = port {
+                            match host {
+                                RuntimeStringSource::Literal(host) => file_actions.push(CompiledAction::TcpConnect { variable: name.clone(), host, port }),
+                                host => file_actions.push(CompiledAction::TcpConnectRuntime { variable: name.clone(), host, port: RuntimeNumberSource::Constant(port as f64) }),
+                            }
+                        }
                         Value::NetworkHandle(name.clone())
                     } else if function == "process.wait" {
                         if arguments.len() != 1 {

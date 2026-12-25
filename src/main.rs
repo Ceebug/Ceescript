@@ -2703,6 +2703,8 @@ fn runtime_function_body_supported(
                 let method = runtime_dotted_method_expression(name, arguments).unwrap();
                 numeric_expression_supported(&method, parameters, locals, string_parameters, known)
             }
+            parser::Expression::Call { name, arguments } if name == "stringtonumber" || name == "hexstringtonumber" =>
+                arguments.len() == 1 && printable_string_expression(&arguments[0], parameters, locals, string_parameters, known),
             parser::Expression::Call { name, arguments } if name == "process.start" =>
                 !arguments.is_empty()
                     && printable_string_expression(&arguments[0], parameters, locals, string_parameters, known)

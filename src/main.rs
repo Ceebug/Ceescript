@@ -1894,14 +1894,8 @@ fn runtime_function_body_supported(
             expression_supported(condition, parameters, locals, string_parameters, known)
                 && expression_returns_boolean(condition, known)
                 && runtime_function_body_supported(body, parameters, locals, string_parameters, known),
-        parser::Statement::Expression(parser::Expression::FileRead(path)) =>
-            printable_string_expression(path, parameters, locals, string_parameters, known),
-        parser::Statement::Expression(parser::Expression::Call { name, arguments }) =>
-            (known.contains_key(name) || matches!(name.as_str(),
-                "file.isdir" | "input" | "env.get" | "stdin.read" | "random.secure" | "system.info" | "terminal.info"
-                | "cursor.hide" | "cursor.show" | "cls" | "clear" | "warn" | "info"
-                | "numbertostring" | "numbertohexstring" | "stringtonumber" | "hexstringtonumber" | "time.sleep"
-            )) && arguments.iter().all(|argument| expression_supported(argument, parameters, locals, string_parameters, known)),
+        parser::Statement::Expression(expression) =>
+            expression_supported(expression, parameters, locals, string_parameters, known),
         _ => false,
     })
 }
@@ -7644,23 +7638,9 @@ fn c_runtime_statements(
             }
             parser::Statement::Break => output.push_str(&format!("{pad}break;\n")),
             parser::Statement::Continue => output.push_str(&format!("{pad}continue;\n")),
-            parser::Statement::Expression(parser::Expression::FileRead(path)) => {
-                let value = c_runtime_expression(&parser::Expression::FileRead(path.clone()), parameters, locals, string_parameters, functions)?;
-                output.push_str(&format!("{pad}{{ char *discarded_result = {value}; free(discarded_result); }}\n"));
-            }
-            parser::Statement::Expression(parser::Expression::Call { name, arguments }) => {
-                let value = c_runtime_expression(
-                    &parser::Expression::Call { name: name.clone(), arguments: arguments.clone() },
-                    parameters,
-                    locals,
-                    string_parameters,
-                    functions,
-                )?;
-                let returns_string = matches!(name.as_str(),
-                    "input" | "env.get" | "stdin.read" | "numbertostring" | "numbertohexstring" | "random.secure"
-                    | "system.info" | "terminal.info" | "cursor.hide" | "cursor.show" | "cls" | "clear" | "warn" | "info"
-                ) || functions.get(name).is_some_and(|function| function.runtime_kind == Some(FunctionReturnKind::String));
-                if returns_string {
+            parser::Statement::Expression(expression) => {
+                let value = c_runtime_expression(expression, parameters, locals, string_parameters, functions)?;
+                if c_runtime_expression_is_string(expression, parameters, string_parameters, functions) {
                     output.push_str(&format!("{pad}{{ char *discarded_result = {value}; free(discarded_result); }}\n"));
                 } else {
                     output.push_str(&format!("{pad}(void){value};\n"));

@@ -7718,10 +7718,14 @@ fn c_runtime_expression(
         }
         parser::Expression::Property { receiver, name } if name == "length" => {
             if !c_runtime_expression_is_string(receiver, parameters, locals, string_parameters, functions) {
-                return Err("Runtime-native .length currently requires a string value".into());
+                return Err("Runtime-native .length requires a string or array value".into());
             }
             let value = c_runtime_expression(receiver, parameters, locals, string_parameters, functions)?;
-            if c_runtime_expression_is_owned_string(receiver, parameters, locals, string_parameters, functions) {
+            let owned = c_runtime_expression_is_owned_string(receiver, parameters, locals, string_parameters, functions);
+            if c_runtime_expression_is_array(receiver, locals) {
+                if owned { Ok(format!("((double)cs_array_length_owned({value}))")) }
+                else { Ok(format!("((double)cs_array_length({value}))")) }
+            } else if owned {
                 Ok(format!("((double)cs_utf8_length_owned({value}))"))
             } else {
                 Ok(format!("((double)cs_utf8_length({value}))"))

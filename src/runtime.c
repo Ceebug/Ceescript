@@ -1643,6 +1643,20 @@ int32_t cs_array_contains_needle_owned(const char *encoded, char *needle) {
     return result;
 }
 
+char *cs_array_append_owned(char *encoded, char **items, size_t count) {
+    char *result = cs_array_append(encoded, (const char *const *)items, count);
+    free(encoded);
+    if (items != NULL) for (size_t index = 0; index < count; index++) free(items[index]);
+    return result;
+}
+
+char *cs_array_prepend_owned(char *encoded, char **items, size_t count) {
+    char *result = cs_array_prepend(encoded, (const char *const *)items, count);
+    free(encoded);
+    if (items != NULL) for (size_t index = 0; index < count; index++) free(items[index]);
+    return result;
+}
+
 char *cs_array_splice(const char *encoded, double start_value, double delete_value,
                       const char *const *inserted, size_t insert_count, char **updated) {
     if (encoded == NULL || updated == NULL || !isfinite(start_value) || !isfinite(delete_value) ||

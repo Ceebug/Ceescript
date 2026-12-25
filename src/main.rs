@@ -3296,7 +3296,7 @@ fn execute_statements(
                         }
                     }
                     parser::Expression::Call { name, .. } if functions.contains_key(name) => {
-                        let _ = evaluate(
+                        let value = evaluate(
                             expression,
                             variables,
                             constants,
@@ -3305,6 +3305,26 @@ fn execute_statements(
                             in_function,
                             return_value,
                         )?;
+                        let temporary = format!(
+                            "\0discarded_function_result:{}",
+                            RUNTIME_FUNCTION_FRAME_ID.fetch_add(1, Ordering::Relaxed)
+                        );
+                        match value {
+                            Value::RuntimeNumber(source) => file_actions.push(CompiledAction::LoadRuntimeNumber {
+                                name: temporary,
+                                source,
+                            }),
+                            Value::RuntimeBoolean(source) => file_actions.push(CompiledAction::LoadRuntimeBoolean {
+                                name: temporary,
+                                source,
+                            }),
+                            Value::RuntimeString(source) | Value::RuntimeArray(source) => file_actions.push(CompiledAction::LoadRuntimeString {
+                                name: temporary,
+                                source,
+                            }),
+                            Value::Null => {}
+                            _ => return Err(format!("Runtime function '{name}' returned a value that cannot be discarded")),
+                        }
                     }
                     parser::Expression::Call { name: _, .. } => {
                         let value = evaluate(expression, variables, constants, functions, file_actions, in_function, return_value)?;

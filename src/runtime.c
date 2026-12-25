@@ -2366,3 +2366,26 @@ char *cs_native_file_list_owned(char *path) {
     free(path);
     return result;
 }
+
+char *cs_native_call_owned1(uint32_t operation, char *argument1) {
+    if (argument1 == NULL) return NULL;
+    char *result = cs_native_call(operation, argument1, "", "");
+    free(argument1);
+    return result;
+}
+
+char *cs_native_call_owned2(uint32_t operation, char *argument1, char *argument2) {
+    if (argument1 == NULL || argument2 == NULL) { free(argument1); free(argument2); return NULL; }
+    char *result = cs_native_call(operation, argument1, argument2, "");
+    free(argument1); free(argument2);
+    return result;
+}
+
+char *cs_native_call_owned3(uint32_t operation, char *argument1, char *argument2, char *argument3) {
+    if (argument1 == NULL || argument2 == NULL || argument3 == NULL) {
+        free(argument1); free(argument2); free(argument3); return NULL;
+    }
+    char *result = cs_native_call(operation, argument1, argument2, argument3);
+    free(argument1); free(argument2); free(argument3);
+    return result;
+}

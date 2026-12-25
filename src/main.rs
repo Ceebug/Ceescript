@@ -2509,6 +2509,9 @@ fn evaluate(
                     });
                 }
             }
+            return Err(format!(
+                "Function '{name}' cannot be lowered to runtime with this signature or argument count; compilation will not execute function bodies"
+            ));
             let _call_guard = FunctionCallGuard::enter(name)?;
             let mut values = Vec::new();
             for argument in arguments.iter().take(function.parameters.len()) {

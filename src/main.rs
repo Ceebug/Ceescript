@@ -8336,7 +8336,7 @@ fn c_runtime_statements(
                     if destination_free { "free((void *)runtime_destination);" } else { "" },
                 ));
             }
-            parser::Statement::Exit(_) => output.push_str(&format!("{pad}return result;\n")),
+            parser::Statement::Exit(_) => output.push_str(&format!("{pad}goto csc_cleanup;\n")),
             parser::Statement::ExitApp(expression) => {
                 let code = c_runtime_expression(expression, parameters, locals, string_parameters, functions)?;
                 output.push_str(&format!("{pad}exit((int)({code}));\n"));
@@ -8464,7 +8464,7 @@ fn generate_runtime_function_source(program: &parser::Program) -> Result<String,
         let array_local_names = collect_runtime_array_private_names(
             &function.body, &function.parameters, &function.runtime_string_parameters, &known,
         );
-        let locals = local_names.iter().enumerate()
+        let mut locals = local_names.iter().enumerate()
             .map(|(index, local)| (
                 local.clone(),
                 if array_local_names.contains(local) { format!("@array:local{index}") }
@@ -8472,16 +8472,29 @@ fn generate_runtime_function_source(program: &parser::Program) -> Result<String,
                 else { format!("local{index}") },
             ))
             .collect::<HashMap<_, _>>();
+        for (index, parameter) in function.parameters.iter().enumerate() {
+            if function.runtime_array_parameters.get(index).copied().unwrap_or(false) {
+                locals.insert(parameter.clone(), format!("@array:arg{index}"));
+            }
+        }
         let parameter_list = (0..function.parameters.len())
-            .map(|index| if function.runtime_string_parameters.get(index).copied().unwrap_or(false) { format!("const char *arg{index}") } else { format!("double arg{index}") })
+            .map(|index| {
+                if function.runtime_array_parameters.get(index).copied().unwrap_or(false) { format!("char *arg{index}") }
+                else if function.runtime_string_parameters.get(index).copied().unwrap_or(false) { format!("const char *arg{index}") }
+                else { format!("double arg{index}") }
+            })
             .collect::<Vec<_>>()
             .join(", ");
         let initial = match function.runtime_kind.unwrap() { FunctionReturnKind::Boolean => "0", FunctionReturnKind::Number => "0.0", FunctionReturnKind::String => "NULL" };
         source.push_str(&format!("{return_type} {}({}) {{\n    {return_type} result = {initial};\n",
             runtime_function_symbol(name), if parameter_list.is_empty() { "void" } else { parameter_list.as_str() }));
-        for local in locals.values() {
-            if let Some(name) = local.strip_prefix("@string:").or_else(|| local.strip_prefix("@array:")) {
-                source.push_str(&format!("    char *{name} = NULL;\n"));
+        for (index, is_array) in function.runtime_array_parameters.iter().enumerate() {
+            if *is_array { source.push_str(&format!("    arg{index} = cs_duplicate_text(arg{index});\n")); }
+        }
+        for (name, local) in &locals {
+            if parameters.contains_key(name) { continue; }
+            if let Some(local_name) = local.strip_prefix("@string:").or_else(|| local.strip_prefix("@array:")) {
+                source.push_str(&format!("    char *{local_name} = NULL;\n"));
             } else {
                 source.push_str(&format!("    double {local} = 0.0;\n"));
             }
@@ -8495,6 +8508,16 @@ fn generate_runtime_function_source(program: &parser::Program) -> Result<String,
             function.runtime_kind == Some(FunctionReturnKind::String),
             1,
         )?);
+        source.push_str("csc_cleanup:\n");
+        for (name, local) in &locals {
+            if parameters.contains_key(name) { continue; }
+            if let Some(local_name) = local.strip_prefix("@string:").or_else(|| local.strip_prefix("@array:")) {
+                source.push_str(&format!("    free({local_name});\n"));
+            }
+        }
+        for (index, is_array) in function.runtime_array_parameters.iter().enumerate() {
+            if *is_array { source.push_str(&format!("    free(arg{index});\n")); }
+        }
         source.push_str("    return result;\n}\n");
     }
     Ok(source)

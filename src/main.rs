@@ -7580,9 +7580,10 @@ fn c_runtime_statements(
                 let target = parameters.get(name).map(|index| format!("arg{index}"))
                     .or_else(|| locals.get(name).cloned())
                     .ok_or_else(|| format!("Unsupported runtime-native compound assignment target '{name}'"))?;
-                let value = c_runtime_expression(value, parameters, locals, string_parameters, functions)?;
+                let value_expression = value;
+                let value = c_runtime_expression(value_expression, parameters, locals, string_parameters, functions)?;
                 if runtime_c_parameter_is_string(parameters, string_parameters, name) && *op == parser::BinaryOp::Add {
-                    let helper = if c_runtime_expression_is_owned_string(value.as_str(), parameters, string_parameters, functions) {
+                    let helper = if c_runtime_expression_is_owned_string(value_expression, parameters, string_parameters, functions) {
                         "cs_string_concat_right_owned"
                     } else {
                         "cs_string_concat"

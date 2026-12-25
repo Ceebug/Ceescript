@@ -52,6 +52,16 @@ fn choose value {
     exit;
 }
 
+fn sumTo n {
+    pvar total = 0;
+    while n > 0 {
+        total += n;
+        n--;
+    }
+    return total;
+    exit;
+}
+
 decoratedText = decorate(runtimeText);
 print decoratedText;
 warnResult = warn(runtimeText);
@@ -136,6 +146,8 @@ readyResult = isReady(args.get(49));
 print readyResult;
 chosenValue = choose(args.get(52));
 print chosenValue;
+sumResult = sumTo(stringToNumber(args.get(53)));
+print sumResult;
 
 entries = file.list(runtimeDirectory);
 print entries.length;

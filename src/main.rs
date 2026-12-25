@@ -1889,6 +1889,9 @@ fn runtime_function_body_supported(
                 | parser::BinaryOp::Divide | parser::BinaryOp::Remainder
             ) => numeric_expression_supported(left, parameters, locals, string_parameters, known)
                 && numeric_expression_supported(right, parameters, locals, string_parameters, known),
+            parser::Expression::MethodCall { receiver, name, arguments } if name == "contains" =>
+                arguments.len() == 1 && printable_string_expression(receiver, parameters, locals, string_parameters, known)
+                    && expression_supported(&arguments[0], parameters, locals, string_parameters, known),
             parser::Expression::MethodCall { receiver, name, arguments } if name == "length" =>
                 arguments.is_empty() && printable_string_expression(receiver, parameters, locals, string_parameters, known),
             parser::Expression::MethodCall { receiver, name, arguments } if name == "indexof" =>
@@ -7398,6 +7401,7 @@ fn c_runtime_expression_is_boolean(
             | parser::BinaryOp::And | parser::BinaryOp::Or),
         parser::Expression::Call { name, .. } => name == "file.isdir"
             || functions.get(name).is_some_and(|function| function.runtime_kind == Some(FunctionReturnKind::Boolean)),
+        parser::Expression::MethodCall { name, .. } => name == "contains",
         _ => false,
     }
 }
@@ -7588,6 +7592,44 @@ fn c_runtime_expression(
                     } else {
                         Ok(format!("cs_utf8_case_convert({receiver_value}, {uppercase})"))
                     }
+                }
+                "indexof" if c_runtime_expression_is_array(receiver, locals) && arguments.len() == 1 => {
+                    let argument = &arguments[0];
+                    let (needle, needle_owned) = if matches!(argument, parser::Expression::Null) {
+                        ("cs_duplicate_text(\\"null\\")".to_owned(), true)
+                    } else if c_runtime_expression_is_boolean(argument, functions) {
+                        (format!("cs_boolean_to_string({})", c_runtime_expression(argument, parameters, locals, string_parameters, functions)?), true)
+                    } else if c_runtime_expression_is_string(argument, parameters, locals, string_parameters, functions) {
+                        (c_runtime_expression(argument, parameters, locals, string_parameters, functions)?, c_runtime_expression_is_owned_string(argument, parameters, locals, string_parameters, functions))
+                    } else {
+                        (format!("cs_number_to_string({})", c_runtime_expression(argument, parameters, locals, string_parameters, functions)?), true)
+                    };
+                    let helper = match (receiver_owned, needle_owned) {
+                        (true, true) => "cs_array_index_of_owned",
+                        (true, false) => "cs_array_index_of_receiver_owned",
+                        (false, true) => "cs_array_index_of_needle_owned",
+                        (false, false) => "cs_array_index_of",
+                    };
+                    Ok(format!("((double){helper}({receiver_value}, {needle}))"))
+                }
+                "contains" if c_runtime_expression_is_array(receiver, locals) && arguments.len() == 1 => {
+                    let argument = &arguments[0];
+                    let (needle, needle_owned) = if matches!(argument, parser::Expression::Null) {
+                        ("cs_duplicate_text(\\"null\\")".to_owned(), true)
+                    } else if c_runtime_expression_is_boolean(argument, functions) {
+                        (format!("cs_boolean_to_string({})", c_runtime_expression(argument, parameters, locals, string_parameters, functions)?), true)
+                    } else if c_runtime_expression_is_string(argument, parameters, locals, string_parameters, functions) {
+                        (c_runtime_expression(argument, parameters, locals, string_parameters, functions)?, c_runtime_expression_is_owned_string(argument, parameters, locals, string_parameters, functions))
+                    } else {
+                        (format!("cs_number_to_string({})", c_runtime_expression(argument, parameters, locals, string_parameters, functions)?), true)
+                    };
+                    let helper = match (receiver_owned, needle_owned) {
+                        (true, true) => "cs_array_contains_owned",
+                        (true, false) => "cs_array_contains_receiver_owned",
+                        (false, true) => "cs_array_contains_needle_owned",
+                        (false, false) => "cs_array_contains",
+                    };
+                    Ok(format!("{helper}({receiver_value}, {needle})"))
                 }
                 "indexof" if arguments.len() == 1 && c_runtime_expression_is_string(&arguments[0], parameters, locals, string_parameters, functions) => {
                     let needle = c_runtime_expression(&arguments[0], parameters, locals, string_parameters, functions)?;

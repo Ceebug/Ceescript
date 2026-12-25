@@ -1969,8 +1969,8 @@ fn evaluate(
                         receiver.to_owned()
                     };
                     file_actions.push(CompiledAction::LoadRuntimeString { name: key.clone(), source: updated.clone() });
-                    variables.insert(key.clone(), Value::RuntimeArray(RuntimeStringSource::Variable(key)));
-                    Ok(Value::RuntimeNumber(RuntimeNumberSource::ArrayLength(Box::new(updated))))
+                    variables.insert(key.clone(), Value::RuntimeArray(RuntimeStringSource::Variable(key.clone())));
+                    Ok(Value::RuntimeNumber(RuntimeNumberSource::ArrayLength(Box::new(RuntimeStringSource::Variable(key)))))
                 }
                 "includes" if evaluated.len() == 1 => {
                     let value = match evaluated.remove(0) { Value::String(value) => StringOperand::Static(value), Value::RuntimeString(source) => StringOperand::Runtime(source), _ => return Err("array.includes expects a string".into()) };

@@ -6,7 +6,17 @@ runtimeEnvironmentName = args.get(7);
 runtimePrompt = args.get(8);
 runtimeDirectory = args.get(3);
 runtimeText = file.read(runtimeSource);
+predeclaredFunctionResult = greetingAliasTwo();
+print predeclaredFunctionResult;
 file.write(runtimeDestination runtimeText overwrite);
+
+fn greeting {
+    return "runtime";
+    exit;
+}
+
+fn alias greetingAlias = greeting;
+fn alias greetingAliasTwo = greetingAlias;
 
 fn decorate value {
     pvar suffix = "!";

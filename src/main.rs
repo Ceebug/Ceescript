@@ -9317,8 +9317,9 @@ fn compile_runtime_support(object: &Path, program: &parser::Program) -> Result<(
         .ok_or_else(|| "Native program entry function was not collected".to_string())?;
     if entry_function.runtime_kind.is_none() {
         return Err(format!(
-            "Top-level program could not be lowered to native runtime code: {}",
-            runtime_function_rejection_reason(entry_function, &runtime_functions)
+            "Top-level program could not be lowered to native runtime code: {}; AST shape: {}",
+            runtime_function_rejection_reason(entry_function, &runtime_functions),
+            runtime_function_shape(&entry_function.body)
         ));
     }
     let runtime_function_source = generate_runtime_function_source(&runtime_program)?;

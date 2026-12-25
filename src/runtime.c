@@ -2594,3 +2594,19 @@ int32_t cs_udp_send_owned_text_host(intptr_t handle, char *text, char *host, dou
     free(host);
     return result;
 }
+
+intptr_t cs_process_start_with_args_owned(char *path, char **arguments, uint32_t argument_count) {
+    if (path == NULL || (argument_count > 0 && arguments == NULL)) {
+        free(path);
+        if (arguments != NULL) {
+            for (uint32_t index = 0; index < argument_count; index++) free(arguments[index]);
+            free(arguments);
+        }
+        return (intptr_t)-1;
+    }
+    intptr_t handle = cs_process_start_with_args(path, (const char *const *)arguments, argument_count);
+    free(path);
+    for (uint32_t index = 0; index < argument_count; index++) free(arguments[index]);
+    free(arguments);
+    return handle;
+}

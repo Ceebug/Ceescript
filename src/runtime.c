@@ -2349,3 +2349,10 @@ char *cs_random_secure_checked(double byte_count) {
     }
     return cs_random_secure((uint32_t)byte_count);
 }
+
+char *cs_native_file_list_owned(char *path) {
+    if (path == NULL) return NULL;
+    char *result = cs_native_call(17, path, "", "");
+    free(path);
+    return result;
+}

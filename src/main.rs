@@ -1611,7 +1611,7 @@ fn infer_runtime_function_kinds(functions: &mut HashMap<String, UserFunction>, s
         for (name, function) in functions.iter() {
             if inferred.contains_key(name) { continue; }
             let locals = collect_runtime_private_names(&function.body);
-            if let Some(kind) = infer_function_return_kind(&function.body, &function.parameters, &locals, &&function.runtime_string_parameters, &snapshot) {
+            if let Some(kind) = infer_function_return_kind(&function.body, &function.parameters, &locals, &function.runtime_string_parameters, &snapshot) {
                 inferred.insert(name.clone(), kind);
                 changed = true;
             }
@@ -1624,7 +1624,7 @@ fn infer_runtime_function_kinds(functions: &mut HashMap<String, UserFunction>, s
         for (name, function) in functions.iter() {
             let locals = collect_runtime_private_names(&function.body);
             let shadows_parameter = locals.iter().any(|local| function.parameters.contains(local));
-            if inferred.contains_key(name) && (!function.runtime_parameters_known || shadows_parameter || !runtime_function_body_supported(&function.body, &function.parameters, &locals, &&&function.runtime_string_parameters, &inferred)) {
+            if inferred.contains_key(name) && (!function.runtime_parameters_known || shadows_parameter || !runtime_function_body_supported(&function.body, &function.parameters, &locals, &function.runtime_string_parameters, &inferred)) {
                 rejected.push(name.clone());
             }
         }
@@ -7453,9 +7453,9 @@ fn c_runtime_expression(
                         _ => false,
                     }
                 }
-                for argument in arguments {
-                    let matches_type = if function.runtime_string_parameters {
-                        argument_is_string(argument, parameters, string_parameters, functions)
+                for (index, argument) in arguments.iter().enumerate() {
+                    let matches_type = if function.runtime_string_parameters.get(index).copied().unwrap_or(false) {
+                        c_runtime_expression_is_string(argument, parameters, string_parameters, functions)
                     } else {
                         argument_is_number(argument, parameters, locals, string_parameters, functions)
                     };

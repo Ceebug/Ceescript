@@ -1446,6 +1446,8 @@ fn infer_callsite_parameter_types(
                 }
             }
             parser::Expression::Property { .. } => Some(false),
+            parser::Expression::MethodCall { name, .. } if matches!(name.as_str(), "slice" | "tolowercase" | "touppercase") => Some(true),
+            parser::Expression::MethodCall { name, .. } if matches!(name.as_str(), "length" | "indexof") => Some(false),
             parser::Expression::Call { name, .. } => functions.get(name)
                 .and_then(|function| function.runtime_kind)
                 .and_then(|kind| match kind {

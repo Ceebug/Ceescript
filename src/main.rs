@@ -214,7 +214,7 @@ fn run() -> Result<(), String> {
     let object_path = executable_path.with_extension(if cfg!(windows) { "obj" } else { "o" });
     let spinner = CompilationSpinner::start();
     emit_object(&program, &object_path, &opt_level)?;
-    let (runtime_source_path, runtime_object_path) = compile_runtime_support(&object_path)?;
+    let (runtime_source_path, runtime_object_path) = compile_runtime_support(&object_path, &program)?;
 
     #[cfg(target_os = "windows")]
     let resource_path = if metadata.has_values() {
@@ -6437,10 +6437,155 @@ StreamKind::Stderr => stderr_write_id,
     Ok(())
 }
 
-fn compile_runtime_support(object: &Path) -> Result<(PathBuf, PathBuf), String> {
+
+fn c_runtime_expression(
+    expression: &parser::Expression,
+    parameters: &HashMap<String, usize>,
+    functions: &HashMap<String, UserFunction>,
+) -> Result<String, String> {
+    match expression {
+        parser::Expression::Number(value) if value.is_finite() => Ok(format!("{value:?}")),
+        parser::Expression::Boolean(value) => Ok(if *value { "1".into() } else { "0".into() }),
+        parser::Expression::Variable(name) => parameters.get(name)
+            .map(|index| format!("arg{index}"))
+            .ok_or_else(|| format!("Runtime-native function references unsupported variable '{name}'")),
+        parser::Expression::UnaryMinus(value) => Ok(format!("(-{})", c_runtime_expression(value, parameters, functions)?)),
+        parser::Expression::Binary { left, op, right } => {
+            let left = c_runtime_expression(left, parameters, functions)?;
+            let right = c_runtime_expression(right, parameters, functions)?;
+            let operator = match op {
+                parser::BinaryOp::Add => "+",
+                parser::BinaryOp::Subtract => "-",
+                parser::BinaryOp::Multiply => "*",
+                parser::BinaryOp::Divide => "/",
+                parser::BinaryOp::Remainder => "%",
+                parser::BinaryOp::Equal => "==",
+                parser::BinaryOp::NotEqual => "!=",
+                parser::BinaryOp::Greater => ">",
+                parser::BinaryOp::Less => "<",
+                parser::BinaryOp::GreaterEqual => ">=",
+                parser::BinaryOp::LessEqual => "<=",
+                parser::BinaryOp::And => "&&",
+                parser::BinaryOp::Or => "||",
+            };
+            if *op == parser::BinaryOp::Remainder {
+                Ok(format!("fmod(({left}), ({right}))"))
+            } else {
+                Ok(format!("(({left}) {operator} ({right}))"))
+            }
+        }
+        parser::Expression::Call { name, arguments } => {
+            let args = arguments.iter()
+                .map(|argument| c_runtime_expression(argument, parameters, functions))
+                .collect::<Result<Vec<_>, _>>()?
+                .join(", ");
+            if let Some(function) = functions.get(name) {
+                if function.runtime_kind.is_none() || arguments.len() != function.parameters.len() {
+                    return Err(format!("Runtime-native function call '{name}' is not supported"));
+                }
+                Ok(format!("{}({args})", runtime_function_symbol(name)))
+            } else {
+                let builtin = match name.as_str() {
+                    "abs" => "fabs", "round" => "round", "floor" => "floor", "ceil" => "ceil",
+                    "sin" => "sin", "cos" => "cos", "tan" => "tan", "asin" => "asin",
+                    "acos" => "acos", "atan" => "atan", "sqrt" => "sqrt", "pow" => "pow",
+                    _ => return Err(format!("Unsupported runtime-native call '{name}'")),
+                };
+                Ok(format!("{builtin}({args})"))
+            }
+        }
+        _ => Err("Expression is not supported in a runtime-native function".into()),
+    }
+}
+
+fn c_runtime_statements(
+    statements: &[parser::Statement],
+    parameters: &HashMap<String, usize>,
+    functions: &HashMap<String, UserFunction>,
+    indent: usize,
+) -> Result<String, String> {
+    let pad = "    ".repeat(indent);
+    let mut output = String::new();
+    for statement in statements {
+        match statement {
+            parser::Statement::Return(expression) => {
+                output.push_str(&format!("{pad}result = {};\n", c_runtime_expression(expression, parameters, functions)?));
+            }
+            parser::Statement::Exit(_) => output.push_str(&format!("{pad}return result;\n")),
+            parser::Statement::If { condition, then_branch, else_branch } => {
+                output.push_str(&format!("{pad}if ({}) {{\n", c_runtime_expression(condition, parameters, functions)?));
+                output.push_str(&c_runtime_statements(then_branch, parameters, functions, indent + 1)?);
+                if else_branch.is_empty() {
+                    output.push_str(&format!("{pad}}}\n"));
+                } else {
+                    output.push_str(&format!("{pad}}} else {{\n"));
+                    output.push_str(&c_runtime_statements(else_branch, parameters, functions, indent + 1)?);
+                    output.push_str(&format!("{pad}}}\n"));
+                }
+            }
+            parser::Statement::While { condition, body } => {
+                output.push_str(&format!("{pad}while ({}) {{\n", c_runtime_expression(condition, parameters, functions)?));
+                output.push_str(&c_runtime_statements(body, parameters, functions, indent + 1)?);
+                output.push_str(&format!("{pad}}}\n"));
+            }
+            parser::Statement::Break => output.push_str(&format!("{pad}break;\n")),
+            parser::Statement::Continue => output.push_str(&format!("{pad}continue;\n")),
+            parser::Statement::Expression(parser::Expression::Call { name, arguments }) => {
+                output.push_str(&format!("{pad}(void){};\n", c_runtime_expression(&parser::Expression::Call { name: name.clone(), arguments: arguments.clone() }, parameters, functions)?));
+            }
+            _ => return Err("Statement is not supported in a runtime-native function".into()),
+        }
+    }
+    Ok(output)
+}
+
+fn generate_runtime_function_source(program: &parser::Program) -> Result<String, String> {
+    let functions = collect_functions(&program.statements, &HashMap::new())?;
+    let eligible = functions.iter()
+        .filter(|(_, function)| function.runtime_kind.is_some())
+        .collect::<Vec<_>>();
+    if eligible.is_empty() { return Ok(String::new()); }
+
+    let mut source = String::from("\n/* Runtime-native user functions. */\n");
+    for (name, function) in &eligible {
+        let return_type = match function.runtime_kind.unwrap() {
+            FunctionReturnKind::Number => "double",
+            FunctionReturnKind::Boolean => "int32_t",
+        };
+        let parameters = (0..function.parameters.len())
+            .map(|index| format!("double arg{index}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        source.push_str(&format!("{return_type} {}({});\n", runtime_function_symbol(name), if parameters.is_empty() { "void" } else { &parameters }));
+    }
+
+    for (name, function) in eligible {
+        let return_type = match function.runtime_kind.unwrap() {
+            FunctionReturnKind::Number => "double",
+            FunctionReturnKind::Boolean => "int32_t",
+        };
+        let parameters = function.parameters.iter().enumerate()
+            .map(|(index, parameter)| (parameter.clone(), index))
+            .collect::<HashMap<_, _>>();
+        let parameter_list = (0..function.parameters.len())
+            .map(|index| format!("double arg{index}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let initial = if function.runtime_kind == Some(FunctionReturnKind::Boolean) { "0" } else { "0.0" };
+        source.push_str(&format!("{return_type} {}({}) {{\n    {return_type} result = {initial};\n",
+            runtime_function_symbol(name), if parameter_list.is_empty() { "void" } else { &parameter_list }));
+        source.push_str(&c_runtime_statements(&function.body, &parameters, &functions, 1)?);
+        source.push_str("    return result;\n}\n");
+    }
+    Ok(source)
+}
+
+fn compile_runtime_support(object: &Path, program: &parser::Program) -> Result<(PathBuf, PathBuf), String> {
     let source_path = object.with_extension("csc-runtime.c");
     let runtime_object = object.with_extension("csc-runtime.o");
-    fs::write(&source_path, include_str!("runtime.c"))
+    let mut runtime_source = include_str!("runtime.c").to_owned();
+    runtime_source.push_str(&generate_runtime_function_source(program)?);
+    fs::write(&source_path, runtime_source)
         .map_err(|e| format!("Could not write native runtime support source: {e}"))?;
     let compiler = "clang";
     let result = Command::new(compiler)

@@ -2231,7 +2231,9 @@ fn runtime_function_return_type_summary(
             parser::Expression::Boolean(_) => "boolean",
             parser::Expression::Null | parser::Expression::String(_) | parser::Expression::FileRead(_) | parser::Expression::Array(_) | parser::Expression::Index(_, _) => "string/array",
             parser::Expression::Variable(name) if function.parameters.contains(name) =>
-                if runtime_parameter_is_string(&function.parameters, &function.runtime_string_parameters, name) { "string" } else { "number" },
+                if runtime_parameter_is_string(&function.parameters, &function.runtime_string_parameters, name) { "string" }
+                else if function.runtime_array_parameters.get(function.parameters.iter().position(|parameter| parameter == name).unwrap_or(usize::MAX)).copied().unwrap_or(false) { "array" }
+                else { "number" },
             parser::Expression::Variable(name) if locals.contains(name) =>
                 if runtime_local_is_boolean(locals, name) { "boolean" } else if runtime_local_is_string(locals, name) { "string/array" } else { "number" },
             parser::Expression::Variable(_) => "unknown-variable",

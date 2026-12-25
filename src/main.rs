@@ -4645,21 +4645,32 @@ fn execute_statements(
                             mode: *mode,
                         })
                     }
-                    value => return Err(format!(
-                        "file.write contents must be a string (got {})",
-                        match value {
-                            Value::Number(_) => "number",
-                            Value::Boolean(_) => "boolean",
-                            Value::Null => "null",
-                            Value::Array(_) => "array",
-                            Value::RuntimeArray(_) => "runtime array",
-                            Value::RuntimeBoolean(_) => "runtime boolean",
-                            Value::RuntimeNumber(_) => "runtime number",
-                            Value::ProcessHandle(_) => "process handle",
-                            Value::NetworkHandle(_) => "network handle",
-                            Value::String(_) | Value::RuntimeString(_) => "string",
-                        }
-                    )),
+                    Value::Number(value) => file_actions.push(CompiledAction::WriteRuntimeString {
+                        path,
+                        source: RuntimeStringSource::NumberToString(Box::new(RuntimeNumberSource::Constant(value))),
+                        mode: *mode,
+                    }),
+                    Value::RuntimeNumber(source) => file_actions.push(CompiledAction::WriteRuntimeString {
+                        path,
+                        source: RuntimeStringSource::NumberToString(Box::new(source)),
+                        mode: *mode,
+                    }),
+                    Value::Boolean(value) => file_actions.push(CompiledAction::WriteRuntimeString {
+                        path,
+                        source: RuntimeStringSource::Literal(value.to_string()),
+                        mode: *mode,
+                    }),
+                    Value::RuntimeBoolean(source) => file_actions.push(CompiledAction::WriteRuntimeString {
+                        path,
+                        source: RuntimeStringSource::Boolean(Box::new(source)),
+                        mode: *mode,
+                    }),
+                    Value::Null => file_actions.push(CompiledAction::WriteRuntimeString {
+                        path,
+                        source: RuntimeStringSource::Literal("null".into()),
+                        mode: *mode,
+                    }),
+                    _ => return Err("file.write contents must be a string or printable primitive".into()),
                 }
             }
             parser::Statement::FileCreate(path) => {

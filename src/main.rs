@@ -1303,6 +1303,13 @@ fn runtime_function_body_supported(
 
     statements.iter().all(|statement| match statement {
         parser::Statement::Return(expression) => expression_supported(expression, parameters, locals, known),
+        parser::Statement::Assign { name, value, .. } =>
+            (parameters.contains(name) || locals.contains(name)) && expression_supported(value, parameters, locals, known),
+        parser::Statement::PrivateAssign { name, value } =>
+            locals.contains(name) && expression_supported(value, parameters, locals, known),
+        parser::Statement::Increment { name, .. } => parameters.contains(name) || locals.contains(name),
+        parser::Statement::CompoundAssign { name, value, .. } =>
+            (parameters.contains(name) || locals.contains(name)) && expression_supported(value, parameters, locals, known),
         parser::Statement::Exit(_) | parser::Statement::Break | parser::Statement::Continue => true,
         parser::Statement::If { condition, then_branch, else_branch } =>
             expression_supported(condition, parameters, locals, known)
@@ -1310,7 +1317,7 @@ fn runtime_function_body_supported(
                 && runtime_function_body_supported(then_branch, parameters, locals, known)
                 && runtime_function_body_supported(else_branch, parameters, locals, known),
         parser::Statement::While { condition, body } =>
-            expression_supported(condition, parameters, known)
+            expression_supported(condition, parameters, locals, known)
                 && expression_returns_boolean(condition, known)
                 && runtime_function_body_supported(body, parameters, locals, known),
         parser::Statement::Expression(parser::Expression::Call { name, arguments }) =>

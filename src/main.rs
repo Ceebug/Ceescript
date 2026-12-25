@@ -823,6 +823,8 @@ enum RuntimeStringSource {
     },
     SecureRandom(u32),
     SecureRandomFrom(Box<RuntimeStringSource>),
+    ArrayBuild(Vec<StringOperand>),
+    ArrayItemDynamic { source: Box<RuntimeStringSource>, index: Box<RuntimeNumberSource> },
     NativeCall {
         operation: u32,
         arguments: Vec<String>,
@@ -1216,24 +1218,75 @@ fn evaluate(
             .ok_or_else(|| format!("Undefined variable '{name}'")),
         Expression::Array(elements) => {
             let mut values = Vec::with_capacity(elements.len());
+            let mut runtime_items = Vec::with_capacity(elements.len());
+            let mut has_runtime_items = false;
             for element in elements {
-                values.push(evaluate(element, variables, constants, functions, file_actions, in_function, return_value)?);
+                let value = evaluate(element, variables, constants, functions, file_actions, in_function, return_value)?;
+                let item = match &value {
+                    Value::String(value) => StringOperand::Static(value.clone()),
+                    Value::Number(value) => StringOperand::Static(value.to_string()),
+                    Value::Boolean(value) => StringOperand::Static(value.to_string()),
+                    Value::Null => StringOperand::Static("null".into()),
+                    Value::Array(values) => StringOperand::Static(format_value(&Value::Array(values.clone()))),
+                    Value::RuntimeString(source) | Value::RuntimeArray(source) => {
+                        has_runtime_items = true;
+                        StringOperand::Runtime(source.clone())
+                    }
+                    Value::RuntimeNumber(source) => {
+                        has_runtime_items = true;
+                        StringOperand::Runtime(RuntimeStringSource::NumberToString(Box::new(source.clone())))
+                    }
+                    _ => return Err("Array elements must be scalar values".into()),
+                };
+                runtime_items.push(item);
+                values.push(value);
             }
-            Ok(Value::Array(values))
+            if has_runtime_items {
+                Ok(Value::RuntimeArray(RuntimeStringSource::ArrayBuild(runtime_items)))
+            } else {
+                Ok(Value::Array(values))
+            }
         }
         Expression::Index(array, index) => {
             let array = evaluate(array, variables, constants, functions, file_actions, in_function, return_value)?;
             let index = evaluate(index, variables, constants, functions, file_actions, in_function, return_value)?;
-            let index = match index {
-                Value::Number(value) if value.is_finite() && value.fract() == 0.0 && value >= 0.0 && value <= usize::MAX as f64 => value as usize,
+            let runtime_index = match index {
+                Value::Number(value) if value.is_finite() && value.fract() == 0.0 && value >= 0.0 && value <= usize::MAX as f64 => None,
                 Value::Number(_) => return Err("Array index must be a non-negative whole number".into()),
+                Value::RuntimeNumber(source) => Some(source),
                 _ => return Err("Array index must be a number".into()),
             };
-            match array {
-                Value::Array(values) => values.get(index).cloned().ok_or_else(|| format!("Array index {index} is out of bounds for length {}", values.len())),
-                Value::String(value) => value.chars().nth(index).map(|character| Value::String(character.to_string())).ok_or_else(|| format!("String index {index} is out of bounds")),
-                Value::RuntimeArray(source) => Ok(Value::RuntimeString(RuntimeStringSource::ArrayItem { source: Box::new(source), index })),
-                Value::RuntimeString(source) => Ok(Value::RuntimeString(RuntimeStringSource::CharacterAt { source: Box::new(source), index })),
+            let static_index = match &runtime_index { None => match evaluate(index, variables, constants, functions, file_actions, in_function, return_value) { _ => None }, Some(_) => None };
+            let _ = static_index;
+            match (array, runtime_index) {
+                (Value::Array(values), None) => {
+                    let index = match index { Value::Number(value) => value as usize, _ => unreachable!() };
+                    values.get(index).cloned().ok_or_else(|| format!("Array index {index} is out of bounds for length {}", values.len()))
+                }
+                (Value::Array(values), Some(index)) => {
+                    let source = RuntimeStringSource::ArrayBuild(values.iter().map(|value| match value {
+                        Value::String(value) => Ok(StringOperand::Static(value.clone())),
+                        Value::Number(value) => Ok(StringOperand::Static(value.to_string())),
+                        Value::Boolean(value) => Ok(StringOperand::Static(value.to_string())),
+                        Value::Null => Ok(StringOperand::Static("null".into())),
+                        _ => Err("Nested or unresolved array values cannot be dynamically indexed yet".into()),
+                    }).collect::<Result<Vec<_>, String>>()?);
+                    Ok(Value::RuntimeString(RuntimeStringSource::ArrayItemDynamic { source: Box::new(source), index: Box::new(index) }))
+                }
+                (Value::RuntimeArray(source), None) => {
+                    let index = match index { Value::Number(value) => value as usize, _ => unreachable!() };
+                    Ok(Value::RuntimeString(RuntimeStringSource::ArrayItem { source: Box::new(source), index }))
+                }
+                (Value::RuntimeArray(source), Some(index)) => Ok(Value::RuntimeString(RuntimeStringSource::ArrayItemDynamic { source: Box::new(source), index: Box::new(index) })),
+                (Value::String(value), None) => {
+                    let index = match index { Value::Number(value) => value as usize, _ => unreachable!() };
+                    value.chars().nth(index).map(|character| Value::String(character.to_string())).ok_or_else(|| format!("String index {index} is out of bounds"))
+                }
+                (Value::RuntimeString(source), None) => {
+                    let index = match index { Value::Number(value) => value as usize, _ => unreachable!() };
+                    Ok(Value::RuntimeString(RuntimeStringSource::CharacterAt { source: Box::new(source), index }))
+                }
+                (_, Some(_)) => Err("Dynamic indexing currently requires a runtime array".into()),
                 _ => Err("Indexing requires an array or string".into()),
             }
         },

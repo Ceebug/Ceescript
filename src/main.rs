@@ -962,6 +962,7 @@ enum CompiledAction {
         source: RuntimeBooleanSource,
     },
     LoadRuntimeNumber { name: String, source: RuntimeNumberSource },
+    ArrayRemove { array_variable: String, result_variable: String, from_start: bool },
     PrintRuntimeNumber { source: RuntimeNumberSource },
     BranchIfFalse {
         id: usize,
@@ -1963,6 +1964,24 @@ fn evaluate(
             for argument in arguments { evaluated.push(evaluate(argument, variables, constants, functions, file_actions, in_function, return_value)?); }
             match method {
                 "length" if evaluated.is_empty() => Ok(Value::RuntimeNumber(RuntimeNumberSource::ArrayLength(Box::new(source)))),
+                "pop" | "shift" if evaluated.is_empty() => {
+                    let key = if variables.contains_key(&format!("\0private:{receiver}")) {
+                        format!("\0private:{receiver}")
+                    } else if variables.contains_key(&format!("\0fileprivate:{receiver}")) {
+                        format!("\0fileprivate:{receiver}")
+                    } else {
+                        receiver.to_owned()
+                    };
+                    let result = format!("\0array_remove:{}", RUNTIME_FUNCTION_FRAME_ID.fetch_add(1, Ordering::Relaxed));
+                    file_actions.push(CompiledAction::ArrayRemove {
+                        array_variable: key.clone(),
+                        result_variable: result.clone(),
+                        from_start: method == "shift",
+                    });
+                    variables.insert(key.clone(), Value::RuntimeArray(RuntimeStringSource::Variable(key)));
+                    variables.insert(result.clone(), Value::RuntimeString(RuntimeStringSource::Variable(result.clone())));
+                    Ok(Value::RuntimeString(RuntimeStringSource::Variable(result)))
+                }
                 "push" if !evaluated.is_empty() => {
                     let values = evaluated.into_iter().map(|value| match value {
                         Value::String(value) => Ok(StringOperand::Static(value)),
@@ -5219,6 +5238,31 @@ let ftell_id = module
                     let (_, _, end_block) = runtime_branch_blocks[id];
                     builder.ins().jump(end_block, &[]);
                     builder.switch_to_block(end_block);
+                    None
+                }
+                CompiledAction::ArrayRemove { array_variable, result_variable, from_start } => {
+                    let array_slot = *runtime_strings.get(array_variable)
+                        .ok_or_else(|| format!("Runtime array '{array_variable}' was used before it was initialized"))?;
+                    let updated_slot = builder.create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot, pointer_type.bytes(), pointer_type.bytes().trailing_zeros() as u8));
+                    let updated_address = builder.ins().stack_addr(pointer_type, updated_slot, 0);
+                    let array_address = builder.ins().stack_load(pointer_type, pointer_type, array_slot, 0);
+                    let mut signature = module.make_signature();
+                    signature.params.push(AbiParam::new(pointer_type));
+                    signature.params.push(AbiParam::new(types::I32));
+                    signature.params.push(AbiParam::new(pointer_type));
+                    signature.returns.push(AbiParam::new(pointer_type));
+                    let function = module.declare_function("cs_array_remove", Linkage::Import, &signature).map_err(|error| error.to_string())?;
+                    let from_start = builder.ins().iconst(types::I32, i64::from(*from_start));
+                    let function_ref = module.declare_func_in_func(function, builder.func);
+                    let call = builder.ins().call(function_ref, &[array_address, from_start, updated_address]);
+                    let removed = builder.inst_results(call)[0];
+                    let updated = builder.ins().stack_load(pointer_type, pointer_type, updated_slot, 0);
+                    let null = builder.ins().iconst(pointer_type, 0);
+                    let failed = builder.ins().icmp(IntCC::Equal, removed, null);
+                    emit_return_if(&mut builder, failed);
+                    builder.ins().stack_store(pointer_type, updated, array_slot, 0);
+                    let result_slot = *runtime_strings.entry(result_variable.clone()).or_insert_with(|| builder.create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot, pointer_type.bytes(), pointer_type.bytes().trailing_zeros() as u8)));
+                    builder.ins().stack_store(pointer_type, removed, result_slot, 0);
                     None
                 }
                 CompiledAction::LoadRuntimeString { name, source } => {

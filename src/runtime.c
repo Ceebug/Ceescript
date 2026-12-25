@@ -2600,13 +2600,11 @@ intptr_t cs_process_start_with_args_owned(char *path, char **arguments, uint32_t
         free(path);
         if (arguments != NULL) {
             for (uint32_t index = 0; index < argument_count; index++) free(arguments[index]);
-            free(arguments);
         }
         return (intptr_t)-1;
     }
     intptr_t handle = cs_process_start_with_args(path, (const char *const *)arguments, argument_count);
     free(path);
     for (uint32_t index = 0; index < argument_count; index++) free(arguments[index]);
-    free(arguments);
     return handle;
 }

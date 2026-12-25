@@ -7420,11 +7420,11 @@ fn c_runtime_expression(
 ) -> Result<String, String> {
     match expression {
         parser::Expression::Number(value) if value.is_finite() => Ok(format!("{value:?}")),
-        parser::Expression::Null => Ok("cs_duplicate_text(\\"null\\")".into()),
+        parser::Expression::Null => Ok("cs_duplicate_text(\"null\")".into()),
         parser::Expression::Array(items) => {
             let values = items.iter().map(|item| {
                 if matches!(item, parser::Expression::Null) {
-                    return Ok("cs_duplicate_text(\\"null\\")".to_owned());
+                    return Ok("cs_duplicate_text(\"null\")".to_owned());
                 }
                 let value = c_runtime_expression(item, parameters, locals, string_parameters, functions)?;
                 if c_runtime_expression_is_boolean(item, functions) {

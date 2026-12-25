@@ -112,3 +112,11 @@ if args.get(17) = "network" {
     net.send(tcpSocket, args.get(24));
     net.close(tcpSocket);
 }
+
+if args.get(27) = "exit" {
+    exit stringToNumber(args.get(28));
+}
+
+if args.get(29) = "exitapp" {
+    exitapp stringToNumber(args.get(30));
+}

@@ -5504,7 +5504,7 @@ fn emit_runtime_boolean(
             let right_block = builder.create_block();
             let short_block = builder.create_block();
             let merge_block = builder.create_block();
-            builder.append_block_param(merge_block, types::I8);
+            builder.append_block_param(merge_block, types::B1);
             if is_and {
                 builder.ins().brif(left, right_block, &[], short_block, &[]);
             } else {
@@ -5512,7 +5512,9 @@ fn emit_runtime_boolean(
             }
 
             builder.switch_to_block(short_block);
-            let short_value = builder.ins().iconst(types::I8, if is_and { 0 } else { 1 });
+            let short_integer = builder.ins().iconst(types::I8, if is_and { 0 } else { 1 });
+            let zero = builder.ins().iconst(types::I8, 0);
+            let short_value = builder.ins().icmp(IntCC::NotEqual, short_integer, zero);
             builder.ins().jump(merge_block, &[short_value]);
             builder.seal_block(short_block);
 

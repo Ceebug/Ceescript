@@ -817,10 +817,12 @@ enum RuntimeStringSource {
         variable: String,
         maximum: u32,
     },
+    TcpReceiveDynamic { variable: String, maximum: RuntimeNumberSource },
     UdpReceive {
         variable: String,
         maximum: u32,
     },
+    UdpReceiveDynamic { variable: String, maximum: RuntimeNumberSource },
     SecureRandom(u32),
     SecureRandomFrom(Box<RuntimeStringSource>),
     ArrayBuild(Vec<StringOperand>),
@@ -1750,34 +1752,15 @@ fn evaluate(
                 Value::NetworkHandle(variable) => variable,
                 _ => return Err("net.udp.receive expects a handle returned by net.udp.open".into()),
             };
-            let maximum = match evaluate(
-                &arguments[1],
-                variables,
-                constants,
-                functions,
-                file_actions,
-                in_function,
-                return_value,
-            )? {
-                Value::Number(value)
-                    if value.is_finite()
-                        && value.fract() == 0.0
-                        && value >= 1.0
-                        && value <= 65507.0 =>
-                {
-                    value as u32
+            let maximum = match evaluate(&arguments[1], variables, constants, functions, file_actions, in_function, return_value)? {
+                Value::Number(value) if value.is_finite() && value.fract() == 0.0 && value >= 1.0 && value <= 65507.0 => {
+                    return Ok(Value::RuntimeString(RuntimeStringSource::UdpReceive { variable, maximum: value as u32 }));
                 }
-                Value::Number(_) => {
-                    return Err(
-                        "net.udp.receive maximum must be a whole number from 1 to 65507".into(),
-                    );
-                }
+                Value::Number(_) => return Err("net.udp.receive maximum must be a whole number from 1 to 65507".into()),
+                Value::RuntimeNumber(maximum) => maximum,
                 _ => return Err("net.udp.receive maximum must be a number".into()),
             };
-            Ok(Value::RuntimeString(RuntimeStringSource::UdpReceive {
-                variable,
-                maximum,
-            }))
+            Ok(Value::RuntimeString(RuntimeStringSource::UdpReceiveDynamic { variable, maximum }))
         }
         Expression::Call { name, arguments } if name == "net.receive" => {
             if arguments.len() != 2 {
@@ -1797,34 +1780,15 @@ fn evaluate(
                 Value::NetworkHandle(variable) => variable,
                 _ => return Err("net.receive expects a handle returned by net.tcp.connect".into()),
             };
-            let maximum = match evaluate(
-                &arguments[1],
-                variables,
-                constants,
-                functions,
-                file_actions,
-                in_function,
-                return_value,
-            )? {
-                Value::Number(value)
-                    if value.is_finite()
-                        && value.fract() == 0.0
-                        && value >= 1.0
-                        && value <= 16_777_216.0 =>
-                {
-                    value as u32
+            let maximum = match evaluate(&arguments[1], variables, constants, functions, file_actions, in_function, return_value)? {
+                Value::Number(value) if value.is_finite() && value.fract() == 0.0 && value >= 1.0 && value <= 16_777_216.0 => {
+                    return Ok(Value::RuntimeString(RuntimeStringSource::TcpReceive { variable, maximum: value as u32 }));
                 }
-                Value::Number(_) => {
-                    return Err(
-                        "net.receive maximum must be a whole number from 1 to 16777216".into(),
-                    );
-                }
+                Value::Number(_) => return Err("net.receive maximum must be a whole number from 1 to 16777216".into()),
+                Value::RuntimeNumber(maximum) => maximum,
                 _ => return Err("net.receive maximum must be a number".into()),
             };
-            Ok(Value::RuntimeString(RuntimeStringSource::TcpReceive {
-                variable,
-                maximum,
-            }))
+            Ok(Value::RuntimeString(RuntimeStringSource::TcpReceiveDynamic { variable, maximum }))
         }
         Expression::Call { name, arguments } if name == "stdin.read" => {
             if !arguments.is_empty() {

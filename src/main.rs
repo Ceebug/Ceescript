@@ -2873,7 +2873,7 @@ fn evaluate(
                         if function.runtime_string_parameters.get(index).copied().unwrap_or(false) {
                             runtime_arguments.push(RuntimeFunctionArgument::String(match value {
                                 Value::String(value) => StringOperand::Static(value),
-                                Value::RuntimeString(value) => StringOperand::Runtime(value),
+                                Value::RuntimeString(value) | Value::RuntimeArray(value) => StringOperand::Runtime(value),
                                 _ => return Err(format!("Runtime function '{name}' argument {} must be a string", index + 1)),
                             }));
                         } else {

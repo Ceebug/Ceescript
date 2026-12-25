@@ -964,6 +964,7 @@ enum CompiledAction {
     },
     LoadRuntimeNumber { name: String, source: RuntimeNumberSource },
     ArrayRemove { array_variable: String, result_variable: String, from_start: bool },
+    ArraySplice { array_variable: String, result_variable: String, start: RuntimeNumberOperand, delete_count: RuntimeNumberOperand, inserted: Vec<StringOperand> },
     PrintRuntimeNumber { source: RuntimeNumberSource },
     BranchIfFalse {
         id: usize,
@@ -1976,6 +1977,40 @@ fn evaluate(
                     let start = to_operand(evaluated.remove(0), "array slice start")?;
                     let end = if evaluated.is_empty() { None } else { Some(to_operand(evaluated.remove(0), "array slice end")?) };
                     Ok(Value::RuntimeArray(RuntimeStringSource::ArraySliceDynamic { source: Box::new(source), start, end }))
+                }
+                "splice" if evaluated.len() >= 2 => {
+                    let to_operand = |value: Value, label: &str| -> Result<RuntimeNumberOperand, String> {
+                        match value {
+                            Value::Number(number) => Ok(RuntimeNumberOperand::Static(number)),
+                            Value::RuntimeNumber(number) => Ok(RuntimeNumberOperand::Runtime(Box::new(number))),
+                            _ => Err(format!("{label} must be a number")),
+                        }
+                    };
+                    let start = to_operand(evaluated.remove(0), "array splice start")?;
+                    let delete_count = to_operand(evaluated.remove(0), "array splice delete count")?;
+                    let inserted = evaluated.into_iter().map(|value| match value {
+                        Value::String(value) => Ok(StringOperand::Static(value)),
+                        Value::Number(value) => Ok(StringOperand::Static(value.to_string())),
+                        Value::Boolean(value) => Ok(StringOperand::Static(value.to_string())),
+                        Value::Null => Ok(StringOperand::Static("null".into())),
+                        Value::RuntimeString(source) => Ok(StringOperand::Runtime(source)),
+                        Value::RuntimeNumber(source) => Ok(StringOperand::Runtime(RuntimeStringSource::NumberToString(Box::new(source)))),
+                        _ => Err("Runtime array.splice accepts scalar inserted values only".into()),
+                    }).collect::<Result<Vec<_>, String>>()?;
+                    let key = if variables.contains_key(&format!("\0private:{receiver}")) {
+                        format!("\0private:{receiver}")
+                    } else if variables.contains_key(&format!("\0fileprivate:{receiver}")) {
+                        format!("\0fileprivate:{receiver}")
+                    } else {
+                        receiver.to_owned()
+                    };
+                    let result = format!("\0array_splice:{}", RUNTIME_FUNCTION_FRAME_ID.fetch_add(1, Ordering::Relaxed));
+                    file_actions.push(CompiledAction::ArraySplice {
+                        array_variable: key.clone(), result_variable: result.clone(), start, delete_count, inserted,
+                    });
+                    variables.insert(key.clone(), Value::RuntimeArray(RuntimeStringSource::Variable(key)));
+                    variables.insert(result.clone(), Value::RuntimeArray(RuntimeStringSource::Variable(result.clone())));
+                    Ok(Value::RuntimeArray(RuntimeStringSource::Variable(result)))
                 }
                 "pop" | "shift" if evaluated.is_empty() => {
                     let key = if variables.contains_key(&format!("\0private:{receiver}")) {
@@ -5283,6 +5318,52 @@ let ftell_id = module
                     let (_, _, end_block) = runtime_branch_blocks[id];
                     builder.ins().jump(end_block, &[]);
                     builder.switch_to_block(end_block);
+                    None
+                }
+                CompiledAction::ArraySplice { array_variable, result_variable, start, delete_count, inserted } => {
+                    let array_slot = *runtime_strings.get(array_variable)
+                        .ok_or_else(|| format!("Runtime array '{array_variable}' was used before it was initialized"))?;
+                    let array_address = builder.ins().stack_load(pointer_type, pointer_type, array_slot, 0);
+                    let imports = RuntimeImports { fopen: fopen_id, fclose: fclose_id, getenv: getenv_id, fseek: fseek_id, ftell: ftell_id, calloc: calloc_id, fread: fread_id, strlen: strlen_id, memcpy: memcpy_id, stdin_read: stdin_read_id, tcp_receive: tcp_receive_id, udp_receive: udp_receive_id, secure_random: secure_random_id };
+                    let start_value = match start {
+                        RuntimeNumberOperand::Static(value) => builder.ins().f64const(*value),
+                        RuntimeNumberOperand::Runtime(value) => emit_runtime_number(value, index, &mut module, &mut builder, pointer_type, long_type, &imports, argc, argv, &runtime_strings, &runtime_numbers, &network_handles)?,
+                    };
+                    let delete_value = match delete_count {
+                        RuntimeNumberOperand::Static(value) => builder.ins().f64const(*value),
+                        RuntimeNumberOperand::Runtime(value) => emit_runtime_number(value, index + 1, &mut module, &mut builder, pointer_type, long_type, &imports, argc, argv, &runtime_strings, &runtime_numbers, &network_handles)?,
+                    };
+                    let (inserted_address, owned_inserted) = emit_process_argument_array(
+                        inserted, index + 2, &mut module, &mut builder, pointer_type, long_type,
+                        &imports, argc, argv, &runtime_strings, &runtime_numbers, &network_handles,
+                    )?;
+                    let updated_slot = builder.create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot, pointer_type.bytes(), pointer_type.bytes().trailing_zeros() as u8));
+                    let updated_address = builder.ins().stack_addr(pointer_type, updated_slot, 0);
+                    let mut signature = module.make_signature();
+                    signature.params.push(AbiParam::new(pointer_type));
+                    signature.params.push(AbiParam::new(types::F64));
+                    signature.params.push(AbiParam::new(types::F64));
+                    signature.params.push(AbiParam::new(pointer_type));
+                    signature.params.push(AbiParam::new(pointer_type));
+                    signature.params.push(AbiParam::new(pointer_type));
+                    signature.returns.push(AbiParam::new(pointer_type));
+                    let function = module.declare_function("cs_array_splice", Linkage::Import, &signature).map_err(|error| error.to_string())?;
+                    let count = builder.ins().iconst(pointer_type, inserted.len() as i64);
+                    let function_ref = module.declare_func_in_func(function, builder.func);
+                    let call = builder.ins().call(function_ref, &[array_address, start_value, delete_value, inserted_address, count, updated_address]);
+                    let free_ref = module.declare_func_in_func(free_id, builder.func);
+                    builder.ins().call(free_ref, &[inserted_address]);
+                    for address in owned_inserted { builder.ins().call(free_ref, &[address]); }
+                    let removed = builder.inst_results(call)[0];
+                    let null = builder.ins().iconst(pointer_type, 0);
+                    let failed = builder.ins().icmp(IntCC::Equal, removed, null);
+                    emit_return_if(&mut builder, failed);
+                    let updated = builder.ins().stack_load(pointer_type, pointer_type, updated_slot, 0);
+                    let update_failed = builder.ins().icmp(IntCC::Equal, updated, null);
+                    emit_return_if(&mut builder, update_failed);
+                    builder.ins().stack_store(pointer_type, updated, array_slot, 0);
+                    let result_slot = *runtime_strings.entry(result_variable.clone()).or_insert_with(|| builder.create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot, pointer_type.bytes(), pointer_type.bytes().trailing_zeros() as u8)));
+                    builder.ins().stack_store(pointer_type, removed, result_slot, 0);
                     None
                 }
                 CompiledAction::ArrayRemove { array_variable, result_variable, from_start } => {

@@ -1101,15 +1101,17 @@ enum CompiledAction {
     LoadRuntimeString {
         name: String,
         source: RuntimeStringSource,
+        global: bool,
     },
     LoadRuntimeBoolean {
         name: String,
         source: RuntimeBooleanSource,
+        global: bool,
     },
     PrintRuntimeBoolean {
         source: RuntimeBooleanSource,
     },
-    LoadRuntimeNumber { name: String, source: RuntimeNumberSource },
+    LoadRuntimeNumber { name: String, source: RuntimeNumberSource, global: bool },
     ArrayRemove { array_variable: String, result_variable: String, from_start: bool },
     ArraySplice { array_variable: String, result_variable: String, start: RuntimeNumberOperand, delete_count: RuntimeNumberOperand, inserted: Vec<StringOperand> },
     PrintRuntimeNumber { source: RuntimeNumberSource },
@@ -3874,39 +3876,43 @@ fn store_runtime_value(
     value: Value,
     name: &str,
     file_actions: &mut Vec<CompiledAction>,
+    global: bool,
 ) -> Result<Value, String> {
     match value {
         Value::String(value) => {
             file_actions.push(CompiledAction::LoadRuntimeString {
                 name: name.to_owned(),
                 source: RuntimeStringSource::Literal(value),
+                global,
             });
             Ok(Value::RuntimeString(RuntimeStringSource::Variable(name.to_owned())))
         }
         Value::RuntimeString(source) => {
-            file_actions.push(CompiledAction::LoadRuntimeString { name: name.to_owned(), source });
+            file_actions.push(CompiledAction::LoadRuntimeString { name: name.to_owned(), source, global });
             Ok(Value::RuntimeString(RuntimeStringSource::Variable(name.to_owned())))
         }
         Value::Number(value) => {
             file_actions.push(CompiledAction::LoadRuntimeNumber {
                 name: name.to_owned(),
                 source: RuntimeNumberSource::Constant(value),
+                global,
             });
             Ok(Value::RuntimeNumber(RuntimeNumberSource::Variable(name.to_owned())))
         }
         Value::RuntimeNumber(source) => {
-            file_actions.push(CompiledAction::LoadRuntimeNumber { name: name.to_owned(), source });
+            file_actions.push(CompiledAction::LoadRuntimeNumber { name: name.to_owned(), source, global });
             Ok(Value::RuntimeNumber(RuntimeNumberSource::Variable(name.to_owned())))
         }
         Value::Boolean(value) => {
             file_actions.push(CompiledAction::LoadRuntimeBoolean {
                 name: name.to_owned(),
                 source: RuntimeBooleanSource::Constant(value),
+                global,
             });
             Ok(Value::RuntimeBoolean(RuntimeBooleanSource::Variable(name.to_owned())))
         }
         Value::RuntimeBoolean(source) => {
-            file_actions.push(CompiledAction::LoadRuntimeBoolean { name: name.to_owned(), source });
+            file_actions.push(CompiledAction::LoadRuntimeBoolean { name: name.to_owned(), source, global });
             Ok(Value::RuntimeBoolean(RuntimeBooleanSource::Variable(name.to_owned())))
         }
         Value::Array(values) => {
@@ -3914,6 +3920,7 @@ fn store_runtime_value(
             file_actions.push(CompiledAction::LoadRuntimeString {
                 name: name.to_owned(),
                 source: RuntimeStringSource::Literal(encoded),
+                global,
             });
             Ok(Value::RuntimeArray(RuntimeStringSource::Variable(name.to_owned())))
         }
@@ -3953,7 +3960,7 @@ fn execute_statements(
                         | Value::Boolean(_) | Value::RuntimeBoolean(_)
                         | Value::RuntimeArray(_)
                 ) {
-                    value = store_runtime_value(value, &key, file_actions)?;
+                    value = store_runtime_value(value, &key, file_actions, !in_function)?;
                 }
                 variables.insert(key, value);
             }
@@ -4169,7 +4176,7 @@ fn execute_statements(
                         | Value::Boolean(_) | Value::RuntimeBoolean(_)
                         | Value::RuntimeArray(_)
                 ) {
-                    value = store_runtime_value(value, target, file_actions)?;
+                    value = store_runtime_value(value, target, file_actions, !in_function)?;
                 }
                 variables.insert(target.clone(), value);
                 if *constant {
@@ -4715,7 +4722,7 @@ fn execute_statements(
                     }
                     let return_slot = format!("\0branch_return:{id}");
                     let then_runtime_return = match then_return.clone() {
-                        Some(value) => Some(store_runtime_value(value, &return_slot, file_actions)?),
+                        Some(value) => Some(store_runtime_value(value, &return_slot, file_actions, false)?),
                         None => None,
                     };
                     file_actions.push(CompiledAction::BranchElse { id });
@@ -4730,7 +4737,7 @@ fn execute_statements(
                         return Err("Application exit cannot be used inside a runtime-dependent if branch".into());
                     }
                     let else_runtime_return = match else_return.clone() {
-                        Some(value) => Some(store_runtime_value(value, &return_slot, file_actions)?),
+                        Some(value) => Some(store_runtime_value(value, &return_slot, file_actions, false)?),
                         None => None,
                     };
                     if matches!(then_flow, ExecutionFlow::FunctionExit) != matches!(else_flow, ExecutionFlow::FunctionExit) {

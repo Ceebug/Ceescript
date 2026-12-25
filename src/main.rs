@@ -3925,7 +3925,7 @@ fn store_runtime_value(
             Ok(Value::RuntimeArray(RuntimeStringSource::Variable(name.to_owned())))
         }
         Value::RuntimeArray(source) => {
-            file_actions.push(CompiledAction::LoadRuntimeString { name: name.to_owned(), source });
+            file_actions.push(CompiledAction::LoadRuntimeString { name: name.to_owned(), source, global });
             Ok(Value::RuntimeArray(RuntimeStringSource::Variable(name.to_owned())))
         }
         Value::Null => Ok(Value::Null),
@@ -6852,7 +6852,7 @@ let ftell_id = module
                     }
                     None
                 }
-                CompiledAction::LoadRuntimeNumber { name, source } => {
+                CompiledAction::LoadRuntimeNumber { name, source, global } => {
                     let imports = RuntimeImports {
                         fopen: fopen_id, fclose: fclose_id, getenv: getenv_id, fseek: fseek_id,
                         ftell: ftell_id, calloc: calloc_id, fread: fread_id, strlen: strlen_id,
@@ -6895,7 +6895,7 @@ let ftell_id = module
                     builder.ins().call(free_ref, &[address]);
                     None
                 }
-                CompiledAction::LoadRuntimeBoolean { name, source } => {
+                CompiledAction::LoadRuntimeBoolean { name, source, global } => {
                     let imports = RuntimeImports {
                         fopen: fopen_id, fclose: fclose_id, getenv: getenv_id, fseek: fseek_id,
                         ftell: ftell_id, calloc: calloc_id, fread: fread_id, strlen: strlen_id,
@@ -7079,7 +7079,7 @@ let ftell_id = module
                     builder.ins().stack_store(pointer_type, removed, result_slot, 0);
                     None
                 }
-                CompiledAction::LoadRuntimeString { name, source } => {
+                CompiledAction::LoadRuntimeString { name, source, global } => {
                     let imports = RuntimeImports {
                         fopen: fopen_id,
                         fclose: fclose_id,

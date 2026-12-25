@@ -1240,8 +1240,9 @@ fn runtime_expression_is_string_for_function(
         parser::Expression::Binary { left, op: parser::BinaryOp::Add, right } =>
             runtime_expression_is_string_for_function(left, parameters, parameter_types, string_locals, known)
                 && runtime_expression_is_string_for_function(right, parameters, parameter_types, string_locals, known),
-        parser::Expression::MethodCall { name, .. } =>
-            matches!(name.as_str(), "slice" | "tolowercase" | "touppercase"),
+        parser::Expression::MethodCall { receiver, name, .. } =>
+            matches!(name.as_str(), "slice" | "tolowercase" | "touppercase")
+                || (matches!(name.as_str(), "append" | "prepend") && c_runtime_expression_is_array(receiver, locals)),
         parser::Expression::Call { name, .. } =>
             matches!(name.as_str(), "input" | "env.get" | "stdin.read" | "numbertostring" | "numbertohexstring" | "random.secure" | "system.info" | "terminal.info" | "cursor.hide" | "cursor.show" | "cls" | "clear" | "warn" | "info" | "listInput")
                 || known.get(name) == Some(&FunctionReturnKind::String),
@@ -1817,7 +1818,7 @@ fn infer_function_return_kind(
                     Some(FunctionReturnKind::String),
                 _ => Some(FunctionReturnKind::Number),
             },
-            parser::Expression::MethodCall { name, .. } if matches!(name.as_str(), "slice" | "tolowercase" | "touppercase") => Some(FunctionReturnKind::String),
+            parser::Expression::MethodCall { name, .. } if matches!(name.as_str(), "slice" | "tolowercase" | "touppercase" | "append" | "prepend") => Some(FunctionReturnKind::String),
             parser::Expression::MethodCall { name, .. } if name == "contains" => Some(FunctionReturnKind::Boolean),
             parser::Expression::MethodCall { name, .. } if matches!(name.as_str(), "length" | "indexof") => Some(FunctionReturnKind::Number),
             parser::Expression::Call { name, .. } if name == "file.isdir" => Some(FunctionReturnKind::Boolean),
@@ -1899,6 +1900,9 @@ fn runtime_function_body_supported(
             parser::Expression::MethodCall { receiver, name, arguments } if name == "contains" =>
                 arguments.len() == 1 && printable_string_expression(receiver, parameters, locals, string_parameters, known)
                     && expression_supported(&arguments[0], parameters, locals, string_parameters, known),
+            parser::Expression::MethodCall { receiver, name, arguments } if matches!(name.as_str(), "append" | "prepend") =>
+                !arguments.is_empty() && printable_string_expression(receiver, parameters, locals, string_parameters, known)
+                    && arguments.iter().all(|argument| expression_supported(argument, parameters, locals, string_parameters, known)),
             parser::Expression::MethodCall { receiver, name, arguments } if name == "length" =>
                 arguments.is_empty() && printable_string_expression(receiver, parameters, locals, string_parameters, known),
             parser::Expression::MethodCall { receiver, name, arguments } if name == "indexof" =>
@@ -1942,6 +1946,9 @@ fn runtime_function_body_supported(
                     && arguments.iter().all(|argument| numeric_expression_supported(argument, parameters, locals, string_parameters, known)),
             parser::Expression::MethodCall { receiver, name, arguments } if matches!(name.as_str(), "tolowercase" | "touppercase") =>
                 arguments.is_empty() && printable_string_expression(receiver, parameters, locals, string_parameters, known),
+            parser::Expression::MethodCall { receiver, name, arguments } if matches!(name.as_str(), "append" | "prepend") =>
+                !arguments.is_empty() && printable_string_expression(receiver, parameters, locals, string_parameters, known)
+                    && arguments.iter().all(|argument| expression_supported(argument, parameters, locals, string_parameters, known)),
             parser::Expression::MethodCall { receiver, name, arguments } if matches!(name.as_str(), "length" | "indexof") =>
                 expression_supported(receiver, parameters, locals, string_parameters, known)
                     && arguments.iter().all(|argument| expression_supported(argument, parameters, locals, string_parameters, known)),
@@ -7361,8 +7368,9 @@ fn c_runtime_expression_is_string(
         parser::Expression::Binary { left, op: parser::BinaryOp::Add, right } =>
             c_runtime_expression_is_string(left, parameters, locals, string_parameters, functions)
                 && c_runtime_expression_is_string(right, parameters, locals, string_parameters, functions),
-        parser::Expression::MethodCall { name, .. } =>
-            matches!(name.as_str(), "slice" | "tolowercase" | "touppercase"),
+        parser::Expression::MethodCall { receiver, name, .. } =>
+            matches!(name.as_str(), "slice" | "tolowercase" | "touppercase")
+                || (matches!(name.as_str(), "append" | "prepend") && c_runtime_expression_is_array(receiver, locals)),
         parser::Expression::Call { name, .. } =>
             matches!(name.as_str(),
                 "input" | "env.get" | "stdin.read" | "numbertostring" | "numbertohexstring"
@@ -7380,7 +7388,7 @@ fn c_runtime_expression_is_array(
     match expression {
         parser::Expression::Array(_) => true,
         parser::Expression::Variable(name) => locals.get(name).is_some_and(|local| local.starts_with("@array:")),
-        parser::Expression::MethodCall { receiver, name, .. } if name == "slice" => c_runtime_expression_is_array(receiver, locals),
+        parser::Expression::MethodCall { receiver, name, .. } if matches!(name.as_str(), "slice" | "append" | "prepend") => c_runtime_expression_is_array(receiver, locals),
         _ => false,
     }
 }
@@ -7602,6 +7610,25 @@ fn c_runtime_expression(
                     } else {
                         Ok(format!("cs_utf8_case_convert({receiver_value}, {uppercase})"))
                     }
+                }
+                "append" | "prepend" if c_runtime_expression_is_array(receiver, locals) && !arguments.is_empty() => {
+                    let items = arguments.iter().map(|argument| {
+                        if matches!(argument, parser::Expression::Null) {
+                            return Ok("cs_duplicate_text(\\"null\\")".to_owned());
+                        }
+                        let value = c_runtime_expression(argument, parameters, locals, string_parameters, functions)?;
+                        if c_runtime_expression_is_boolean(argument, functions) {
+                            Ok(format!("cs_boolean_to_string({value})"))
+                        } else if c_runtime_expression_is_string(argument, parameters, locals, string_parameters, functions) {
+                            if c_runtime_expression_is_owned_string(argument, parameters, locals, string_parameters, functions) { Ok(value) }
+                            else { Ok(format!("cs_duplicate_text({value})")) }
+                        } else {
+                            Ok(format!("cs_number_to_string({value})"))
+                        }
+                    }).collect::<Result<Vec<_>, String>>()?;
+                    let receiver_value = if receiver_owned { receiver_value } else { format!("cs_duplicate_text({receiver_value})") };
+                    let helper = if name == "append" { "cs_array_append_owned" } else { "cs_array_prepend_owned" };
+                    Ok(format!("{helper}({receiver_value}, (char *[]){{{}}}, {})", items.join(", "), items.len()))
                 }
                 "indexof" if c_runtime_expression_is_array(receiver, locals) && arguments.len() == 1 => {
                     let argument = &arguments[0];

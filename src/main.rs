@@ -1985,11 +1985,27 @@ fn evaluate(
                     Ok(Value::RuntimeNumber(RuntimeNumberSource::ArrayLength(Box::new(RuntimeStringSource::Variable(key)))))
                 }
                 "includes" if evaluated.len() == 1 => {
-                    let value = match evaluated.remove(0) { Value::String(value) => StringOperand::Static(value), Value::RuntimeString(source) => StringOperand::Runtime(source), _ => return Err("array.includes expects a string".into()) };
+                    let value = match evaluated.remove(0) {
+                        Value::String(value) => StringOperand::Static(value),
+                        Value::Number(value) => StringOperand::Static(value.to_string()),
+                        Value::Boolean(value) => StringOperand::Static(value.to_string()),
+                        Value::Null => StringOperand::Static("null".into()),
+                        Value::RuntimeString(source) => StringOperand::Runtime(source),
+                        Value::RuntimeNumber(source) => StringOperand::Runtime(RuntimeStringSource::NumberToString(Box::new(source))),
+                        _ => return Err("array.includes expects a scalar value".into()),
+                    };
                     Ok(Value::RuntimeBoolean(RuntimeBooleanSource::ArrayIncludes { source: Box::new(source), value }))
                 }
                 "indexof" if evaluated.len() == 1 => {
-                    let value = match evaluated.remove(0) { Value::String(value) => StringOperand::Static(value), Value::RuntimeString(source) => StringOperand::Runtime(source), _ => return Err("array.indexOf expects a string".into()) };
+                    let value = match evaluated.remove(0) {
+                        Value::String(value) => StringOperand::Static(value),
+                        Value::Number(value) => StringOperand::Static(value.to_string()),
+                        Value::Boolean(value) => StringOperand::Static(value.to_string()),
+                        Value::Null => StringOperand::Static("null".into()),
+                        Value::RuntimeString(source) => StringOperand::Runtime(source),
+                        Value::RuntimeNumber(source) => StringOperand::Runtime(RuntimeStringSource::NumberToString(Box::new(source))),
+                        _ => return Err("array.indexOf expects a scalar value".into()),
+                    };
                     Ok(Value::RuntimeNumber(RuntimeNumberSource::ArrayIndexOf { source: Box::new(source), value }))
                 }
                 _ => Err(format!("Unknown runtime array method or invalid argument count: {name}")),

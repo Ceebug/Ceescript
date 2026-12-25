@@ -77,18 +77,61 @@ pub fn lower(program: &parser::Program) -> Result<RuntimeProgram, String> {
 
 fn verify_program(program: &RuntimeProgram) -> Result<(), String> {
     fn verify_code(label: &str, code: &[Instruction]) -> Result<(), String> {
-        for (index, instruction) in code.iter().enumerate() {
-            let target = match instruction {
-                Instruction::Jump(target) | Instruction::JumpIfFalse(target) => Some(*target),
-                _ => None,
-            };
-            if let Some(target) = target {
-                if target > code.len() {
+        let mut depths = vec![None::<usize>; code.len() + 1];
+        let mut pending = vec![(0usize, 0usize)];
+        while let Some((index, depth)) = pending.pop() {
+            if index > code.len() {
+                return Err(format!("Invalid runtime bytecode in {label}: control flow leaves the instruction stream"));
+            }
+            if let Some(previous) = depths[index] {
+                if previous != depth {
                     return Err(format!(
-                        "Invalid runtime bytecode in {label}: instruction {index} jumps to {target}, beyond code length {}",
-                        code.len()
+                        "Invalid runtime bytecode in {label}: inconsistent stack depth at instruction {index} ({previous} versus {depth})"
                     ));
                 }
+                continue;
+            }
+            depths[index] = Some(depth);
+            if index == code.len() {
+                if depth != 0 {
+                    return Err(format!(
+                        "Invalid runtime bytecode in {label}: {depth} value(s) remain on the stack at program end"
+                    ));
+                }
+                continue;
+            }
+
+            let instruction = &code[index];
+            let (pops, pushes) = match instruction {
+                Instruction::PushNumber(_) | Instruction::PushBoolean(_) | Instruction::PushNull
+                | Instruction::PushString(_) | Instruction::Load(_) => (0, 1),
+                Instruction::MakeArray(count) => (*count, 1),
+                Instruction::Index | Instruction::Binary(_) => (2, 1),
+                Instruction::FileRead | Instruction::Negate | Instruction::Property(_) => (1, 1),
+                Instruction::Call { arguments, .. } => (*arguments, 1),
+                Instruction::MethodCall { arguments, .. } => (arguments + 1, 1),
+                Instruction::Print | Instruction::Pop | Instruction::Store { .. }
+                | Instruction::StorePrivate(_) | Instruction::Exit | Instruction::ExitApp
+                | Instruction::Return | Instruction::FileCreate | Instruction::FileDelete
+                | Instruction::JumpIfFalse(_) => (1, 0),
+                Instruction::FileWrite(_) | Instruction::FileRename => (2, 0),
+                Instruction::CompoundAssign { .. } => (1, 0),
+                Instruction::Increment { .. } | Instruction::Jump(_) => (0, 0),
+            };
+            if depth < pops {
+                return Err(format!(
+                    "Invalid runtime bytecode in {label}: stack underflow at instruction {index}"
+                ));
+            }
+            let next_depth = depth - pops + pushes;
+            match instruction {
+                Instruction::Jump(target) => pending.push((*target, next_depth)),
+                Instruction::JumpIfFalse(target) => {
+                    pending.push((*target, next_depth));
+                    pending.push((index + 1, next_depth));
+                }
+                Instruction::Exit | Instruction::ExitApp => {}
+                _ => pending.push((index + 1, next_depth)),
             }
         }
         Ok(())

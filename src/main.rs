@@ -1305,7 +1305,7 @@ fn infer_runtime_string_parameters(
                 mark_non_string(value, parameters, others);
                 visit_expression(value, parameters, strings, others);
             }
-            parser::Expression::Call { name, arguments } if name == "file.isdir" || name == "input" || name == "env.get" || name == "stringtonumber" || name == "hexstringtonumber" || name == "warn" || name == "info" => {
+            parser::Expression::Call { name, arguments } if name == "file.isdir" || name == "input" || name == "env.get" || name == "listInput" || name == "stringtonumber" || name == "hexstringtonumber" || name == "warn" || name == "info" => {
                 for argument in arguments {
                     if let parser::Expression::Variable(variable) = argument {
                         if parameters.contains(variable) { strings.insert(variable.clone()); }
@@ -1830,7 +1830,7 @@ fn runtime_function_body_supported(
                         && expression_supported(right, parameters, locals, string_parameters, known)
                 }
             },
-            parser::Expression::Call { name, arguments } if name == "file.isdir" || name == "input" || name == "env.get" || name == "warn" || name == "info" =>
+            parser::Expression::Call { name, arguments } if name == "file.isdir" || name == "input" || name == "env.get" || name == "warn" || name == "info" || name == "listInput" =>
                 arguments.len() == 1 && printable_string_expression(&arguments[0], parameters, locals, string_parameters, known),
             parser::Expression::Call { name, arguments } if known.get(name) == Some(&FunctionReturnKind::String) =>
                 arguments.iter().all(|argument| expression_supported(argument, parameters, locals, string_parameters, known)),

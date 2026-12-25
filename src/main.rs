@@ -1294,6 +1294,14 @@ fn infer_runtime_string_parameters(
                 mark_non_string(receiver, parameters, others);
                 for argument in arguments { mark_non_string(argument, parameters, others); }
             }
+            parser::Expression::Property { receiver, name } if name == "length" => {
+                if let parser::Expression::Variable(variable) = &**receiver {
+                    if parameters.contains(variable) { strings.insert(variable.clone()); }
+                    else { mark_non_string(receiver, parameters, others); }
+                } else {
+                    visit_expression(receiver, parameters, strings, others);
+                }
+            }
             parser::Expression::Property { receiver, .. } => mark_non_string(receiver, parameters, others),
             parser::Expression::FileRead(receiver) => {
                 if let parser::Expression::Variable(name) = &**receiver {

@@ -1305,7 +1305,8 @@ fn runtime_function_body_supported(
 
     fn expression_supported(expression: &parser::Expression, parameters: &[String], locals: &HashSet<String>, known: &HashMap<String, FunctionReturnKind>) -> bool {
         match expression {
-            parser::Expression::Number(_) | parser::Expression::Boolean(_) | parser::Expression::String(_) => true,
+            parser::Expression::Number(_) | parser::Expression::Boolean(_) => true,
+            parser::Expression::String(value) => value.is_ascii(),
             parser::Expression::Variable(name) => parameters.contains(name) || locals.contains(name),
             parser::Expression::UnaryMinus(value) => expression_supported(value, parameters, locals, known),
             parser::Expression::Binary { left, right, .. } => !contains_string_expression(left, known) && !contains_string_expression(right, known) && expression_supported(left, parameters, locals, known) && expression_supported(right, parameters, locals, known),

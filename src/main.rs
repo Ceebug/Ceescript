@@ -2597,7 +2597,9 @@ fn runtime_function_body_supported(
                 && printable_string_expression(destination, parameters, locals, string_parameters, known),
         parser::Statement::Assign { name, value, constant } =>
             !constant && (parameters.contains(name) || locals.contains(name))
-                && if runtime_parameter_is_string(parameters, string_parameters, name) || runtime_local_is_string(locals, name) {
+                && if locals.get(name).is_some_and(|local| local.starts_with("@globalstring:") || local.starts_with("@globalarray:")) {
+                    expression_supported(value, parameters, locals, string_parameters, known)
+                } else if runtime_parameter_is_string(parameters, string_parameters, name) || runtime_local_is_string(locals, name) {
                     printable_string_expression(value, parameters, locals, string_parameters, known)
                 } else if runtime_local_is_boolean(locals, name) {
                     expression_returns_boolean(value, known) && expression_supported(value, parameters, locals, string_parameters, known)

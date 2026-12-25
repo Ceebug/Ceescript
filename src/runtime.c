@@ -1300,6 +1300,8 @@ char *cs_utf8_case_convert_owned(char *text, int uppercase) {
     free(text);
     return result;
 }
+char *cs_utf8_substring_dynamic(const char *text, double start_value, double end_value);
+
 char *cs_utf8_substring_dynamic_owned(char *text, double start, double end) {
     char *result = cs_utf8_substring_dynamic(text, start, end);
     free(text);

@@ -3594,6 +3594,36 @@ fn emit_runtime_string_source(
             .get(name)
             .map(|slot| (builder.ins().stack_load(pointer_type, pointer_type, *slot, 0), false))
             .ok_or_else(|| format!("Runtime string '{name}' was used before it was initialized")),
+        RuntimeStringSource::ArrayBuild(arguments) => {
+            let (items, owned_items) = emit_process_argument_array(
+                arguments, index, module, builder, pointer_type, long_type, imports, argc, argv,
+                runtime_strings, runtime_numbers, network_handles,
+            )?;
+            let mut signature = module.make_signature();
+            signature.params.push(AbiParam::new(pointer_type));
+            signature.params.push(AbiParam::new(pointer_type));
+            signature.returns.push(AbiParam::new(pointer_type));
+            let function = module.declare_function("cs_array_build", Linkage::Import, &signature)
+                .map_err(|error| error.to_string())?;
+            let count = builder.ins().iconst(pointer_type, arguments.len() as i64);
+            let function_ref = module.declare_func_in_func(function, builder.func);
+            let call = builder.ins().call(function_ref, &[items, count]);
+            let free_ref = module.declare_func_in_func(
+                module.declare_function("free", Linkage::Import, &{
+                    let mut signature = module.make_signature();
+                    signature.params.push(AbiParam::new(pointer_type));
+                    signature
+                }).map_err(|error| error.to_string())?,
+                builder.func,
+            );
+            builder.ins().call(free_ref, &[items]);
+            for address in owned_items { builder.ins().call(free_ref, &[address]); }
+            let address = builder.inst_results(call)[0];
+            let null = builder.ins().iconst(pointer_type, 0);
+            let failed = builder.ins().icmp(IntCC::Equal, address, null);
+            emit_return_if(builder, failed);
+            Ok((address, true))
+        }
         RuntimeStringSource::NativeCall {
             operation,
             arguments,
@@ -3724,6 +3754,37 @@ fn emit_runtime_string_source(
                 let mut free_signature = module.make_signature(); free_signature.params.push(AbiParam::new(pointer_type));
                 let free = module.declare_function("free", Linkage::Import, &free_signature).map_err(|e| e.to_string())?;
                 let free_ref = module.declare_func_in_func(free, builder.func); builder.ins().call(free_ref, &[choices]);
+            }
+            let address = builder.inst_results(call)[0];
+            let null = builder.ins().iconst(pointer_type, 0);
+            let failed = builder.ins().icmp(IntCC::Equal, address, null);
+            emit_return_if(builder, failed);
+            Ok((address, true))
+        }
+        RuntimeStringSource::ArrayItemDynamic { source, index: array_index } => {
+            let (input, should_free) = emit_runtime_string_source(
+                source, index, module, builder, pointer_type, long_type, imports, argc, argv,
+                runtime_strings, runtime_numbers, network_handles,
+            )?;
+            let array_index = emit_runtime_number(
+                array_index, index + 1, module, builder, pointer_type, long_type, imports, argc,
+                argv, runtime_strings, runtime_numbers, network_handles,
+            )?;
+            let mut signature = module.make_signature();
+            signature.params.push(AbiParam::new(pointer_type));
+            signature.params.push(AbiParam::new(types::F64));
+            signature.returns.push(AbiParam::new(pointer_type));
+            let function = module.declare_function("cs_array_get_dynamic", Linkage::Import, &signature)
+                .map_err(|error| error.to_string())?;
+            let function_ref = module.declare_func_in_func(function, builder.func);
+            let call = builder.ins().call(function_ref, &[input, array_index]);
+            if should_free {
+                let mut free_signature = module.make_signature();
+                free_signature.params.push(AbiParam::new(pointer_type));
+                let free = module.declare_function("free", Linkage::Import, &free_signature)
+                    .map_err(|error| error.to_string())?;
+                let free_ref = module.declare_func_in_func(free, builder.func);
+                builder.ins().call(free_ref, &[input]);
             }
             let address = builder.inst_results(call)[0];
             let null = builder.ins().iconst(pointer_type, 0);

@@ -3355,6 +3355,7 @@ fn evaluate(
                 file_actions.push(CompiledAction::LoadRuntimeString {
                     name: receiver_key.clone(),
                     source: RuntimeStringSource::Literal(encoded),
+                    global: !in_function,
                 });
                 variables.insert(receiver_key.clone(), Value::RuntimeArray(RuntimeStringSource::Variable(receiver_key)));
             } else {
@@ -4450,6 +4451,7 @@ fn execute_statements(
                             Value::RuntimeNumber(source) => file_actions.push(CompiledAction::LoadRuntimeNumber {
                                 name: temporary,
                                 source,
+                                global: false,
                             }),
                             Value::RuntimeBoolean(source) => file_actions.push(CompiledAction::LoadRuntimeBoolean {
                                 name: temporary,

@@ -83,6 +83,7 @@ print isDirectory;
 file.create(args.get(5));
 file.rename(args.get(5), args.get(6));
 file.delete(args.get(6));
+file.delete(env.get("CSC_RUNTIME_GUARD_FILE"));
 
 if args.get(17) = "network" {
     udpSocket = net.udp.open(stringToNumber(args.get(18)));

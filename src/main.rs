@@ -6830,14 +6830,16 @@ fn c_runtime_expression(
 ) -> Result<String, String> {
     match expression {
         parser::Expression::Number(value) if value.is_finite() => Ok(format!("{value:?}")),
-        parser::Expression::FileRead(path) => {
-            let path_value = match &**path {
-                parser::Expression::String(value) => format!("{value:?}"),
-                parser::Expression::Variable(name) if string_parameters && parameters.contains_key(name) => format!("arg{}", parameters[name]),
-                _ => format!("cs_file_read_owned_path({})", c_runtime_expression(path, parameters, locals, string_parameters, functions)?),
-            };
-            Ok(format!("cs_file_read_text({path_value})").replace("cs_file_read_text(cs_file_read_owned_path(", "cs_file_read_owned_path("))
-        }
+        parser::Expression::FileRead(path) => match &**path {
+            parser::Expression::String(value) => Ok(format!("cs_file_read_text({value:?})")),
+            parser::Expression::Variable(name) if string_parameters && parameters.contains_key(name) => {
+                Ok(format!("cs_file_read_text(arg{})", parameters[name]))
+            }
+            _ => {
+                let path_value = c_runtime_expression(path, parameters, locals, string_parameters, functions)?;
+                Ok(format!("cs_file_read_owned_path({path_value})"))
+            }
+        },
         parser::Expression::String(value) if value.is_ascii() && !value.chars().any(|character| character.is_ascii_control()) => Ok(format!("cs_duplicate_text({value:?})")),
         parser::Expression::Boolean(value) => Ok(if *value { "1".into() } else { "0".into() }),
         parser::Expression::Variable(name) => parameters.get(name)

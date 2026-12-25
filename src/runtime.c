@@ -1280,7 +1280,7 @@ char *cs_array_get(const char *encoded, size_t wanted) {
 }
 
 char *cs_array_get_dynamic(const char *encoded, double wanted) {
-    if (!isfinite(wanted) || wanted < 0.0 || trunc(wanted) != wanted || wanted > (double)SIZE_MAX) return NULL;
+    if (!isfinite(wanted) || wanted < 0.0 || trunc(wanted) != wanted || wanted >= (double)SIZE_MAX) return NULL;
     return cs_array_get(encoded, (size_t)wanted);
 }
 
@@ -1289,8 +1289,9 @@ char *cs_array_build(const char *const *items, size_t count) {
     for (size_t index = 0; index < count; index++) {
         if (items == NULL || items[index] == NULL || strchr(items[index], '\x1f') != NULL) return NULL;
         size_t length = strlen(items[index]);
-        if (length > SIZE_MAX - total - (index != 0 ? 1u : 0u)) return NULL;
-        total += length + (index != 0 ? 1u : 0u);
+        size_t separator = index != 0 ? 1u : 0u;
+        if (separator > SIZE_MAX - total || length > SIZE_MAX - total - separator) return NULL;
+        total += length + separator;
     }
     char *result = (char *)malloc(total);
     if (result == NULL) return NULL;

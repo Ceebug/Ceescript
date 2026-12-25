@@ -7448,7 +7448,12 @@ fn c_runtime_expression(
         parser::Expression::Index(array, index) => {
             let array_value = c_runtime_expression(array, parameters, locals, string_parameters, functions)?;
             let index_value = c_runtime_expression(index, parameters, locals, string_parameters, functions)?;
-            Ok(format!("cs_array_get_dynamic({array_value}, {index_value})"))
+            let helper = if c_runtime_expression_is_owned_string(array, parameters, locals, string_parameters, functions) {
+                "cs_array_get_dynamic_owned"
+            } else {
+                "cs_array_get_dynamic"
+            };
+            Ok(format!("{helper}({array_value}, {index_value})"))
         }
         parser::Expression::FileRead(path) => match &**path {
             parser::Expression::String(value) => Ok(format!("cs_file_read_text({value:?})")),

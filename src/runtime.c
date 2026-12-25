@@ -844,6 +844,16 @@ int32_t cs_udp_send_dynamic(intptr_t handle, const char *text, const char *host,
     return cs_udp_send(handle, text, host, (uint32_t)port);
 }
 
+char *cs_udp_receive_dynamic(intptr_t handle, double maximum) {
+    if (!isfinite(maximum) || trunc(maximum) != maximum || maximum < 1.0 || maximum > 65507.0) return NULL;
+    return cs_udp_receive(handle, (uint32_t)maximum);
+}
+
+char *cs_tcp_receive_dynamic(intptr_t handle, double maximum) {
+    if (!isfinite(maximum) || trunc(maximum) != maximum || maximum < 1.0 || maximum > 16777216.0) return NULL;
+    return cs_tcp_receive(handle, (uint32_t)maximum);
+}
+
 const char *cs_argument_at(int argc, char **argv, int32_t index) {
 #ifdef _WIN32
     (void)argc;

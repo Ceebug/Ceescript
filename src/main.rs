@@ -1346,7 +1346,8 @@ fn runtime_expression_is_string_for_function(
         parser::Expression::String(_) | parser::Expression::FileRead(_) | parser::Expression::Array(_) | parser::Expression::Index(_, _) => true,
         parser::Expression::Variable(name) =>
             runtime_parameter_is_string(parameters, parameter_types, name)
-                || string_locals.contains(name),
+                || string_locals.contains(name)
+                || known.get(name) == Some(&FunctionReturnKind::String),
         parser::Expression::Binary { left, op: parser::BinaryOp::Add, right } =>
             runtime_expression_is_string_for_function(left, parameters, parameter_types, string_locals, known)
                 || runtime_expression_is_string_for_function(right, parameters, parameter_types, string_locals, known),

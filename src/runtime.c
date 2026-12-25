@@ -929,32 +929,13 @@ static DWORD cs_serial_speed(unsigned int baud) { return (DWORD)baud; }
 
 char *cs_list_input(const char *packed_choices) {
     if (packed_choices == NULL || packed_choices[0] == '\0') return NULL;
-    size_t packed_length = strlen(packed_choices);
-    size_t count = 1;
-    for (size_t index = 0; index < packed_length; index++) {
-        if ((unsigned char)packed_choices[index] == 0x1f) count++;
-    }
-    char *storage = (char *)malloc(packed_length + 1);
-    const char **choices = (const char **)calloc(count, sizeof(char *));
-    if (storage == NULL || choices == NULL) {
-        cs_list_input_free_choices(choices, count);
-        return NULL;
-    }
-    memcpy(storage, packed_choices, packed_length + 1);
-    size_t option = 0;
-    choices[option++] = storage;
-    for (size_t index = 0; index < packed_length; index++) {
-        if ((unsigned char)storage[index] == 0x1f) {
-            storage[index] = '\0';
-            if (storage[index + 1] == '\0') {
-                cs_list_input_free_choices(choices, count);
-                return NULL;
-            }
-            choices[option++] = storage + index + 1;
-        }
-    }
+    size_t count = cs_array_count(packed_choices);
+    if (count == 0) return NULL;
+    char **choices = (char **)calloc(count, sizeof(char *));
+    if (choices == NULL) return NULL;
     for (size_t index = 0; index < count; index++) {
-        if (choices[index][0] == '\0') {
+        choices[index] = cs_array_get(packed_choices, index);
+        if (choices[index] == NULL || choices[index][0] == '\0') {
             cs_list_input_free_choices(choices, count);
             return NULL;
         }

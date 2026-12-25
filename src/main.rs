@@ -1669,6 +1669,14 @@ fn runtime_function_body_supported(
                 || (!contains_string_expression(expression, known)
                     && expression_supported(expression, parameters, locals, string_parameters, known))
         },
+        parser::Statement::FileWrite { path, contents, .. } =>
+            printable_string_expression(path, parameters, locals, string_parameters, known)
+                && printable_string_expression(contents, parameters, locals, string_parameters, known),
+        parser::Statement::FileCreate(path) | parser::Statement::FileDelete(path) =>
+            printable_string_expression(path, parameters, locals, string_parameters, known),
+        parser::Statement::FileRename { source, destination } =>
+            printable_string_expression(source, parameters, locals, string_parameters, known)
+                && printable_string_expression(destination, parameters, locals, string_parameters, known),
         parser::Statement::Assign { name, value, constant } =>
             !constant && (parameters.contains(name) || locals.contains(name)) && !contains_string_expression(value, known) && !expression_returns_boolean(value, known) && expression_supported(value, parameters, locals, string_parameters, known),
         parser::Statement::PrivateAssign { name, value } =>
@@ -6985,6 +6993,45 @@ fn c_runtime_statements(
                 } else {
                     output.push_str(&format!("{pad}{{ char *printed = cs_number_to_string({value}); if (printed != NULL) {{ (void)cs_print(printed); free(printed); }} }}\n"));
                 }
+            }
+            parser::Statement::FileWrite { path, contents, mode } => {
+                let path_value = c_runtime_expression(path, parameters, locals, string_parameters, functions)?;
+                let contents_value = c_runtime_expression(contents, parameters, locals, string_parameters, functions)?;
+                let path_free = !matches!(path, parser::Expression::Variable(name) if string_parameters && parameters.contains_key(name));
+                let contents_free = !matches!(contents, parser::Expression::Variable(name) if string_parameters && parameters.contains_key(name));
+                let mode = if *mode == parser::WriteMode::Append { "ab" } else { "wb" };
+                output.push_str(&format!(
+                    "{pad}{{ const char *runtime_path = {path_value}; const char *runtime_contents = {contents_value}; if (runtime_path == NULL || runtime_contents == NULL) {{ (void)cs_stderr_write(\"Ceescript runtime error: file.write received a null value\\n\"); }} else {{ FILE *runtime_file = fopen(runtime_path, \"{mode}\"); if (runtime_file == NULL) {{ (void)cs_stderr_write(\"Ceescript runtime error: file.write failed\\n\"); }} else {{ size_t runtime_length = strlen(runtime_contents); if (fwrite(runtime_contents, 1, runtime_length, runtime_file) != runtime_length) (void)cs_stderr_write(\"Ceescript runtime error: file.write failed\\n\"); if (fclose(runtime_file) != 0) (void)cs_stderr_write(\"Ceescript runtime error: file.write failed\\n\"); }} }} {} {} }}\\n",
+                    if path_free { "free((void *)runtime_path);" } else { "" },
+                    if contents_free { "free((void *)runtime_contents);" } else { "" },
+                ));
+            }
+            parser::Statement::FileCreate(path) => {
+                let path_value = c_runtime_expression(path, parameters, locals, string_parameters, functions)?;
+                let path_free = !matches!(path, parser::Expression::Variable(name) if string_parameters && parameters.contains_key(name));
+                output.push_str(&format!(
+                    "{pad}{{ const char *runtime_path = {path_value}; FILE *runtime_file = runtime_path == NULL ? NULL : fopen(runtime_path, \"ab\"); if (runtime_file == NULL) (void)cs_stderr_write(\"Ceescript runtime error: file.create failed\\n\"); else if (fclose(runtime_file) != 0) (void)cs_stderr_write(\"Ceescript runtime error: file.create failed\\n\"); {} }}\\n",
+                    if path_free { "free((void *)runtime_path);" } else { "" },
+                ));
+            }
+            parser::Statement::FileDelete(path) => {
+                let path_value = c_runtime_expression(path, parameters, locals, string_parameters, functions)?;
+                let path_free = !matches!(path, parser::Expression::Variable(name) if string_parameters && parameters.contains_key(name));
+                output.push_str(&format!(
+                    "{pad}{{ const char *runtime_path = {path_value}; if (runtime_path == NULL || remove(runtime_path) != 0) (void)cs_stderr_write(\"Ceescript runtime error: file.delete failed\\n\"); {} }}\\n",
+                    if path_free { "free((void *)runtime_path);" } else { "" },
+                ));
+            }
+            parser::Statement::FileRename { source, destination } => {
+                let source_value = c_runtime_expression(source, parameters, locals, string_parameters, functions)?;
+                let destination_value = c_runtime_expression(destination, parameters, locals, string_parameters, functions)?;
+                let source_free = !matches!(source, parser::Expression::Variable(name) if string_parameters && parameters.contains_key(name));
+                let destination_free = !matches!(destination, parser::Expression::Variable(name) if string_parameters && parameters.contains_key(name));
+                output.push_str(&format!(
+                    "{pad}{{ const char *runtime_source = {source_value}; const char *runtime_destination = {destination_value}; if (runtime_source == NULL || runtime_destination == NULL || rename(runtime_source, runtime_destination) != 0) (void)cs_stderr_write(\"Ceescript runtime error: file.rename failed\\n\"); {} {} }}\\n",
+                    if source_free { "free((void *)runtime_source);" } else { "" },
+                    if destination_free { "free((void *)runtime_destination);" } else { "" },
+                ));
             }
             parser::Statement::Exit(_) => output.push_str(&format!("{pad}return result;\n")),
             parser::Statement::Assign { name, value, .. }

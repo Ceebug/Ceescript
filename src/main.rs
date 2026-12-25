@@ -1992,6 +1992,21 @@ fn infer_runtime_function_kinds(functions: &mut HashMap<String, UserFunction>, s
             function.runtime_parameters_known = true;
         }
     }
+    let mut known_arrays = HashSet::new();
+    for _ in 0..functions.len().max(1) {
+        let mut changed = false;
+        for (name, function) in functions.iter() {
+            if !known_arrays.contains(name) && infer_function_array_return(function, &known_arrays) {
+                known_arrays.insert(name.clone());
+                changed = true;
+            }
+        }
+        if !changed { break; }
+    }
+    for (name, function) in functions.iter_mut() {
+        function.runtime_array_return = known_arrays.contains(name);
+    }
+
     let mut inferred = HashMap::<String, FunctionReturnKind>::new();
     for _ in 0..functions.len().max(1) {
         let snapshot = inferred.clone();
@@ -2002,7 +2017,7 @@ fn infer_runtime_function_kinds(functions: &mut HashMap<String, UserFunction>, s
             for local in collect_runtime_string_private_names(&function.body, &function.parameters, &function.runtime_string_parameters, &snapshot) {
                 locals.insert(format!("@string:{local}"));
             }
-            for local in collect_runtime_array_private_names(&function.body, &function.parameters, &function.runtime_string_parameters, &snapshot, &HashSet::new()) {
+            for local in collect_runtime_array_private_names(&function.body, &function.parameters, &function.runtime_string_parameters, &snapshot, &known_arrays) {
                 locals.insert(format!("@array:{local}"));
             }
             if let Some(kind) = infer_function_return_kind(&function.body, &function.parameters, &locals, &function.runtime_string_parameters, &snapshot) {
@@ -2020,7 +2035,7 @@ fn infer_runtime_function_kinds(functions: &mut HashMap<String, UserFunction>, s
             for local in collect_runtime_string_private_names(&function.body, &function.parameters, &function.runtime_string_parameters, &inferred) {
                 locals.insert(format!("@string:{local}"));
             }
-            for local in collect_runtime_array_private_names(&function.body, &function.parameters, &function.runtime_string_parameters, &inferred, &HashSet::new()) {
+            for local in collect_runtime_array_private_names(&function.body, &function.parameters, &function.runtime_string_parameters, &inferred, &known_arrays) {
                 locals.insert(format!("@array:{local}"));
             }
             let shadows_parameter = locals.iter().any(|local| function.parameters.contains(local));
@@ -2034,20 +2049,6 @@ fn infer_runtime_function_kinds(functions: &mut HashMap<String, UserFunction>, s
 
     for (name, function) in functions.iter_mut() {
         function.runtime_kind = inferred.get(name).copied();
-    }
-    let mut known_arrays = HashSet::new();
-    for _ in 0..functions.len().max(1) {
-        let mut changed = false;
-        for (name, function) in functions.iter() {
-            if !known_arrays.contains(name) && infer_function_array_return(function, &known_arrays) {
-                known_arrays.insert(name.clone());
-                changed = true;
-            }
-        }
-        if !changed { break; }
-    }
-    for (name, function) in functions.iter_mut() {
-        function.runtime_array_return = known_arrays.contains(name);
     }
 }
 

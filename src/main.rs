@@ -7478,6 +7478,7 @@ fn c_runtime_expression_is_owned_string(
     functions: &HashMap<String, UserFunction>,
 ) -> bool {
     c_runtime_expression_is_string(expression, parameters, locals, string_parameters, functions)
+        && !matches!(expression, parser::Expression::String(_))
         && !matches!(expression, parser::Expression::Variable(name) if runtime_c_parameter_is_string(parameters, string_parameters, name))
 }
 

@@ -1378,6 +1378,7 @@ fn collect_runtime_array_private_names(
     parameters: &[String],
     parameter_types: &[bool],
     known: &HashMap<String, FunctionReturnKind>,
+    known_arrays: &HashSet<String>,
 ) -> HashSet<String> {
     let private_names = collect_runtime_private_names(statements);
     let mut arrays = HashSet::new();
@@ -1387,6 +1388,7 @@ fn collect_runtime_array_private_names(
         parameters: &[String],
         parameter_types: &[bool],
         known: &HashMap<String, FunctionReturnKind>,
+        known_arrays: &HashSet<String>,
         arrays: &mut HashSet<String>,
     ) {
         for statement in statements {
@@ -1395,8 +1397,7 @@ fn collect_runtime_array_private_names(
                 | parser::Statement::Assign { name, value, .. } if private_names.contains(name) => {
                     let is_array = match value {
                         parser::Expression::Array(_) => true,
-                        parser::Expression::Call { name, .. } => matches!(name.as_str(), "file.list" | "getkey")
-            || functions.get(name).is_some_and(|function| function.runtime_array_return),
+                        parser::Expression::Call { name, .. } => matches!(name.as_str(), "file.list" | "getkey") || known_arrays.contains(name),
                         parser::Expression::Variable(variable) => arrays.contains(variable),
                         parser::Expression::MethodCall { receiver, name, .. } if matches!(name.as_str(), "slice" | "splice") => {
                             if let parser::Expression::Variable(variable) = &**receiver { arrays.contains(variable) } else { matches!(&**receiver, parser::Expression::Array(_)) }
@@ -1406,16 +1407,16 @@ fn collect_runtime_array_private_names(
                     if is_array { arrays.insert(name.clone()); } else { arrays.remove(name); }
                 }
                 parser::Statement::If { then_branch, else_branch, .. } => {
-                    visit(then_branch, private_names, parameters, parameter_types, known, arrays);
-                    visit(else_branch, private_names, parameters, parameter_types, known, arrays);
+                    visit(then_branch, private_names, parameters, parameter_types, known, known_arrays, arrays);
+                    visit(else_branch, private_names, parameters, parameter_types, known, known_arrays, arrays);
                 }
                 parser::Statement::While { body, .. } =>
-                    visit(body, private_names, parameters, parameter_types, known, arrays),
+                    visit(body, private_names, parameters, parameter_types, known, known_arrays, arrays),
                 _ => {}
             }
         }
     }
-    visit(statements, &private_names, parameters, parameter_types, known, &mut arrays);
+    visit(statements, &private_names, parameters, parameter_types, known, known_arrays, &mut arrays);
     arrays
 }
 
@@ -1969,7 +1970,7 @@ fn infer_function_array_return(
     }
     let locals = collect_runtime_private_names(&function.body);
     let mut typed_locals = locals.clone();
-    for local in collect_runtime_array_private_names(&function.body, &function.parameters, &function.runtime_string_parameters, &HashMap::new()) {
+    for local in collect_runtime_array_private_names(&function.body, &function.parameters, &function.runtime_string_parameters, &HashMap::new(), known_arrays) {
         typed_locals.insert(format!("@array:{local}"));
     }
     let mut returns = Vec::new();
@@ -2001,7 +2002,7 @@ fn infer_runtime_function_kinds(functions: &mut HashMap<String, UserFunction>, s
             for local in collect_runtime_string_private_names(&function.body, &function.parameters, &function.runtime_string_parameters, &snapshot) {
                 locals.insert(format!("@string:{local}"));
             }
-            for local in collect_runtime_array_private_names(&function.body, &function.parameters, &function.runtime_string_parameters, &snapshot) {
+            for local in collect_runtime_array_private_names(&function.body, &function.parameters, &function.runtime_string_parameters, &snapshot, &HashSet::new()) {
                 locals.insert(format!("@array:{local}"));
             }
             if let Some(kind) = infer_function_return_kind(&function.body, &function.parameters, &locals, &function.runtime_string_parameters, &snapshot) {
@@ -2019,7 +2020,7 @@ fn infer_runtime_function_kinds(functions: &mut HashMap<String, UserFunction>, s
             for local in collect_runtime_string_private_names(&function.body, &function.parameters, &function.runtime_string_parameters, &inferred) {
                 locals.insert(format!("@string:{local}"));
             }
-            for local in collect_runtime_array_private_names(&function.body, &function.parameters, &function.runtime_string_parameters, &inferred) {
+            for local in collect_runtime_array_private_names(&function.body, &function.parameters, &function.runtime_string_parameters, &inferred, &HashSet::new()) {
                 locals.insert(format!("@array:{local}"));
             }
             let shadows_parameter = locals.iter().any(|local| function.parameters.contains(local));
@@ -8535,8 +8536,11 @@ fn generate_runtime_function_source(program: &parser::Program) -> Result<String,
         let string_local_names = collect_runtime_string_private_names(
             &function.body, &function.parameters, &function.runtime_string_parameters, &known,
         );
+        let array_return_names = functions.iter()
+            .filter_map(|(function_name, function)| function.runtime_array_return.then_some(function_name.clone()))
+            .collect::<HashSet<_>>();
         let array_local_names = collect_runtime_array_private_names(
-            &function.body, &function.parameters, &function.runtime_string_parameters, &known,
+            &function.body, &function.parameters, &function.runtime_string_parameters, &known, &array_return_names,
         );
         let mut locals = local_names.iter().enumerate()
             .map(|(index, local)| (

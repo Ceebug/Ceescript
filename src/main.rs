@@ -2857,39 +2857,27 @@ fn evaluate(
             if let Some(kind) = function.runtime_kind {
                 if arguments.len() == function.parameters.len() {
                     let symbol = runtime_function_symbol(name);
-                    if function.runtime_string_parameters {
-                        let mut string_arguments = Vec::with_capacity(arguments.len());
-                        for argument in arguments {
-                            let value = evaluate(argument, variables, constants, functions, file_actions, in_function, return_value)?;
-                            string_arguments.push(match value {
+                    let mut runtime_arguments = Vec::with_capacity(arguments.len());
+                    for (index, argument) in arguments.iter().enumerate() {
+                        let value = evaluate(argument, variables, constants, functions, file_actions, in_function, return_value)?;
+                        if function.runtime_string_parameters.get(index).copied().unwrap_or(false) {
+                            runtime_arguments.push(RuntimeFunctionArgument::String(match value {
                                 Value::String(value) => StringOperand::Static(value),
                                 Value::RuntimeString(value) => StringOperand::Runtime(value),
-                                _ => return Err(format!("Runtime function '{name}' expects string arguments")),
-                            });
+                                _ => return Err(format!("Runtime function '{name}' argument {} must be a string", index + 1)),
+                            }));
+                        } else {
+                            runtime_arguments.push(RuntimeFunctionArgument::Number(match value {
+                                Value::Number(value) => RuntimeNumberOperand::Static(value),
+                                Value::RuntimeNumber(value) => RuntimeNumberOperand::Runtime(Box::new(value)),
+                                _ => return Err(format!("Runtime function '{name}' argument {} must be a number", index + 1)),
+                            }));
                         }
-                        return Ok(match kind {
-                            FunctionReturnKind::Boolean => Value::RuntimeBoolean(RuntimeBooleanSource::UserFunctionStringCall { symbol, arguments: string_arguments }),
-                            FunctionReturnKind::String => Value::RuntimeString(RuntimeStringSource::UserFunctionStringCall { symbol, arguments: string_arguments }),
-                            FunctionReturnKind::Number => return Err(format!("Runtime numeric function '{name}' does not accept string arguments")),
-                        });
-                    }
-                    let mut runtime_arguments = Vec::with_capacity(arguments.len());
-                    for argument in arguments {
-                        let value = evaluate(argument, variables, constants, functions, file_actions, in_function, return_value)?;
-                        runtime_arguments.push(match value {
-                            Value::Number(value) => RuntimeNumberOperand::Static(value),
-                            Value::RuntimeNumber(value) => RuntimeNumberOperand::Runtime(Box::new(value)),
-                            _ => return Err(format!("Runtime function '{name}' expects numeric arguments")),
-                        });
                     }
                     return Ok(match kind {
-                        FunctionReturnKind::Number => Value::RuntimeNumber(RuntimeNumberSource::UserFunctionCall { symbol, arguments: runtime_arguments }),
-                        FunctionReturnKind::Boolean => Value::RuntimeBoolean(RuntimeBooleanSource::UserFunctionCall { symbol, arguments: runtime_arguments }),
-                        FunctionReturnKind::String => Value::RuntimeString(if runtime_arguments.is_empty() {
-                            RuntimeStringSource::UserFunctionCall { symbol }
-                        } else {
-                            RuntimeStringSource::UserFunctionNumberCall { symbol, arguments: runtime_arguments }
-                        }),
+                        FunctionReturnKind::Number => Value::RuntimeNumber(RuntimeNumberSource::UserFunctionMixedCall { symbol, arguments: runtime_arguments }),
+                        FunctionReturnKind::Boolean => Value::RuntimeBoolean(RuntimeBooleanSource::UserFunctionMixedCall { symbol, arguments: runtime_arguments }),
+                        FunctionReturnKind::String => Value::RuntimeString(RuntimeStringSource::UserFunctionMixedCall { symbol, arguments: runtime_arguments }),
                     });
                 }
             }

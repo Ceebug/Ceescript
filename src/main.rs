@@ -1259,7 +1259,7 @@ fn infer_runtime_string_parameters(
                 mark_non_string(value, parameters, others);
                 visit_expression(value, parameters, strings, others);
             }
-            parser::Expression::Call { name, arguments } if name == "file.isdir" => {
+            parser::Expression::Call { name, arguments } if name == "file.isdir" || name == "input" || name == "env.get" => {
                 for argument in arguments {
                     if let parser::Expression::Variable(variable) = argument {
                         if parameters.contains(variable) { strings.insert(variable.clone()); }
@@ -1578,6 +1578,7 @@ fn infer_function_return_kind(
                 _ => Some(FunctionReturnKind::Number),
             },
             parser::Expression::Call { name, .. } if name == "file.isdir" => Some(FunctionReturnKind::Boolean),
+            parser::Expression::Call { name, .. } if name == "input" || name == "env.get" => Some(FunctionReturnKind::String),
             parser::Expression::Call { name, .. } => known.get(name).copied().or_else(|| {
                 matches!(name.as_str(), "abs" | "round" | "floor" | "ceil" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "sqrt" | "pow")
                     .then_some(FunctionReturnKind::Number)
@@ -1630,7 +1631,8 @@ fn runtime_function_body_supported(
     fn contains_string_expression(expression: &parser::Expression, known: &HashMap<String, FunctionReturnKind>) -> bool {
         match expression {
             parser::Expression::String(_) | parser::Expression::FileRead(_) => true,
-            parser::Expression::Call { name, .. } => known.get(name) == Some(&FunctionReturnKind::String),
+            parser::Expression::Call { name, .. } => matches!(name.as_str(), "input" | "env.get")
+                || known.get(name) == Some(&FunctionReturnKind::String),
             parser::Expression::Binary { left, right, .. } => contains_string_expression(left, known) || contains_string_expression(right, known),
             parser::Expression::UnaryMinus(value) => contains_string_expression(value, known),
             _ => false,
@@ -1642,6 +1644,8 @@ fn runtime_function_body_supported(
             parser::Expression::String(value) => value.is_ascii() && !value.chars().any(|character| character.is_ascii_control()),
             parser::Expression::FileRead(path) => printable_string_expression(path, parameters, locals, string_parameters, known),
             parser::Expression::Variable(name) => string_parameters && parameters.contains(name),
+            parser::Expression::Call { name, arguments } if name == "input" || name == "env.get" =>
+                arguments.len() == 1 && printable_string_expression(&arguments[0], parameters, locals, string_parameters, known),
             parser::Expression::Call { name, arguments } => known.get(name) == Some(&FunctionReturnKind::String)
                 && arguments.iter().all(|argument| expression_supported(argument, parameters, locals, string_parameters, known)),
             _ => false,
@@ -1670,7 +1674,7 @@ fn runtime_function_body_supported(
                         && expression_supported(right, parameters, locals, string_parameters, known)
                 }
             },
-            parser::Expression::Call { name, arguments } if name == "file.isdir" =>
+            parser::Expression::Call { name, arguments } if name == "file.isdir" || name == "input" || name == "env.get" =>
                 arguments.len() == 1 && printable_string_expression(&arguments[0], parameters, locals, string_parameters, known),
             parser::Expression::Call { name, arguments } => {
                 (known.get(name).is_some_and(|kind| *kind != FunctionReturnKind::String) || (!known.contains_key(name) && matches!(name.as_str(), "abs" | "round" | "floor" | "ceil" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "sqrt" | "pow")))
@@ -6906,6 +6910,27 @@ fn c_runtime_expression(
                 Ok(format!("(({left}) {operator} ({right}))"))
             }
         }
+        parser::Expression::Call { name, arguments } if name == "input" || name == "env.get" => {
+            if arguments.len() != 1 { return Err(format!("{name} expects exactly one string argument")); }
+            let argument = &arguments[0];
+            let (value, owned) = match argument {
+                parser::Expression::String(value) => (format!("{value:?}"), false),
+                parser::Expression::Variable(variable) if string_parameters && parameters.contains_key(variable) => (format!("arg{}", parameters[variable]), false),
+                expression => (c_runtime_expression(expression, parameters, locals, string_parameters, functions)?, true),
+            };
+            let helper = match (name.as_str(), owned) {
+                ("input", false) => "cs_input_prompt",
+                ("input", true) => "cs_input_prompt_owned",
+                ("env.get", false) => "cs_native_call(19, ",
+                ("env.get", true) => "cs_native_env_get_owned",
+                _ => unreachable!(),
+            };
+            if name == "env.get" && !owned {
+                Ok(format!("cs_native_call(19, {value}, \"\", \"\")"))
+            } else {
+                Ok(format!("{helper}({value})"))
+            }
+        }
         parser::Expression::Call { name, arguments } if name == "file.isdir" => {
             if arguments.len() != 1 { return Err("file.isDir expects exactly one path".into()); }
             let path = match &arguments[0] {
@@ -6936,7 +6961,8 @@ fn c_runtime_expression(
                     match expression {
                         parser::Expression::String(_) | parser::Expression::FileRead(_) => true,
                         parser::Expression::Variable(variable) => string_parameters && parameters.contains_key(variable),
-                        parser::Expression::Call { name, .. } => functions.get(name).is_some_and(|called| called.runtime_kind == Some(FunctionReturnKind::String)),
+                        parser::Expression::Call { name, .. } => name == "input" || name == "env.get"
+                            || functions.get(name).is_some_and(|called| called.runtime_kind == Some(FunctionReturnKind::String)),
                         _ => false,
                     }
                 }
@@ -7016,7 +7042,7 @@ fn c_runtime_statements(
                 let value = c_runtime_expression(expression, parameters, locals, string_parameters, functions)?;
                 let is_string = matches!(expression, parser::Expression::String(_) | parser::Expression::FileRead(_))
                     || matches!(expression, parser::Expression::Variable(name) if string_parameters && parameters.contains_key(name))
-                    || matches!(expression, parser::Expression::Call { name, .. } if functions.get(name).is_some_and(|function| function.runtime_kind == Some(FunctionReturnKind::String)));
+                    || matches!(expression, parser::Expression::Call { name, .. } if name == "input" || name == "env.get" || functions.get(name).is_some_and(|function| function.runtime_kind == Some(FunctionReturnKind::String)));
                 let is_boolean = matches!(expression, parser::Expression::Boolean(_))
                     || matches!(expression, parser::Expression::Binary { op, .. } if matches!(op,
                         parser::BinaryOp::Equal | parser::BinaryOp::NotEqual | parser::BinaryOp::Greater

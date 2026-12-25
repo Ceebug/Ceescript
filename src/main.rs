@@ -6880,14 +6880,49 @@ fn c_runtime_expression(
                 if function.runtime_kind.is_none() || arguments.len() != function.parameters.len() {
                     return Err(format!("Runtime-native function call '{name}' is not supported"));
                 }
-                for argument in arguments {
-                    let is_string = match argument {
+                fn argument_is_string(
+                    expression: &parser::Expression,
+                    parameters: &HashMap<String, usize>,
+                    string_parameters: bool,
+                    functions: &HashMap<String, UserFunction>,
+                ) -> bool {
+                    match expression {
                         parser::Expression::String(_) => true,
                         parser::Expression::Variable(variable) => string_parameters && parameters.contains_key(variable),
-                        parser::Expression::Call { name: called, .. } => functions.get(called).is_some_and(|called_function| called_function.runtime_kind == Some(FunctionReturnKind::String)),
+                        parser::Expression::Call { name, .. } => functions.get(name).is_some_and(|called| called.runtime_kind == Some(FunctionReturnKind::String)),
                         _ => false,
+                    }
+                }
+                fn argument_is_number(
+                    expression: &parser::Expression,
+                    parameters: &HashMap<String, usize>,
+                    locals: &HashMap<String, String>,
+                    string_parameters: bool,
+                    functions: &HashMap<String, UserFunction>,
+                ) -> bool {
+                    match expression {
+                        parser::Expression::Number(_) => true,
+                        parser::Expression::Variable(variable) => locals.contains_key(variable)
+                            || (!string_parameters && parameters.contains_key(variable)),
+                        parser::Expression::UnaryMinus(value) => argument_is_number(value, parameters, locals, string_parameters, functions),
+                        parser::Expression::Binary { left, op, right } if matches!(op,
+                            parser::BinaryOp::Add | parser::BinaryOp::Subtract | parser::BinaryOp::Multiply
+                            | parser::BinaryOp::Divide | parser::BinaryOp::Remainder
+                        ) => argument_is_number(left, parameters, locals, string_parameters, functions)
+                            && argument_is_number(right, parameters, locals, string_parameters, functions),
+                        parser::Expression::Property { .. } => true,
+                        parser::Expression::Call { name, .. } => functions.get(name).is_some_and(|called| called.runtime_kind == Some(FunctionReturnKind::Number))
+                            || matches!(name.as_str(), "abs" | "round" | "floor" | "ceil" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "sqrt" | "pow" | "stringtonumber" | "hexstringtonumber"),
+                        _ => false,
+                    }
+                }
+                for argument in arguments {
+                    let matches_type = if function.runtime_string_parameters {
+                        argument_is_string(argument, parameters, string_parameters, functions)
+                    } else {
+                        argument_is_number(argument, parameters, locals, string_parameters, functions)
                     };
-                    if is_string != function.runtime_string_parameters {
+                    if !matches_type {
                         return Err(format!("Runtime-native function '{name}' received an argument with the wrong type"));
                     }
                 }

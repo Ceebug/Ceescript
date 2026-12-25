@@ -879,6 +879,83 @@ struct UserFunction {
     runtime_parameters_known: bool,
 }
 
+fn runtime_function_shape(statements: &[parser::Statement]) -> String {
+    fn expression_shape(expression: &parser::Expression, features: &mut Vec<String>) {
+        match expression {
+            parser::Expression::Number(_) => features.push("number".into()),
+            parser::Expression::Boolean(_) => features.push("boolean".into()),
+            parser::Expression::Null => features.push("null".into()),
+            parser::Expression::String(_) => features.push("string".into()),
+            parser::Expression::Variable(_) => features.push("variable".into()),
+            parser::Expression::Array(items) => {
+                features.push("array".into());
+                for item in items { expression_shape(item, features); }
+            }
+            parser::Expression::Index(array, index) => {
+                features.push("index".into());
+                expression_shape(array, features);
+                expression_shape(index, features);
+            }
+            parser::Expression::FileRead(path) => {
+                features.push("file.read".into());
+                expression_shape(path, features);
+            }
+            parser::Expression::Call { name, arguments } => {
+                features.push(format!("call:{name}"));
+                for argument in arguments { expression_shape(argument, features); }
+            }
+            parser::Expression::MethodCall { receiver, name, arguments } => {
+                features.push(format!("method:{name}"));
+                expression_shape(receiver, features);
+                for argument in arguments { expression_shape(argument, features); }
+            }
+            parser::Expression::Property { receiver, name } => {
+                features.push(format!("property:{name}"));
+                expression_shape(receiver, features);
+            }
+            parser::Expression::UnaryMinus(value) => {
+                features.push("unary_minus".into());
+                expression_shape(value, features);
+            }
+            parser::Expression::Binary { left, op, right } => {
+                features.push(format!("binary:{op:?}"));
+                expression_shape(left, features);
+                expression_shape(right, features);
+            }
+        }
+    }
+    fn visit(statements: &[parser::Statement], features: &mut Vec<String>) {
+        for statement in statements {
+            match statement {
+                parser::Statement::Print(value) => { features.push("print".into()); expression_shape(value, features); }
+                parser::Statement::Expression(value) => { features.push("expression_statement".into()); expression_shape(value, features); }
+                parser::Statement::FileWrite { path, contents, .. } => { features.push("file.write".into()); expression_shape(path, features); expression_shape(contents, features); }
+                parser::Statement::FileCreate(value) => { features.push("file.create".into()); expression_shape(value, features); }
+                parser::Statement::FileDelete(value) => { features.push("file.delete".into()); expression_shape(value, features); }
+                parser::Statement::FileRename { source, destination } => { features.push("file.rename".into()); expression_shape(source, features); expression_shape(destination, features); }
+                parser::Statement::Assign { value, .. } => { features.push("assign".into()); expression_shape(value, features); }
+                parser::Statement::PrivateAssign { value, .. } => { features.push("private_assign".into()); expression_shape(value, features); }
+                parser::Statement::Exit(value) => { features.push("exit".into()); expression_shape(value, features); }
+                parser::Statement::ExitApp(value) => { features.push("exitapp".into()); expression_shape(value, features); }
+                parser::Statement::Return(value) => { features.push("return".into()); expression_shape(value, features); }
+                parser::Statement::Function { .. } => features.push("nested_function".into()),
+                parser::Statement::FunctionAlias { .. } => features.push("function_alias".into()),
+                parser::Statement::Break => features.push("break".into()),
+                parser::Statement::Continue => features.push("continue".into()),
+                parser::Statement::Increment { .. } => features.push("increment".into()),
+                parser::Statement::CompoundAssign { value, .. } => { features.push("compound_assign".into()); expression_shape(value, features); }
+                parser::Statement::While { condition, body } => { features.push("while".into()); expression_shape(condition, features); visit(body, features); }
+                parser::Statement::If { condition, then_branch, else_branch } => { features.push("if".into()); expression_shape(condition, features); visit(then_branch, features); visit(else_branch, features); }
+            }
+        }
+    }
+    let mut features = Vec::new();
+    visit(statements, &mut features);
+    features.sort();
+    features.dedup();
+    features.join(", ")
+}
+
 #[derive(Clone)]
 enum RuntimeStringPart {
     Static(String),
@@ -3141,7 +3218,7 @@ fn evaluate(
                 if !function.runtime_parameters_known {
                     "parameter types are ambiguous or could not be inferred".to_owned()
                 } else if function.runtime_kind.is_none() {
-                    "the return type or at least one body operation is not yet supported by native lowering".to_owned()
+                    format!("the return type or at least one body operation is not yet supported by native lowering (function AST features: {})", runtime_function_shape(&function.body))
                 } else {
                     format!("expected {} argument(s), received {}", function.parameters.len(), arguments.len())
                 }

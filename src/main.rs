@@ -9146,11 +9146,10 @@ fn c_runtime_statements(
             }
             parser::Statement::FileWrite { path, contents, mode } => {
                 let path_value = c_runtime_expression(path, parameters, locals, string_parameters, functions)?;
-                let contents_value = c_runtime_expression(contents, parameters, locals, string_parameters, functions)?;
+                let (contents_value, contents_owned) = c_runtime_string_coercion(contents, parameters, locals, string_parameters, functions)?;
                 let path_free = !matches!(path, parser::Expression::String(_))
                     && !matches!(path, parser::Expression::Variable(name) if runtime_c_parameter_is_string(parameters, string_parameters, name));
-                let contents_free = !matches!(contents, parser::Expression::String(_))
-                    && !matches!(contents, parser::Expression::Variable(name) if runtime_c_parameter_is_string(parameters, string_parameters, name));
+                let contents_free = contents_owned;
                 let mode = if *mode == parser::WriteMode::Append { "ab" } else { "wb" };
                 output.push_str(&format!(
                     "{pad}{{ const char *runtime_path = {path_value}; const char *runtime_contents = {contents_value}; if (runtime_path == NULL || runtime_contents == NULL) {{ (void)cs_stderr_write(\"Ceescript runtime error: file.write received a null value\\n\"); }} else {{ FILE *runtime_file = fopen(runtime_path, \"{mode}\"); if (runtime_file == NULL) {{ (void)cs_stderr_write(\"Ceescript runtime error: file.write failed\\n\"); }} else {{ size_t runtime_length = strlen(runtime_contents); if (fwrite(runtime_contents, 1, runtime_length, runtime_file) != runtime_length) (void)cs_stderr_write(\"Ceescript runtime error: file.write failed\\n\"); if (fclose(runtime_file) != 0) (void)cs_stderr_write(\"Ceescript runtime error: file.write failed\\n\"); }} }} {} {} }}\n",

@@ -6593,14 +6593,14 @@ fn c_runtime_statements(
                 }
             }
             parser::Statement::While { condition, body } => {
-                output.push_str(&format!("{pad}while ({}) {{\n", c_runtime_expression(condition, parameters, functions)?));
+                output.push_str(&format!("{pad}while ({}) {{\n", c_runtime_expression(condition, parameters, locals, functions)?));
                 output.push_str(&c_runtime_statements(body, parameters, locals, functions, indent + 1)?);
                 output.push_str(&format!("{pad}}}\n"));
             }
             parser::Statement::Break => output.push_str(&format!("{pad}break;\n")),
             parser::Statement::Continue => output.push_str(&format!("{pad}continue;\n")),
             parser::Statement::Expression(parser::Expression::Call { name, arguments }) => {
-                output.push_str(&format!("{pad}(void){};\n", c_runtime_expression(&parser::Expression::Call { name: name.clone(), arguments: arguments.clone() }, parameters, functions)?));
+                output.push_str(&format!("{pad}(void){};\n", c_runtime_expression(&parser::Expression::Call { name: name.clone(), arguments: arguments.clone() }, parameters, locals, functions)?));
             }
             _ => return Err("Statement is not supported in a runtime-native function".into()),
         }

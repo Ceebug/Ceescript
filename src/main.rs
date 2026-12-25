@@ -1749,18 +1749,8 @@ fn runtime_function_body_supported(
             parser::Expression::MethodCall { receiver, name, arguments } if name == "indexof" =>
                 arguments.len() == 1 && printable_string_expression(receiver, parameters, locals, string_parameters, known)
                     && printable_string_expression(&arguments[0], parameters, locals, string_parameters, known),
-            parser::Expression::Property { receiver, name } if name == "length" => {
-                match &**receiver {
-                    parser::Expression::String(_) => true,
-                    parser::Expression::Variable(variable) => runtime_parameter_is_string(parameters, string_parameters, variable),
-                    parser::Expression::FileRead(_) => true,
-                    parser::Expression::Call { name, .. } => {
-                        matches!(name.as_str(), "input" | "env.get" | "stdin.read" | "numbertostring" | "numbertohexstring" | "random.secure" | "system.info" | "terminal.info" | "cursor.hide" | "cursor.show" | "cls" | "clear" | "warn" | "info")
-                            || known.get(name) == Some(&FunctionReturnKind::String)
-                    }
-                    _ => false,
-                }
-            }
+            parser::Expression::Property { receiver, name } if name == "length" =>
+                printable_string_expression(receiver, parameters, locals, string_parameters, known),
             parser::Expression::Call { name, arguments } => {
                 (known.get(name) == Some(&FunctionReturnKind::Number)
                     || matches!(name.as_str(), "abs" | "round" | "floor" | "ceil" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "sqrt" | "pow" | "stringtonumber" | "hexstringtonumber" | "time.sleep"))
@@ -7249,21 +7239,14 @@ fn c_runtime_expression(
             }
         }
         parser::Expression::Property { receiver, name } if name == "length" => {
-            match &**receiver {
-                parser::Expression::String(value) => Ok(format!("((double)cs_utf8_length({value:?}))")),
-                parser::Expression::Variable(variable) if runtime_c_parameter_is_string(parameters, string_parameters, variable) => {
-                    Ok(format!("((double)cs_utf8_length(arg{}))", parameters[variable]))
-                }
-                parser::Expression::FileRead(_) => {
-                    let value = c_runtime_expression(receiver, parameters, locals, string_parameters, functions)?;
-                    Ok(format!("((double)cs_utf8_length_owned({value}))"))
-                }
-                parser::Expression::Call { name: call_name, .. } if matches!(call_name.as_str(), "input" | "env.get" | "stdin.read" | "numbertostring" | "numbertohexstring" | "random.secure" | "system.info" | "terminal.info" | "cursor.hide" | "cursor.show" | "cls" | "clear" | "warn" | "info")
-                    || functions.get(call_name).is_some_and(|function| function.runtime_kind == Some(FunctionReturnKind::String)) => {
-                    let value = c_runtime_expression(receiver, parameters, locals, string_parameters, functions)?;
-                    Ok(format!("((double)cs_utf8_length_owned({value}))"))
-                }
-                _ => Err("Runtime-native .length currently requires a string value".into()),
+            if !c_runtime_expression_is_string(receiver, parameters, string_parameters, functions) {
+                return Err("Runtime-native .length currently requires a string value".into());
+            }
+            let value = c_runtime_expression(receiver, parameters, locals, string_parameters, functions)?;
+            if c_runtime_expression_is_owned_string(receiver, parameters, string_parameters, functions) {
+                Ok(format!("((double)cs_utf8_length_owned({value}))"))
+            } else {
+                Ok(format!("((double)cs_utf8_length({value}))"))
             }
         }
         parser::Expression::UnaryMinus(value) => Ok(format!("(-{})", c_runtime_expression(value, parameters, locals, string_parameters, functions)?)),

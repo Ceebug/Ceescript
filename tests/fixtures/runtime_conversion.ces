@@ -32,6 +32,9 @@ if runtimeMode = "append" {
     file.write(runtimeDestination runtimeText overwrite);
 }
 
+runtimeSleep = stringToNumber(args.get(9));
+time.sleep(runtimeSleep);
+
 counter = stringToNumber(args.get(4));
 while counter > 0 {
     print counter;

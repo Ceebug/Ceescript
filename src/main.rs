@@ -3012,7 +3012,8 @@ fn runtime_function_body_supported(
                 && expression_returns_boolean(condition, locals, known)
                 && runtime_function_body_supported(body, parameters, locals, string_parameters, known),
         parser::Statement::Expression(expression) =>
-            expression_supported(expression, parameters, locals, string_parameters, known),
+            expression_supported(expression, parameters, locals, string_parameters, known)
+                || printable_string_expression(expression, parameters, locals, string_parameters, known),
         _ => false,
     })
 }
@@ -9571,7 +9572,8 @@ fn c_runtime_statements(
             parser::Statement::Continue => output.push_str(&format!("{pad}continue;\n")),
             parser::Statement::Expression(expression) => {
                 let value = c_runtime_expression(expression, parameters, locals, string_parameters, functions)?;
-                if c_runtime_expression_is_string(expression, parameters, locals, string_parameters, functions) {
+                if c_runtime_expression_is_string(expression, parameters, locals, string_parameters, functions)
+                    && c_runtime_expression_is_owned_string(expression, parameters, locals, string_parameters, functions) {
                     output.push_str(&format!("{pad}{{ char *discarded_result = {value}; free(discarded_result); }}\n"));
                 } else {
                     output.push_str(&format!("{pad}(void){value};\n"));

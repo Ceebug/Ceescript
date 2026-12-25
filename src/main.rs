@@ -2166,6 +2166,9 @@ fn collect_runtime_global_types(
                     ) {
                         locals.insert(format!("@string:{local}"));
                     }
+                    for local in collect_runtime_boolean_private_names(&function.body, &known_functions) {
+                        locals.insert(format!("@boolean:{local}"));
+                    }
                     for local in collect_runtime_array_private_names(
                         &function.body,
                         &function.parameters,
@@ -2313,6 +2316,9 @@ fn infer_runtime_function_kinds(functions: &mut HashMap<String, UserFunction>, s
             for local in collect_runtime_string_private_names(&function.body, &function.parameters, &function.runtime_string_parameters, &snapshot) {
                 locals.insert(format!("@string:{local}"));
             }
+            for local in collect_runtime_boolean_private_names(&function.body, &snapshot) {
+                locals.insert(format!("@boolean:{local}"));
+            }
             for local in collect_runtime_array_private_names(&function.body, &function.parameters, &function.runtime_string_parameters, &snapshot, &known_arrays) {
                 locals.insert(format!("@array:{local}"));
             }
@@ -2336,6 +2342,9 @@ fn infer_runtime_function_kinds(functions: &mut HashMap<String, UserFunction>, s
             }
             for local in collect_runtime_string_private_names(&function.body, &function.parameters, &function.runtime_string_parameters, &inferred) {
                 locals.insert(format!("@string:{local}"));
+            }
+            for local in collect_runtime_boolean_private_names(&function.body, &inferred) {
+                locals.insert(format!("@boolean:{local}"));
             }
             for local in collect_runtime_array_private_names(&function.body, &function.parameters, &function.runtime_string_parameters, &inferred, &known_arrays) {
                 locals.insert(format!("@array:{local}"));
@@ -2472,6 +2481,9 @@ fn runtime_function_rejection_reason(
     for local in collect_runtime_string_private_names(&function.body, &function.parameters, &function.runtime_string_parameters, &known) {
         locals.insert(format!("@string:{local}"));
     }
+    for local in collect_runtime_boolean_private_names(&function.body, &known) {
+        locals.insert(format!("@boolean:{local}"));
+    }
     for local in collect_runtime_array_private_names(&function.body, &function.parameters, &function.runtime_string_parameters, &known, &array_returns) {
         locals.insert(format!("@array:{local}"));
     }
@@ -2559,10 +2571,10 @@ fn runtime_function_body_supported(
     string_parameters: &[bool],
     known: &HashMap<String, FunctionReturnKind>,
 ) -> bool {
-    fn expression_returns_boolean(expression: &parser::Expression, known: &HashMap<String, FunctionReturnKind>) -> bool {
+    fn expression_returns_boolean(expression: &parser::Expression, locals: &HashSet<String>, known: &HashMap<String, FunctionReturnKind>) -> bool {
         match expression {
             parser::Expression::Boolean(_) => true,
-            parser::Expression::Variable(name) => known.get(name) == Some(&FunctionReturnKind::Boolean),
+            parser::Expression::Variable(name) => runtime_local_is_boolean(locals, name) || known.get(name) == Some(&FunctionReturnKind::Boolean),
             parser::Expression::Binary { op, .. } => matches!(op,
                 parser::BinaryOp::Equal | parser::BinaryOp::NotEqual | parser::BinaryOp::Greater
                 | parser::BinaryOp::Less | parser::BinaryOp::GreaterEqual | parser::BinaryOp::LessEqual
@@ -2809,7 +2821,7 @@ fn runtime_function_body_supported(
         parser::Statement::Return(expression) => expression_supported(expression, parameters, locals, string_parameters, known),
         parser::Statement::Print(expression) => {
             printable_string_expression(expression, parameters, locals, string_parameters, known)
-                || (expression_returns_boolean(expression, known)
+                || (expression_returns_boolean(expression, locals, known)
                     && expression_supported(expression, parameters, locals, string_parameters, known))
                 || (!contains_string_expression(expression, known)
                     && expression_supported(expression, parameters, locals, string_parameters, known))
@@ -2829,23 +2841,25 @@ fn runtime_function_body_supported(
                 } else if runtime_parameter_is_string(parameters, string_parameters, name) || runtime_local_is_string(locals, name) {
                     printable_string_expression(value, parameters, locals, string_parameters, known)
                 } else if runtime_local_is_boolean(locals, name) {
-                    expression_returns_boolean(value, known) && expression_supported(value, parameters, locals, string_parameters, known)
+                    expression_returns_boolean(value, locals, known) && expression_supported(value, parameters, locals, string_parameters, known)
                 } else {
                     !contains_string_expression(value, known)
-                        && !expression_returns_boolean(value, known)
+                        && !expression_returns_boolean(value, locals, known)
                         && expression_supported(value, parameters, locals, string_parameters, known)
                 },
         parser::Statement::PrivateAssign { name, value } =>
             locals.contains(name) && if runtime_local_is_string(locals, name) {
                 printable_string_expression(value, parameters, locals, string_parameters, known)
+            } else if runtime_local_is_boolean(locals, name) {
+                expression_returns_boolean(value, locals, known) && expression_supported(value, parameters, locals, string_parameters, known)
             } else {
                 !contains_string_expression(value, known)
-                    && !expression_returns_boolean(value, known)
+                    && !expression_returns_boolean(value, locals, known)
                     && expression_supported(value, parameters, locals, string_parameters, known)
             },
         parser::Statement::Increment { name, .. } =>
             (parameters.contains(name) && !runtime_parameter_is_string(parameters, string_parameters, name))
-                || (locals.contains(name) && !runtime_local_is_string(locals, name)),
+                || (locals.contains(name) && !runtime_local_is_string(locals, name) && !runtime_local_is_boolean(locals, name)),
         parser::Statement::CompoundAssign { name, op, value } =>
             (parameters.contains(name) || locals.contains(name))
                 && if runtime_parameter_is_string(parameters, string_parameters, name) || runtime_local_is_string(locals, name) {
@@ -9548,6 +9562,9 @@ fn first_unsupported_runtime_statement_shape(
         known_functions,
     ) {
         locals.insert(format!("@string:{local}"));
+    }
+    for local in collect_runtime_boolean_private_names(&function.body, known_functions) {
+        locals.insert(format!("@boolean:{local}"));
     }
     for local in collect_runtime_array_private_names(
         &function.body,

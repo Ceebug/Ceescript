@@ -9239,7 +9239,7 @@ fn compile_runtime_support(object: &Path, program: &parser::Program) -> Result<(
     let runtime_object = object.with_extension("csc-runtime.o");
     let mut runtime_source = include_str!("runtime.c").to_owned();
     runtime_source.push_str(&generate_runtime_function_source(program)?);
-    fs::write(&source_path, runtime_source)
+    fs::write(&source_path, &runtime_source)
         .map_err(|e| format!("Could not write native runtime support source: {e}"))?;
     let compiler = "clang";
     let result = Command::new(compiler)

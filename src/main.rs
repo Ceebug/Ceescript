@@ -1883,7 +1883,7 @@ fn runtime_function_body_supported(
     fn contains_string_expression(expression: &parser::Expression, known: &HashMap<String, FunctionReturnKind>) -> bool {
         match expression {
             parser::Expression::String(_) | parser::Expression::FileRead(_) | parser::Expression::Array(_) | parser::Expression::Index(_, _) => true,
-            parser::Expression::Call { name, .. } => matches!(name.as_str(), "input" | "env.get" | "stdin.read" | "numbertostring" | "numbertohexstring" | "random.secure" | "system.info" | "terminal.info" | "cursor.hide" | "cursor.show" | "cls" | "clear" | "warn" | "info" | "file.list" | "getkey")
+            parser::Expression::Call { name, .. } => matches!(name.as_str(), "input" | "env.get" | "stdin.read" | "numbertostring" | "numbertohexstring" | "random.secure" | "system.info" | "terminal.info" | "cursor.hide" | "cursor.show" | "cls" | "clear" | "warn" | "info" | "file.list" | "getkey" | "file.watch" | "serial.read" | "serial.write" | "bluetooth.scan" | "bluetooth.pair" | "signal.wait")
                 || known.get(name) == Some(&FunctionReturnKind::String),
             parser::Expression::Binary { left, right, .. } => contains_string_expression(left, known) || contains_string_expression(right, known),
             parser::Expression::MethodCall { name, .. } if matches!(name.as_str(), "slice" | "tolowercase" | "touppercase") => true,

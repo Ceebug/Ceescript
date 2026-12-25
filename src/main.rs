@@ -1359,7 +1359,7 @@ fn runtime_expression_is_string_for_function(
         parser::Expression::MethodCall { name, .. } =>
             matches!(name.as_str(), "slice" | "tolowercase" | "touppercase" | "pop" | "shift" | "splice"),
         parser::Expression::Call { name, .. } =>
-            matches!(name.as_str(), "input" | "env.get" | "stdin.read" | "numbertostring" | "numbertohexstring" | "random.secure" | "system.info" | "terminal.info" | "cursor.hide" | "cursor.show" | "cls" | "clear" | "warn" | "info" | "listInput" | "file.list" | "getkey" | "file.watch" | "serial.read" | "serial.write" | "bluetooth.scan" | "bluetooth.pair" | "signal.wait" | "env.set" | "env.remove")
+            matches!(name.as_str(), "input" | "env.get" | "stdin.read" | "numbertostring" | "numbertohexstring" | "random.secure" | "system.info" | "terminal.info" | "cursor.hide" | "cursor.show" | "cls" | "clear" | "warn" | "info" | "listInput" | "file.list" | "getkey" | "file.watch" | "serial.read" | "serial.write" | "bluetooth.scan" | "bluetooth.pair" | "signal.wait" | "net.receive" | "net.udp.receive" | "env.set" | "env.remove")
                 || known.get(name) == Some(&FunctionReturnKind::String),
         _ => false,
     }
@@ -1719,7 +1719,7 @@ fn infer_callsite_parameter_types(
                     FunctionReturnKind::Boolean => None,
                 })
                 .or_else(|| matches!(name.as_str(),
-                    "abs" | "round" | "floor" | "ceil" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "sqrt" | "pow" | "stringtonumber" | "hexstringtonumber" | "time.sleep" | "process.start" | "process.wait" | "process.kill"
+                    "abs" | "round" | "floor" | "ceil" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "sqrt" | "pow" | "stringtonumber" | "hexstringtonumber" | "time.sleep" | "process.start" | "process.wait" | "process.kill" | "net.tcp.connect" | "net.udp.open" | "net.send" | "net.close" | "net.udp.send"
                 ).then_some(false))
                 .or_else(|| matches!(name.as_str(),
                     "input" | "numbertohexstring" | "numbertostring" | "rpls" | "replacescreen" | "rplacescreen"
@@ -2421,8 +2421,8 @@ fn infer_function_return_kind(
             parser::Expression::MethodCall { name, .. } if matches!(name.as_str(), "contains" | "includes") => Some(FunctionReturnKind::Boolean),
             parser::Expression::MethodCall { name, .. } if matches!(name.as_str(), "length" | "indexof" | "append" | "prepend" | "push" | "unshift") => Some(FunctionReturnKind::Number),
             parser::Expression::Call { name, .. } if name == "file.isdir" => Some(FunctionReturnKind::Boolean),
-            parser::Expression::Call { name, .. } if matches!(name.as_str(), "input" | "env.get" | "stdin.read" | "numbertostring" | "numbertohexstring" | "random.secure" | "system.info" | "terminal.info" | "cursor.hide" | "cursor.show" | "cls" | "clear" | "warn" | "info" | "listInput" | "file.list" | "getkey" | "file.watch" | "serial.read" | "serial.write" | "bluetooth.scan" | "bluetooth.pair" | "signal.wait" | "env.set" | "env.remove") => Some(FunctionReturnKind::String),
-            parser::Expression::Call { name, .. } if matches!(name.as_str(), "stringtonumber" | "hexstringtonumber" | "time.sleep" | "process.start" | "process.wait" | "process.kill") => Some(FunctionReturnKind::Number),
+            parser::Expression::Call { name, .. } if matches!(name.as_str(), "net.receive" | "net.udp.receive" | "input" | "env.get" | "stdin.read" | "numbertostring" | "numbertohexstring" | "random.secure" | "system.info" | "terminal.info" | "cursor.hide" | "cursor.show" | "cls" | "clear" | "warn" | "info" | "listInput" | "file.list" | "getkey" | "file.watch" | "serial.read" | "serial.write" | "bluetooth.scan" | "bluetooth.pair" | "signal.wait" | "env.set" | "env.remove" | "net.receive" | "net.udp.receive") => Some(FunctionReturnKind::String),
+            parser::Expression::Call { name, .. } if matches!(name.as_str(), "stringtonumber" | "hexstringtonumber" | "time.sleep" | "process.start" | "process.wait" | "process.kill" | "net.tcp.connect" | "net.udp.open" | "net.send" | "net.close" | "net.udp.send" | "net.tcp.connect" | "net.udp.open" | "net.send" | "net.close" | "net.udp.send") => Some(FunctionReturnKind::Number),
             parser::Expression::Call { name, .. } => known.get(name).copied().or_else(|| {
                 matches!(name.as_str(), "abs" | "round" | "floor" | "ceil" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "sqrt" | "pow")
                     .then_some(FunctionReturnKind::Number)
@@ -2510,7 +2510,7 @@ fn runtime_function_body_supported(
                 printable_string_expression(receiver, parameters, locals, string_parameters, known),
             parser::Expression::Call { name, arguments } => {
                 (known.get(name) == Some(&FunctionReturnKind::Number)
-                    || matches!(name.as_str(), "abs" | "round" | "floor" | "ceil" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "sqrt" | "pow" | "stringtonumber" | "hexstringtonumber" | "time.sleep" | "process.start" | "process.wait" | "process.kill"))
+                    || matches!(name.as_str(), "abs" | "round" | "floor" | "ceil" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "sqrt" | "pow" | "stringtonumber" | "hexstringtonumber" | "time.sleep" | "process.start" | "process.wait" | "process.kill" | "net.tcp.connect" | "net.udp.open" | "net.send" | "net.close" | "net.udp.send"))
                     && arguments.iter().all(|argument| numeric_expression_supported(argument, parameters, locals, string_parameters, known))
             }
             _ => false,
@@ -2671,7 +2671,7 @@ fn runtime_function_body_supported(
             parser::Expression::Call { name, arguments } if name == "numbertostring" || name == "numbertohexstring" || name == "random.secure" =>
                 arguments.len() == 1 && numeric_expression_supported(&arguments[0], parameters, locals, string_parameters, known),
             parser::Expression::Call { name, arguments } => {
-                (known.get(name).is_some_and(|kind| *kind != FunctionReturnKind::String) || (!known.contains_key(name) && matches!(name.as_str(), "abs" | "round" | "floor" | "ceil" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "sqrt" | "pow" | "stringtonumber" | "hexstringtonumber" | "time.sleep" | "process.start" | "process.wait" | "process.kill")))
+                (known.get(name).is_some_and(|kind| *kind != FunctionReturnKind::String) || (!known.contains_key(name) && matches!(name.as_str(), "abs" | "round" | "floor" | "ceil" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "sqrt" | "pow" | "stringtonumber" | "hexstringtonumber" | "time.sleep" | "process.start" | "process.wait" | "process.kill" | "net.tcp.connect" | "net.udp.open" | "net.send" | "net.close" | "net.udp.send")))
                     && arguments.iter().all(|argument| !contains_string_expression(argument, known) && expression_supported(argument, parameters, locals, string_parameters, known))
             }
             _ => false,
@@ -8915,6 +8915,55 @@ fn c_runtime_expression(
                 expression => Ok(format!("cs_file_is_dir_owned_path({})", c_runtime_expression(expression, parameters, locals, string_parameters, functions)?)),
             }
         }
+        parser::Expression::Call { name, arguments } if name == "net.tcp.connect" => {
+            if arguments.len() != 2 { return Err("net.tcp.connect expects a host and port".into()); }
+            let (host, owned) = c_runtime_string_coercion(&arguments[0], parameters, locals, string_parameters, functions)?;
+            if !c_runtime_expression_is_string(&arguments[0], parameters, locals, string_parameters, functions) {
+                return Err("net.tcp.connect host must be a string".into());
+            }
+            let port = c_runtime_expression(&arguments[1], parameters, locals, string_parameters, functions)?;
+            if owned { Ok(format!("((double)cs_tcp_connect_owned_host({host}, {port}))")) }
+            else { Ok(format!("((double)cs_tcp_connect_owned_host(cs_duplicate_text({host}), {port}))")) }
+        }
+        parser::Expression::Call { name, arguments } if name == "net.udp.open" => {
+            if arguments.len() != 1 { return Err("net.udp.open expects one local port".into()); }
+            let port = c_runtime_expression(&arguments[0], parameters, locals, string_parameters, functions)?;
+            Ok(format!("((double)cs_udp_open_dynamic({port}))"))
+        }
+        parser::Expression::Call { name, arguments } if name == "net.send" => {
+            if arguments.len() != 2 { return Err("net.send expects a handle and text".into()); }
+            let handle = c_runtime_expression(&arguments[0], parameters, locals, string_parameters, functions)?;
+            let (text_value, owned) = c_runtime_string_coercion(&arguments[1], parameters, locals, string_parameters, functions)?;
+            if owned { Ok(format!("((double)cs_tcp_send_owned_text((intptr_t)({handle}), {text_value}))")) }
+            else { Ok(format!("((double)cs_tcp_send_owned_text((intptr_t)({handle}), cs_duplicate_text({text_value})))")) }
+        }
+        parser::Expression::Call { name, arguments } if name == "net.receive" => {
+            if arguments.len() != 2 { return Err("net.receive expects a handle and maximum byte count".into()); }
+            let handle = c_runtime_expression(&arguments[0], parameters, locals, string_parameters, functions)?;
+            let maximum = c_runtime_expression(&arguments[1], parameters, locals, string_parameters, functions)?;
+            Ok(format!("cs_tcp_receive_dynamic((intptr_t)({handle}), {maximum})"))
+        }
+        parser::Expression::Call { name, arguments } if name == "net.close" => {
+            if arguments.len() != 1 { return Err("net.close expects exactly one handle".into()); }
+            let handle = c_runtime_expression(&arguments[0], parameters, locals, string_parameters, functions)?;
+            Ok(format!("((double)cs_tcp_close((intptr_t)({handle})))"))
+        }
+        parser::Expression::Call { name, arguments } if name == "net.udp.send" => {
+            if arguments.len() != 4 { return Err("net.udp.send expects a handle, text, host and port".into()); }
+            let handle = c_runtime_expression(&arguments[0], parameters, locals, string_parameters, functions)?;
+            let (text_value, text_owned) = c_runtime_string_coercion(&arguments[1], parameters, locals, string_parameters, functions)?;
+            let (host_value, host_owned) = c_runtime_string_coercion(&arguments[2], parameters, locals, string_parameters, functions)?;
+            let port = c_runtime_expression(&arguments[3], parameters, locals, string_parameters, functions)?;
+            let text_value = if text_owned { text_value } else { format!("cs_duplicate_text({text_value})") };
+            let host_value = if host_owned { host_value } else { format!("cs_duplicate_text({host_value})") };
+            Ok(format!("((double)cs_udp_send_owned_text_host((intptr_t)({handle}), {text_value}, {host_value}, {port}))"))
+        }
+        parser::Expression::Call { name, arguments } if name == "net.udp.receive" => {
+            if arguments.len() != 2 { return Err("net.udp.receive expects a handle and maximum byte count".into()); }
+            let handle = c_runtime_expression(&arguments[0], parameters, locals, string_parameters, functions)?;
+            let maximum = c_runtime_expression(&arguments[1], parameters, locals, string_parameters, functions)?;
+            Ok(format!("cs_udp_receive_dynamic((intptr_t)({handle}), {maximum})"))
+        }
         parser::Expression::Call { name, arguments } => {
             let args = arguments.iter()
                 .map(|argument| match argument {
@@ -8949,7 +8998,7 @@ fn c_runtime_expression(
                         parser::Expression::Property { .. } => true,
                         parser::Expression::MethodCall { name, .. } if matches!(name.as_str(), "length" | "indexof") => true,
                         parser::Expression::Call { name, .. } => functions.get(name).is_some_and(|called| called.runtime_kind == Some(FunctionReturnKind::Number))
-                            || matches!(name.as_str(), "abs" | "round" | "floor" | "ceil" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "sqrt" | "pow" | "stringtonumber" | "hexstringtonumber" | "time.sleep" | "process.start" | "process.wait" | "process.kill"),
+                            || matches!(name.as_str(), "abs" | "round" | "floor" | "ceil" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "sqrt" | "pow" | "stringtonumber" | "hexstringtonumber" | "time.sleep" | "process.start" | "process.wait" | "process.kill" | "net.tcp.connect" | "net.udp.open" | "net.send" | "net.close" | "net.udp.send"),
                         _ => false,
                     }
                 }

@@ -1208,6 +1208,20 @@ fn collect_runtime_private_names(statements: &[parser::Statement]) -> HashSet<St
     names
 }
 
+fn runtime_parameter_is_string(parameters: &[String], parameter_types: &[bool], name: &str) -> bool {
+    parameters.iter().position(|parameter| parameter == name)
+        .and_then(|index| parameter_types.get(index))
+        .copied()
+        .unwrap_or(false)
+}
+
+fn runtime_c_parameter_is_string(parameters: &HashMap<String, usize>, parameter_types: &[bool], name: &str) -> bool {
+    parameters.get(name)
+        .and_then(|index| parameter_types.get(*index))
+        .copied()
+        .unwrap_or(false)
+}
+
 fn infer_runtime_string_parameters(
     function: &UserFunction,
     callsite_types: Option<&Vec<Option<bool>>>,
@@ -1588,7 +1602,7 @@ fn infer_runtime_function_kinds(functions: &mut HashMap<String, UserFunction>, s
         for (name, function) in functions.iter() {
             if inferred.contains_key(name) { continue; }
             let locals = collect_runtime_private_names(&function.body);
-            if let Some(kind) = infer_function_return_kind(&function.body, &function.parameters, &locals, function.runtime_string_parameters, &snapshot) {
+            if let Some(kind) = infer_function_return_kind(&function.body, &function.parameters, &locals, &&function.runtime_string_parameters, &snapshot) {
                 inferred.insert(name.clone(), kind);
                 changed = true;
             }
@@ -1601,7 +1615,7 @@ fn infer_runtime_function_kinds(functions: &mut HashMap<String, UserFunction>, s
         for (name, function) in functions.iter() {
             let locals = collect_runtime_private_names(&function.body);
             let shadows_parameter = locals.iter().any(|local| function.parameters.contains(local));
-            if inferred.contains_key(name) && (!function.runtime_parameters_known || shadows_parameter || !runtime_function_body_supported(&function.body, &function.parameters, &locals, function.runtime_string_parameters, &inferred)) {
+            if inferred.contains_key(name) && (!function.runtime_parameters_known || shadows_parameter || !runtime_function_body_supported(&function.body, &function.parameters, &locals, &&function.runtime_string_parameters, &inferred)) {
                 rejected.push(name.clone());
             }
         }
@@ -1711,7 +1725,7 @@ fn runtime_function_body_supported(
     fn numeric_expression_supported(expression: &parser::Expression, parameters: &[String], locals: &HashSet<String>, string_parameters: &[bool], known: &HashMap<String, FunctionReturnKind>) -> bool {
         match expression {
             parser::Expression::Number(_) => true,
-            parser::Expression::Variable(name) => locals.contains(name) || (!string_parameters && parameters.contains(name)),
+            parser::Expression::Variable(name) => locals.contains(name) || (!runtime_parameter_is_string(parameters, string_parameters, name)),
             parser::Expression::UnaryMinus(value) => numeric_expression_supported(value, parameters, locals, string_parameters, known),
             parser::Expression::Binary { left, op, right } if matches!(op,
                 parser::BinaryOp::Add | parser::BinaryOp::Subtract | parser::BinaryOp::Multiply
@@ -1726,7 +1740,7 @@ fn runtime_function_body_supported(
             parser::Expression::Property { receiver, name } if name == "length" => {
                 match &**receiver {
                     parser::Expression::String(_) => true,
-                    parser::Expression::Variable(variable) => string_parameters && parameters.contains(variable),
+                    parser::Expression::Variable(variable) => runtime_parameter_is_string(parameters, string_parameters, variable),
                     parser::Expression::FileRead(_) => true,
                     parser::Expression::Call { name, .. } => {
                         matches!(name.as_str(), "input" | "env.get" | "stdin.read" | "numbertostring" | "numbertohexstring" | "random.secure" | "system.info" | "terminal.info" | "cursor.hide" | "cursor.show" | "cls" | "clear" | "warn" | "info")
@@ -1748,7 +1762,7 @@ fn runtime_function_body_supported(
         match expression {
             parser::Expression::String(value) => value.is_ascii() && !value.chars().any(|character| character.is_ascii_control()),
             parser::Expression::FileRead(path) => printable_string_expression(path, parameters, locals, string_parameters, known),
-            parser::Expression::Variable(name) => string_parameters && parameters.contains(name),
+            parser::Expression::Variable(name) => runtime_parameter_is_string(parameters, string_parameters, name),
             parser::Expression::Binary { left, op: parser::BinaryOp::Add, right } =>
                 printable_string_expression(left, parameters, locals, string_parameters, known)
                     && printable_string_expression(right, parameters, locals, string_parameters, known),
@@ -1790,8 +1804,7 @@ fn runtime_function_body_supported(
             }
             parser::Expression::UnaryMinus(value) => expression_supported(value, parameters, locals, string_parameters, known),
             parser::Expression::Binary { left, op, right } => {
-                let string_comparison = string_parameters
-                    && matches!(op, parser::BinaryOp::Equal | parser::BinaryOp::NotEqual | parser::BinaryOp::Greater | parser::BinaryOp::Less | parser::BinaryOp::GreaterEqual | parser::BinaryOp::LessEqual)
+                let string_comparison = matches!(op, parser::BinaryOp::Equal | parser::BinaryOp::NotEqual | parser::BinaryOp::Greater | parser::BinaryOp::Less | parser::BinaryOp::GreaterEqual | parser::BinaryOp::LessEqual)
                     && printable_string_expression(left, parameters, locals, string_parameters, known)
                     && printable_string_expression(right, parameters, locals, string_parameters, known);
                 let string_addition = *op == parser::BinaryOp::Add
@@ -7027,7 +7040,7 @@ fn c_runtime_expression_is_string(
 ) -> bool {
     match expression {
         parser::Expression::String(_) | parser::Expression::FileRead(_) => true,
-        parser::Expression::Variable(name) => string_parameters && parameters.contains_key(name),
+        parser::Expression::Variable(name) => runtime_c_parameter_is_string(parameters, string_parameters, name),
         parser::Expression::Binary { left, op: parser::BinaryOp::Add, right } =>
             c_runtime_expression_is_string(left, parameters, string_parameters, functions)
                 && c_runtime_expression_is_string(right, parameters, string_parameters, functions),
@@ -7050,7 +7063,7 @@ fn c_runtime_expression_is_owned_string(
     functions: &HashMap<String, UserFunction>,
 ) -> bool {
     c_runtime_expression_is_string(expression, parameters, string_parameters, functions)
-        && !matches!(expression, parser::Expression::Variable(name) if string_parameters && parameters.contains_key(name))
+        && !matches!(expression, parser::Expression::Variable(name) if runtime_c_parameter_is_string(parameters, string_parameters, name))
 }
 
 fn c_runtime_expression(
@@ -7064,7 +7077,7 @@ fn c_runtime_expression(
         parser::Expression::Number(value) if value.is_finite() => Ok(format!("{value:?}")),
         parser::Expression::FileRead(path) => match &**path {
             parser::Expression::String(value) => Ok(format!("cs_file_read_text({value:?})")),
-            parser::Expression::Variable(name) if string_parameters && parameters.contains_key(name) => {
+            parser::Expression::Variable(name) if runtime_c_parameter_is_string(parameters, string_parameters, name) => {
                 Ok(format!("cs_file_read_text(arg{})", parameters[name]))
             }
             _ => {
@@ -7122,7 +7135,7 @@ fn c_runtime_expression(
         parser::Expression::Property { receiver, name } if name == "length" => {
             match &**receiver {
                 parser::Expression::String(value) => Ok(format!("((double)cs_utf8_length({value:?}))")),
-                parser::Expression::Variable(variable) if string_parameters && parameters.contains_key(variable) => {
+                parser::Expression::Variable(variable) if runtime_c_parameter_is_string(parameters, string_parameters, variable) => {
                     Ok(format!("((double)cs_utf8_length(arg{}))", parameters[variable]))
                 }
                 parser::Expression::FileRead(_) => {
@@ -7208,7 +7221,7 @@ fn c_runtime_expression(
             let owned_function = if name == "stringtonumber" { "cs_string_to_number_owned" } else { "cs_hex_to_number_owned" };
             match argument {
                 parser::Expression::String(value) => Ok(format!("{function}({value:?})")),
-                parser::Expression::Variable(variable) if string_parameters && parameters.contains_key(variable) => {
+                parser::Expression::Variable(variable) if runtime_c_parameter_is_string(parameters, string_parameters, variable) => {
                     Ok(format!("{function}(arg{})", parameters[variable]))
                 }
                 expression => Ok(format!("{owned_function}({})", c_runtime_expression(expression, parameters, locals, string_parameters, functions)?)),
@@ -7220,7 +7233,7 @@ fn c_runtime_expression(
             let argument = &arguments[0];
             match argument {
                 parser::Expression::String(value) => Ok(format!("cs_native_call({operation}, {value:?}, \"\", \"\")")),
-                parser::Expression::Variable(variable) if string_parameters && parameters.contains_key(variable) => {
+                parser::Expression::Variable(variable) if runtime_c_parameter_is_string(parameters, string_parameters, variable) => {
                     Ok(format!("cs_native_call({operation}, arg{}, \"\", \"\")", parameters[variable]))
                 }
                 expression => Ok(format!("cs_native_message_owned({operation}, {})", c_runtime_expression(expression, parameters, locals, string_parameters, functions)?)),
@@ -7252,7 +7265,7 @@ fn c_runtime_expression(
             let argument = &arguments[0];
             let (value, owned) = match argument {
                 parser::Expression::String(value) => (format!("{value:?}"), false),
-                parser::Expression::Variable(variable) if string_parameters && parameters.contains_key(variable) => (format!("arg{}", parameters[variable]), false),
+                parser::Expression::Variable(variable) if runtime_c_parameter_is_string(parameters, string_parameters, variable) => (format!("arg{}", parameters[variable]), false),
                 expression => (c_runtime_expression(expression, parameters, locals, string_parameters, functions)?, true),
             };
             let helper = match (name.as_str(), owned) {
@@ -7272,7 +7285,7 @@ fn c_runtime_expression(
             if arguments.len() != 1 { return Err("file.isDir expects exactly one path".into()); }
             match &arguments[0] {
                 parser::Expression::String(value) => Ok(format!("cs_file_is_dir({value:?})")),
-                parser::Expression::Variable(variable) if string_parameters && parameters.contains_key(variable) => {
+                parser::Expression::Variable(variable) if runtime_c_parameter_is_string(parameters, string_parameters, variable) => {
                     Ok(format!("cs_file_is_dir(arg{})", parameters[variable]))
                 }
                 expression => Ok(format!("cs_file_is_dir_owned_path({})", c_runtime_expression(expression, parameters, locals, string_parameters, functions)?)),
@@ -7298,7 +7311,7 @@ fn c_runtime_expression(
                 ) -> bool {
                     match expression {
                         parser::Expression::String(_) | parser::Expression::FileRead(_) => true,
-                        parser::Expression::Variable(variable) => string_parameters && parameters.contains_key(variable),
+                        parser::Expression::Variable(variable) => runtime_c_parameter_is_string(parameters, string_parameters, variable),
                         parser::Expression::Call { name, .. } => matches!(name.as_str(), "input" | "env.get" | "stdin.read" | "numbertostring" | "numbertohexstring" | "system.info" | "terminal.info" | "cursor.hide" | "cursor.show" | "cls" | "clear" | "warn" | "info")
                             || functions.get(name).is_some_and(|called| called.runtime_kind == Some(FunctionReturnKind::String)),
                         _ => false,
@@ -7314,7 +7327,7 @@ fn c_runtime_expression(
                     match expression {
                         parser::Expression::Number(_) => true,
                         parser::Expression::Variable(variable) => locals.contains_key(variable)
-                            || (!string_parameters && parameters.contains_key(variable)),
+                            || (!runtime_c_parameter_is_string(parameters, string_parameters, variable)),
                         parser::Expression::UnaryMinus(value) => argument_is_number(value, parameters, locals, string_parameters, functions),
                         parser::Expression::Binary { left, op, right } if matches!(op,
                             parser::BinaryOp::Add | parser::BinaryOp::Subtract | parser::BinaryOp::Multiply
@@ -7401,8 +7414,8 @@ fn c_runtime_statements(
             parser::Statement::FileWrite { path, contents, mode } => {
                 let path_value = c_runtime_expression(path, parameters, locals, string_parameters, functions)?;
                 let contents_value = c_runtime_expression(contents, parameters, locals, string_parameters, functions)?;
-                let path_free = !matches!(path, parser::Expression::Variable(name) if string_parameters && parameters.contains_key(name));
-                let contents_free = !matches!(contents, parser::Expression::Variable(name) if string_parameters && parameters.contains_key(name));
+                let path_free = !matches!(path, parser::Expression::Variable(name) if runtime_c_parameter_is_string(parameters, string_parameters, name));
+                let contents_free = !matches!(contents, parser::Expression::Variable(name) if runtime_c_parameter_is_string(parameters, string_parameters, name));
                 let mode = if *mode == parser::WriteMode::Append { "ab" } else { "wb" };
                 output.push_str(&format!(
                     "{pad}{{ const char *runtime_path = {path_value}; const char *runtime_contents = {contents_value}; if (runtime_path == NULL || runtime_contents == NULL) {{ (void)cs_stderr_write(\"Ceescript runtime error: file.write received a null value\\n\"); }} else {{ FILE *runtime_file = fopen(runtime_path, \"{mode}\"); if (runtime_file == NULL) {{ (void)cs_stderr_write(\"Ceescript runtime error: file.write failed\\n\"); }} else {{ size_t runtime_length = strlen(runtime_contents); if (fwrite(runtime_contents, 1, runtime_length, runtime_file) != runtime_length) (void)cs_stderr_write(\"Ceescript runtime error: file.write failed\\n\"); if (fclose(runtime_file) != 0) (void)cs_stderr_write(\"Ceescript runtime error: file.write failed\\n\"); }} }} {} {} }}\\n",
@@ -7412,7 +7425,7 @@ fn c_runtime_statements(
             }
             parser::Statement::FileCreate(path) => {
                 let path_value = c_runtime_expression(path, parameters, locals, string_parameters, functions)?;
-                let path_free = !matches!(path, parser::Expression::Variable(name) if string_parameters && parameters.contains_key(name));
+                let path_free = !matches!(path, parser::Expression::Variable(name) if runtime_c_parameter_is_string(parameters, string_parameters, name));
                 output.push_str(&format!(
                     "{pad}{{ const char *runtime_path = {path_value}; FILE *runtime_file = runtime_path == NULL ? NULL : fopen(runtime_path, \"ab\"); if (runtime_file == NULL) (void)cs_stderr_write(\"Ceescript runtime error: file.create failed\\n\"); else if (fclose(runtime_file) != 0) (void)cs_stderr_write(\"Ceescript runtime error: file.create failed\\n\"); {} }}\\n",
                     if path_free { "free((void *)runtime_path);" } else { "" },
@@ -7420,7 +7433,7 @@ fn c_runtime_statements(
             }
             parser::Statement::FileDelete(path) => {
                 let path_value = c_runtime_expression(path, parameters, locals, string_parameters, functions)?;
-                let path_free = !matches!(path, parser::Expression::Variable(name) if string_parameters && parameters.contains_key(name));
+                let path_free = !matches!(path, parser::Expression::Variable(name) if runtime_c_parameter_is_string(parameters, string_parameters, name));
                 output.push_str(&format!(
                     "{pad}{{ const char *runtime_path = {path_value}; if (runtime_path == NULL || remove(runtime_path) != 0) (void)cs_stderr_write(\"Ceescript runtime error: file.delete failed\\n\"); {} }}\\n",
                     if path_free { "free((void *)runtime_path);" } else { "" },
@@ -7429,8 +7442,8 @@ fn c_runtime_statements(
             parser::Statement::FileRename { source, destination } => {
                 let source_value = c_runtime_expression(source, parameters, locals, string_parameters, functions)?;
                 let destination_value = c_runtime_expression(destination, parameters, locals, string_parameters, functions)?;
-                let source_free = !matches!(source, parser::Expression::Variable(name) if string_parameters && parameters.contains_key(name));
-                let destination_free = !matches!(destination, parser::Expression::Variable(name) if string_parameters && parameters.contains_key(name));
+                let source_free = !matches!(source, parser::Expression::Variable(name) if runtime_c_parameter_is_string(parameters, string_parameters, name));
+                let destination_free = !matches!(destination, parser::Expression::Variable(name) if runtime_c_parameter_is_string(parameters, string_parameters, name));
                 output.push_str(&format!(
                     "{pad}{{ const char *runtime_source = {source_value}; const char *runtime_destination = {destination_value}; if (runtime_source == NULL || runtime_destination == NULL || rename(runtime_source, runtime_destination) != 0) (void)cs_stderr_write(\"Ceescript runtime error: file.rename failed\\n\"); {} {} }}\\n",
                     if source_free { "free((void *)runtime_source);" } else { "" },
@@ -7530,7 +7543,7 @@ fn generate_runtime_function_source(program: &parser::Program) -> Result<String,
             FunctionReturnKind::String => "char *",
         };
         let parameters = (0..function.parameters.len())
-            .map(|index| if function.runtime_string_parameters { format!("const char *arg{index}") } else { format!("double arg{index}") })
+            .map(|index| if function.runtime_string_parameters.get(index).copied().unwrap_or(false) { format!("const char *arg{index}") } else { format!("double arg{index}") })
             .collect::<Vec<_>>()
             .join(", ");
         source.push_str(&format!("{return_type} {}({});\n", runtime_function_symbol(name), if parameters.is_empty() { "void" } else { parameters.as_str() }));
@@ -7551,7 +7564,7 @@ fn generate_runtime_function_source(program: &parser::Program) -> Result<String,
             .map(|(index, local)| (local.clone(), format!("local{index}")))
             .collect::<HashMap<_, _>>();
         let parameter_list = (0..function.parameters.len())
-            .map(|index| if function.runtime_string_parameters { format!("const char *arg{index}") } else { format!("double arg{index}") })
+            .map(|index| if function.runtime_string_parameters.get(index).copied().unwrap_or(false) { format!("const char *arg{index}") } else { format!("double arg{index}") })
             .collect::<Vec<_>>()
             .join(", ");
         let initial = match function.runtime_kind.unwrap() { FunctionReturnKind::Boolean => "0", FunctionReturnKind::Number => "0.0", FunctionReturnKind::String => "NULL" };
@@ -7564,7 +7577,7 @@ fn generate_runtime_function_source(program: &parser::Program) -> Result<String,
             &function.body,
             &parameters,
             &locals,
-            function.runtime_string_parameters,
+            &function.runtime_string_parameters,
             &functions,
             function.runtime_kind == Some(FunctionReturnKind::String),
             1,

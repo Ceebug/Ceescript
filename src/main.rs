@@ -1055,6 +1055,7 @@ enum CompiledAction {
         host: String,
         port: u32,
     },
+    UdpSendRuntime { variable: String, contents: StringOperand, host: RuntimeStringSource, port: RuntimeNumberSource },
 }
 
 fn collect_functions(
@@ -2839,33 +2840,28 @@ fn execute_statements(
                             Value::RuntimeString(source) => StringOperand::Runtime(source),
                             _ => return Err("net.udp.send data must be a string".into()),
                         };
-                        let host = match evaluate(
-                            &arguments[2],
-                            variables,
-                            constants,
-                            functions,
-                            file_actions,
-                            in_function,
-                            return_value,
-                        )? {
-                            Value::String(host) if !host.is_empty() => host,
-                            Value::String(_) => {
-                                return Err("net.udp.send host cannot be empty".into());
-                            }
+                        let host = match evaluate(&arguments[2], variables, constants, functions, file_actions, in_function, return_value)? {
+                            Value::String(host) if !host.is_empty() => RuntimeStringSource::Literal(host),
+                            Value::String(_) => return Err("net.udp.send host cannot be empty".into()),
+                            Value::RuntimeString(host) => host,
                             _ => return Err("net.udp.send host must be a string".into()),
                         };
                         let port = match evaluate(&arguments[3], variables, constants, functions, file_actions, in_function, return_value)? {
-                        Value::Number(value)
-                            if value.is_finite() && value.fract() == 0.0 && value >= 1.0 && value <= 65535.0 => value as u32,
-                        Value::Number(_) => return Err("net.udp.send destination port must be a whole number from 1 to 65535".into()),
-                        _ => return Err("net.udp.send destination port must be a number".into()),
-                    };
-                        file_actions.push(CompiledAction::UdpSend {
-                            variable,
-                            contents,
-                            host,
-                            port,
-                        });
+                            Value::Number(value) if value.is_finite() && value.fract() == 0.0 && value >= 1.0 && value <= 65535.0 => Some(value as u32),
+                            Value::Number(_) => return Err("net.udp.send destination port must be a whole number from 1 to 65535".into()),
+                            Value::RuntimeNumber(port) => Some(port),
+                            _ => return Err("net.udp.send destination port must be a number".into()),
+                        };
+                        match (host, port) {
+                            (RuntimeStringSource::Literal(host), Some(port)) if port <= 65535 => {
+                                let port = port as u32;
+                                file_actions.push(CompiledAction::UdpSend { variable, contents, host, port });
+                            }
+                            (host, Some(port)) => {
+                                file_actions.push(CompiledAction::UdpSendRuntime { variable, contents, host, port: match port { RuntimeNumberSource::Constant(value) => RuntimeNumberSource::Constant(value), other => other } });
+                            }
+                            _ => return Err("net.udp.send destination port is invalid".into()),
+                        }
                     }
                     parser::Expression::Call { name, arguments }
                         if name == "net.send" || name == "net.close" =>

@@ -77,7 +77,8 @@ print staticArray.length;
 
 runtimeArray = [args.get(14), runtimeText, 42, true, null];
 print runtimeArray.length;
-listChoice = listInput(runtimeArray);
+choiceArray = [args.get(47), args.get(48)];
+listChoice = listInput(choiceArray);
 print runtimeArray.includes(42);
 print runtimeArray.indexof(true);
 slicedArray = runtimeArray.slice(1, 3);

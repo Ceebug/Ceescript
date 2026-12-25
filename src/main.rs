@@ -2050,7 +2050,7 @@ fn evaluate(
 
             let mut saved_private_slots = Vec::new();
             for (key, value) in &previous_private_variables {
-                if matches!(value, Value::RuntimeString(_) | Value::RuntimeArray(_) | Value::RuntimeNumber(_) | Value::RuntimeBoolean(_)) {
+                if matches!(value, Value::RuntimeString(_) | Value::Array(_) | Value::RuntimeArray(_) | Value::RuntimeNumber(_) | Value::RuntimeBoolean(_)) {
                     let temporary = format!("\0function_frame:{frame_id}:private:{key}");
                     store_runtime_value((*value).clone(), &temporary, file_actions)?;
                     saved_private_slots.push((key.clone(), temporary, (*value).clone()));
@@ -2102,7 +2102,7 @@ fn evaluate(
 
             // Materialize a runtime return value before restoring the caller's slots.
             let function_return = match function_return {
-                Some(value @ (Value::RuntimeString(_) | Value::RuntimeArray(_) | Value::RuntimeNumber(_) | Value::RuntimeBoolean(_))) => {
+                Some(value @ (Value::RuntimeString(_) | Value::Array(_) | Value::RuntimeArray(_) | Value::RuntimeNumber(_) | Value::RuntimeBoolean(_))) => {
                     let return_slot = format!("\0function_frame:{frame_id}:return");
                     Some(store_runtime_value(value, &return_slot, file_actions)?)
                 }

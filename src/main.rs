@@ -1392,9 +1392,14 @@ fn runtime_expression_is_string_for_function(
                 || runtime_expression_is_string_for_function(right, parameters, parameter_types, string_locals, known),
         parser::Expression::MethodCall { name, .. } =>
             matches!(name.as_str(), "slice" | "tolowercase" | "touppercase" | "pop" | "shift" | "splice"),
-        parser::Expression::Call { name, .. } =>
-            matches!(name.as_str(), "input" | "args.get" | "env.get" | "stdin.read" | "numbertostring" | "numbertohexstring" | "random.secure" | "system.info" | "terminal.info" | "cursor.hide" | "cursor.show" | "cls" | "clear" | "warn" | "info" | "listInput" | "file.list" | "getkey" | "file.watch" | "serial.read" | "serial.write" | "bluetooth.scan" | "bluetooth.pair" | "signal.wait" | "net.receive" | "net.udp.receive" | "env.set" | "env.remove")
-                || known.get(name) == Some(&FunctionReturnKind::String),
+        parser::Expression::Call { name, arguments } => {
+            if let Some(method) = runtime_dotted_method_expression(name, arguments) {
+                runtime_expression_is_string_for_function(&method, parameters, parameter_types, string_locals, known)
+            } else {
+                matches!(name.as_str(), "input" | "args.get" | "env.get" | "stdin.read" | "numbertostring" | "numbertohexstring" | "random.secure" | "system.info" | "terminal.info" | "cursor.hide" | "cursor.show" | "cls" | "clear" | "warn" | "info" | "listInput" | "file.list" | "getkey" | "file.watch" | "serial.read" | "serial.write" | "bluetooth.scan" | "bluetooth.pair" | "signal.wait" | "net.receive" | "net.udp.receive" | "env.set" | "env.remove")
+                    || known.get(name) == Some(&FunctionReturnKind::String)
+            }
+        },
         _ => false,
     }
 }

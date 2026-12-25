@@ -2422,7 +2422,7 @@ fn infer_function_return_kind(
             parser::Expression::MethodCall { name, .. } if matches!(name.as_str(), "length" | "indexof" | "append" | "prepend" | "push" | "unshift") => Some(FunctionReturnKind::Number),
             parser::Expression::Call { name, .. } if name == "file.isdir" => Some(FunctionReturnKind::Boolean),
             parser::Expression::Call { name, .. } if matches!(name.as_str(), "net.receive" | "net.udp.receive" | "input" | "env.get" | "stdin.read" | "numbertostring" | "numbertohexstring" | "random.secure" | "system.info" | "terminal.info" | "cursor.hide" | "cursor.show" | "cls" | "clear" | "warn" | "info" | "listInput" | "file.list" | "getkey" | "file.watch" | "serial.read" | "serial.write" | "bluetooth.scan" | "bluetooth.pair" | "signal.wait" | "env.set" | "env.remove" | "net.receive" | "net.udp.receive") => Some(FunctionReturnKind::String),
-            parser::Expression::Call { name, .. } if matches!(name.as_str(), "stringtonumber" | "hexstringtonumber" | "time.sleep" | "process.start" | "process.wait" | "process.kill" | "net.tcp.connect" | "net.udp.open" | "net.send" | "net.close" | "net.udp.send" | "net.tcp.connect" | "net.udp.open" | "net.send" | "net.close" | "net.udp.send") => Some(FunctionReturnKind::Number),
+            parser::Expression::Call { name, .. } if matches!(name.as_str(), "stringtonumber" | "hexstringtonumber" | "time.sleep" | "process.start" | "process.wait" | "process.kill" | "net.tcp.connect" | "net.udp.open" | "net.send" | "net.close" | "net.udp.send") => Some(FunctionReturnKind::Number),
             parser::Expression::Call { name, .. } => known.get(name).copied().or_else(|| {
                 matches!(name.as_str(), "abs" | "round" | "floor" | "ceil" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "sqrt" | "pow")
                     .then_some(FunctionReturnKind::Number)
@@ -2659,6 +2659,26 @@ fn runtime_function_body_supported(
             parser::Expression::MethodCall { receiver, name, arguments } if matches!(name.as_str(), "tolowercase" | "touppercase") =>
                 arguments.is_empty()
                     && printable_string_expression(receiver, parameters, locals, string_parameters, known),
+            parser::Expression::Call { name, arguments } if name == "net.tcp.connect" =>
+                arguments.len() == 2
+                    && printable_string_expression(&arguments[0], parameters, locals, string_parameters, known)
+                    && numeric_expression_supported(&arguments[1], parameters, locals, string_parameters, known),
+            parser::Expression::Call { name, arguments } if name == "net.udp.open" =>
+                arguments.len() == 1 && numeric_expression_supported(&arguments[0], parameters, locals, string_parameters, known),
+            parser::Expression::Call { name, arguments } if name == "net.send" =>
+                arguments.len() == 2
+                    && numeric_expression_supported(&arguments[0], parameters, locals, string_parameters, known)
+                    && printable_string_expression(&arguments[1], parameters, locals, string_parameters, known),
+            parser::Expression::Call { name, arguments } if name == "net.receive" || name == "net.udp.receive" =>
+                arguments.len() == 2 && arguments.iter().all(|argument| numeric_expression_supported(argument, parameters, locals, string_parameters, known)),
+            parser::Expression::Call { name, arguments } if name == "net.close" =>
+                arguments.len() == 1 && numeric_expression_supported(&arguments[0], parameters, locals, string_parameters, known),
+            parser::Expression::Call { name, arguments } if name == "net.udp.send" =>
+                arguments.len() == 4
+                    && numeric_expression_supported(&arguments[0], parameters, locals, string_parameters, known)
+                    && printable_string_expression(&arguments[1], parameters, locals, string_parameters, known)
+                    && printable_string_expression(&arguments[2], parameters, locals, string_parameters, known)
+                    && numeric_expression_supported(&arguments[3], parameters, locals, string_parameters, known),
             parser::Expression::Call { name, arguments } if name == "process.start" =>
                 arguments.len() == 1 && printable_string_expression(&arguments[0], parameters, locals, string_parameters, known),
             parser::Expression::Call { name, arguments } if name == "process.wait" || name == "process.kill" =>

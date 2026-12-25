@@ -2052,6 +2052,38 @@ fn infer_runtime_function_kinds(functions: &mut HashMap<String, UserFunction>, s
     }
 }
 
+fn runtime_function_rejection_reason(
+    function: &UserFunction,
+    functions: &HashMap<String, UserFunction>,
+) -> String {
+    if !function.runtime_parameters_known {
+        return "parameter types are ambiguous or could not be inferred".into();
+    }
+    let known = functions.iter()
+        .filter_map(|(name, function)| function.runtime_kind.map(|kind| (name.clone(), kind)))
+        .collect::<HashMap<_, _>>();
+    let array_returns = functions.iter()
+        .filter_map(|(name, function)| function.runtime_array_return.then_some(name.clone()))
+        .collect::<HashSet<_>>();
+    let mut locals = collect_runtime_private_names(&function.body);
+    for local in collect_runtime_string_private_names(&function.body, &function.parameters, &function.runtime_string_parameters, &known) {
+        locals.insert(format!("@string:{local}"));
+    }
+    for local in collect_runtime_array_private_names(&function.body, &function.parameters, &function.runtime_string_parameters, &known, &array_returns) {
+        locals.insert(format!("@array:{local}"));
+    }
+    if locals.iter().any(|local| function.parameters.contains(local)) {
+        return "a private local shadows a function parameter".into();
+    }
+    if infer_function_return_kind(&function.body, &function.parameters, &locals, &function.runtime_string_parameters, &known).is_none() {
+        return "the function return expressions do not have one supported, consistent return type".into();
+    }
+    if !runtime_function_body_supported(&function.body, &function.parameters, &locals, &function.runtime_string_parameters, &known) {
+        return "one or more function body operations are not supported by native lowering".into();
+    }
+    format!("native lowering rejected the function; AST features: {}", runtime_function_shape(&function.body))
+}
+
 fn infer_function_return_kind(
     statements: &[parser::Statement],
     parameters: &[String],
@@ -3392,10 +3424,8 @@ fn evaluate(
                 }
             }
             let detail = functions.get(name).map(|function| {
-                if !function.runtime_parameters_known {
-                    "parameter types are ambiguous or could not be inferred".to_owned()
-                } else if function.runtime_kind.is_none() {
-                    format!("the return type or at least one body operation is not yet supported by native lowering (function AST features: {})", runtime_function_shape(&function.body))
+                if function.runtime_kind.is_none() {
+                    runtime_function_rejection_reason(function, functions)
                 } else {
                     format!("expected {} argument(s), received {}", function.parameters.len(), arguments.len())
                 }

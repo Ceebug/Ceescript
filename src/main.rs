@@ -846,6 +846,7 @@ enum RuntimeStringSource {
         arguments: Vec<RuntimeStringSource>,
     },
     UserFunctionCall { symbol: String },
+    UserFunctionNumberCall { symbol: String, arguments: Vec<RuntimeNumberOperand> },
     UserFunctionStringCall { symbol: String, arguments: Vec<StringOperand> },
     Concat(Vec<RuntimeStringPart>),
     Boolean(Box<RuntimeComparison>),
@@ -1339,8 +1340,7 @@ fn infer_runtime_function_kinds(functions: &mut HashMap<String, UserFunction>) {
         for (name, function) in functions.iter() {
             let locals = collect_runtime_private_names(&function.body);
             let shadows_parameter = locals.iter().any(|local| function.parameters.contains(local));
-            let unsupported_string_parameters = function.runtime_kind == Some(FunctionReturnKind::String) && !function.parameters.is_empty() && !function.runtime_string_parameters;
-            if inferred.contains_key(name) && (!function.runtime_parameters_known || shadows_parameter || unsupported_string_parameters || !runtime_function_body_supported(&function.body, &function.parameters, &locals, function.runtime_string_parameters, &inferred)) {
+            if inferred.contains_key(name) && (!function.runtime_parameters_known || shadows_parameter || !runtime_function_body_supported(&function.body, &function.parameters, &locals, function.runtime_string_parameters, &inferred)) {
                 rejected.push(name.clone());
             }
         }
@@ -2482,8 +2482,11 @@ fn evaluate(
                     return Ok(match kind {
                         FunctionReturnKind::Number => Value::RuntimeNumber(RuntimeNumberSource::UserFunctionCall { symbol, arguments: runtime_arguments }),
                         FunctionReturnKind::Boolean => Value::RuntimeBoolean(RuntimeBooleanSource::UserFunctionCall { symbol, arguments: runtime_arguments }),
-                        FunctionReturnKind::String if runtime_arguments.is_empty() => Value::RuntimeString(RuntimeStringSource::UserFunctionCall { symbol }),
-                        FunctionReturnKind::String => return Err(format!("Runtime string function '{name}' does not accept numeric arguments")),
+                        FunctionReturnKind::String => Value::RuntimeString(if runtime_arguments.is_empty() {
+                            RuntimeStringSource::UserFunctionCall { symbol }
+                        } else {
+                            RuntimeStringSource::UserFunctionNumberCall { symbol, arguments: runtime_arguments }
+                        }),
                     });
                 }
             }
@@ -4254,6 +4257,26 @@ fn emit_runtime_string_source(
             let function = module.declare_function(symbol, Linkage::Import, &signature).map_err(|error| error.to_string())?;
             let function_ref = module.declare_func_in_func(function, builder.func);
             let call = builder.ins().call(function_ref, &[]);
+            let address = builder.inst_results(call)[0];
+            let null = builder.ins().iconst(pointer_type, 0);
+            let failed = builder.ins().icmp(IntCC::Equal, address, null);
+            emit_return_if(builder, failed);
+            Ok((address, true))
+        }
+        RuntimeStringSource::UserFunctionNumberCall { symbol, arguments } => {
+            let mut signature = module.make_signature();
+            let mut values = Vec::with_capacity(arguments.len());
+            for argument in arguments {
+                signature.params.push(AbiParam::new(types::F64));
+                values.push(match argument {
+                    RuntimeNumberOperand::Static(value) => builder.ins().f64const(*value),
+                    RuntimeNumberOperand::Runtime(source) => emit_runtime_number(source, index, module, builder, pointer_type, long_type, imports, argc, argv, runtime_strings, runtime_numbers, network_handles)?,
+                });
+            }
+            signature.returns.push(AbiParam::new(pointer_type));
+            let function = module.declare_function(symbol, Linkage::Import, &signature).map_err(|error| error.to_string())?;
+            let function_ref = module.declare_func_in_func(function, builder.func);
+            let call = builder.ins().call(function_ref, &values);
             let address = builder.inst_results(call)[0];
             let null = builder.ins().iconst(pointer_type, 0);
             let failed = builder.ins().icmp(IntCC::Equal, address, null);

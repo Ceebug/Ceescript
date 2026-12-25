@@ -828,6 +828,15 @@ int32_t cs_process_kill(intptr_t handle) {
 }
 #endif
 
+intptr_t cs_tcp_connect_dynamic(const char *host, double port) {
+    if (host == NULL || host[0] == '\0' || !isfinite(port) || trunc(port) != port || port < 1.0 || port > 65535.0) return (intptr_t)-1;
+    return cs_tcp_connect(host, (uint32_t)port);
+}
+
+intptr_t cs_udp_open_dynamic(double port) {
+    if (!isfinite(port) || trunc(port) != port || port < 0.0 || port > 65535.0) return (intptr_t)-1;
+    return cs_udp_open((uint32_t)port);
+}
 
 const char *cs_argument_at(int argc, char **argv, int32_t index) {
 #ifdef _WIN32

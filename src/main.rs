@@ -9396,8 +9396,7 @@ fn first_unsupported_runtime_statement_shape(
                         "number-or-untyped"
                     };
                     let target_known = function.parameters.contains(name) || locals.contains(name);
-                    let value_supported = expression_supported(value, &function.parameters, locals, &function.runtime_string_parameters, known_functions);
-                    return Some(format!("assign[name={name},value={value_kind},constant={constant},target={target_kind},target_known={target_known},value_supported={value_supported},known_globals={:?}]", function.runtime_global_types.keys().collect::<Vec<_>>()));
+                    return Some(format!("assign[name={name},value={value_kind},constant={constant},target={target_kind},target_known={target_known},known_globals={:?}]", function.runtime_global_types.keys().collect::<Vec<_>>()));
                 }
                 _ => {}
             }

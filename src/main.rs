@@ -1760,6 +1760,8 @@ fn runtime_function_body_supported(
             expression_supported(condition, parameters, locals, string_parameters, known)
                 && expression_returns_boolean(condition, known)
                 && runtime_function_body_supported(body, parameters, locals, string_parameters, known),
+        parser::Statement::Expression(parser::Expression::FileRead(path)) =>
+            printable_string_expression(path, parameters, locals, string_parameters, known),
         parser::Statement::Expression(parser::Expression::Call { name, arguments }) =>
             (known.contains_key(name) || matches!(name.as_str(),
                 "file.isdir" | "input" | "env.get" | "stdin.read" | "random.secure" | "system.info" | "terminal.info"
@@ -7239,6 +7241,10 @@ fn c_runtime_statements(
             }
             parser::Statement::Break => output.push_str(&format!("{pad}break;\n")),
             parser::Statement::Continue => output.push_str(&format!("{pad}continue;\n")),
+            parser::Statement::Expression(parser::Expression::FileRead(path)) => {
+                let value = c_runtime_expression(&parser::Expression::FileRead(path.clone()), parameters, locals, string_parameters, functions)?;
+                output.push_str(&format!("{pad}{{ char *discarded_result = {value}; free(discarded_result); }}\n"));
+            }
             parser::Statement::Expression(parser::Expression::Call { name, arguments }) => {
                 let value = c_runtime_expression(
                     &parser::Expression::Call { name: name.clone(), arguments: arguments.clone() },

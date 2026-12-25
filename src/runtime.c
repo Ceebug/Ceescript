@@ -1325,6 +1325,7 @@ char *cs_array_append(const char *encoded, const char *const *items, size_t coun
     if (encoded == NULL) return NULL;
     size_t existing_length = strlen(encoded);
     size_t existing_count = cs_array_count(encoded);
+    if (existing_length == SIZE_MAX || count > SIZE_MAX - existing_count) return NULL;
     size_t total = existing_length + 1;
     for (size_t index = 0; index < count; index++) {
         if (items == NULL || items[index] == NULL || strchr(items[index], '\x1f') != NULL) return NULL;

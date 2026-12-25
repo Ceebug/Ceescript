@@ -2574,3 +2574,23 @@ intptr_t cs_process_start_owned_path(char *path) {
     free(path);
     return handle;
 }
+
+intptr_t cs_tcp_connect_owned_host(char *host, double port) {
+    if (host == NULL) return (intptr_t)-1;
+    intptr_t handle = cs_tcp_connect_dynamic(host, port);
+    free(host);
+    return handle;
+}
+int32_t cs_tcp_send_owned_text(intptr_t handle, char *text) {
+    if (text == NULL) return -1;
+    int32_t result = cs_tcp_send(handle, text);
+    free(text);
+    return result;
+}
+int32_t cs_udp_send_owned_text_host(intptr_t handle, char *text, char *host, double port) {
+    if (text == NULL || host == NULL) { free(text); free(host); return -1; }
+    int32_t result = cs_udp_send_dynamic(handle, text, host, port);
+    free(text);
+    free(host);
+    return result;
+}

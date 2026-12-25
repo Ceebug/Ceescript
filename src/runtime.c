@@ -1377,6 +1377,36 @@ char *cs_array_prepend(const char *encoded, const char *const *items, size_t cou
     return result;
 }
 
+char *cs_array_remove(const char *encoded, int32_t from_start, char **updated) {
+    if (encoded == NULL || updated == NULL) return NULL;
+    size_t count = cs_array_count(encoded);
+    if (count == 0) {
+        *updated = cs_duplicate_text("");
+        return cs_duplicate_text("null");
+    }
+    size_t removed_index = from_start ? 0 : count - 1;
+    char *removed = cs_array_get(encoded, removed_index);
+    if (removed == NULL) return NULL;
+    const size_t remaining = count - 1;
+    char **items = remaining == 0 ? NULL : (char **)calloc(remaining, sizeof(char *));
+    if (remaining != 0 && items == NULL) { free(removed); return NULL; }
+    size_t output_index = 0;
+    for (size_t index = 0; index < count; index++) {
+        if (index == removed_index) continue;
+        items[output_index] = cs_array_get(encoded, index);
+        if (items[output_index] == NULL) {
+            for (size_t cleanup = 0; cleanup < output_index; cleanup++) free(items[cleanup]);
+            free(items); free(removed); return NULL;
+        }
+        output_index++;
+    }
+    *updated = cs_array_build((const char *const *)items, remaining);
+    for (size_t index = 0; index < remaining; index++) free(items[index]);
+    free(items);
+    if (*updated == NULL) { free(removed); return NULL; }
+    return removed;
+}
+
 int32_t cs_file_is_dir(const char *path) {
     if (path == NULL) return 0;
 #ifdef _WIN32

@@ -83,3 +83,11 @@ print isDirectory;
 file.create(args.get(5));
 file.rename(args.get(5), args.get(6));
 file.delete(args.get(6));
+
+if args.get(17) = "network" {
+    udpSocket = net.udp.open(stringToNumber(args.get(18)));
+    net.udp.send(udpSocket, args.get(19), args.get(20), stringToNumber(args.get(21)));
+    tcpSocket = net.tcp.connect(args.get(22), stringToNumber(args.get(23)));
+    net.send(tcpSocket, args.get(24));
+    net.close(tcpSocket);
+}

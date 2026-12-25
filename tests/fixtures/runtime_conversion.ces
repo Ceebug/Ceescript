@@ -68,6 +68,8 @@ runtimeIndex = stringToNumber(args.get(15));
 print runtimeArray[runtimeIndex];
 runtimeArray.push(args.get(16));
 print runtimeArray.length;
+runtimeArray.push(runtimeMode = "append");
+print runtimeArray.includes(runtimeMode = "append");
 runtimeArray.unshift(args.get(25));
 print runtimeArray.length;
 print runtimeArray[0];

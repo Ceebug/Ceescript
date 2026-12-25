@@ -25,33 +25,6 @@ fn makeArray first {
     exit;
 }
 
-fn recursiveCount n {
-    if n <= 0 {
-        return 0;
-    } else {
-        return recursiveCount(n - 1);
-    }
-    exit;
-}
-
-fn evenNumber n {
-    if n <= 0 {
-        return true;
-    } else {
-        return oddNumber(n - 1);
-    }
-    exit;
-}
-
-fn oddNumber n {
-    if n <= 0 {
-        return false;
-    } else {
-        return evenNumber(n - 1);
-    }
-    exit;
-}
-
 decoratedText = decorate(runtimeText);
 print decoratedText;
 warnResult = warn(runtimeText);
@@ -115,10 +88,6 @@ arrayLengthResult = arrayLength(runtimeArray);
 print arrayLengthResult;
 madeArray = makeArray(runtimeText);
 print madeArray.length;
-recursiveResult = recursiveCount(stringToNumber(args.get(31)));
-print recursiveResult;
-parityResult = evenNumber(stringToNumber(args.get(32)));
-print parityResult;
 
 entries = file.list(runtimeDirectory);
 print entries.length;

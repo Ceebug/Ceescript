@@ -1218,7 +1218,7 @@ fn collect_runtime_private_names(statements: &[parser::Statement]) -> HashSet<St
 }
 
 fn runtime_local_is_string(locals: &HashSet<String>, name: &str) -> bool {
-    locals.contains(&format!("\\0string:{name}"))
+    locals.contains(&format!("@string:{name}"))
 }
 
 fn runtime_expression_is_string_for_function(
@@ -1692,7 +1692,10 @@ fn infer_runtime_function_kinds(functions: &mut HashMap<String, UserFunction>, s
         let mut changed = false;
         for (name, function) in functions.iter() {
             if inferred.contains_key(name) { continue; }
-            let locals = collect_runtime_private_names(&function.body);
+            let mut locals = collect_runtime_private_names(&function.body);
+            for local in collect_runtime_string_private_names(&function.body, &function.parameters, &function.runtime_string_parameters, &snapshot) {
+                locals.insert(format!("@string:{local}"));
+            }
             if let Some(kind) = infer_function_return_kind(&function.body, &function.parameters, &locals, &function.runtime_string_parameters, &snapshot) {
                 inferred.insert(name.clone(), kind);
                 changed = true;
@@ -1704,7 +1707,10 @@ fn infer_runtime_function_kinds(functions: &mut HashMap<String, UserFunction>, s
     loop {
         let mut rejected = Vec::new();
         for (name, function) in functions.iter() {
-            let locals = collect_runtime_private_names(&function.body);
+            let mut locals = collect_runtime_private_names(&function.body);
+            for local in collect_runtime_string_private_names(&function.body, &function.parameters, &function.runtime_string_parameters, &inferred) {
+                locals.insert(format!("@string:{local}"));
+            }
             let shadows_parameter = locals.iter().any(|local| function.parameters.contains(local));
             if inferred.contains_key(name) && (!function.runtime_parameters_known || shadows_parameter || !runtime_function_body_supported(&function.body, &function.parameters, &locals, &function.runtime_string_parameters, &inferred)) {
                 rejected.push(name.clone());

@@ -2847,20 +2847,16 @@ fn execute_statements(
                             _ => return Err("net.udp.send host must be a string".into()),
                         };
                         let port = match evaluate(&arguments[3], variables, constants, functions, file_actions, in_function, return_value)? {
-                            Value::Number(value) if value.is_finite() && value.fract() == 0.0 && value >= 1.0 && value <= 65535.0 => Some(value as u32),
+                            Value::Number(value) if value.is_finite() && value.fract() == 0.0 && value >= 1.0 && value <= 65535.0 => RuntimeNumberSource::Constant(value),
                             Value::Number(_) => return Err("net.udp.send destination port must be a whole number from 1 to 65535".into()),
-                            Value::RuntimeNumber(port) => Some(port),
+                            Value::RuntimeNumber(port) => port,
                             _ => return Err("net.udp.send destination port must be a number".into()),
                         };
                         match (host, port) {
-                            (RuntimeStringSource::Literal(host), Some(port)) if port <= 65535 => {
-                                let port = port as u32;
-                                file_actions.push(CompiledAction::UdpSend { variable, contents, host, port });
+                            (RuntimeStringSource::Literal(host), RuntimeNumberSource::Constant(port)) => {
+                                file_actions.push(CompiledAction::UdpSend { variable, contents, host, port: port as u32 });
                             }
-                            (host, Some(port)) => {
-                                file_actions.push(CompiledAction::UdpSendRuntime { variable, contents, host, port: match port { RuntimeNumberSource::Constant(value) => RuntimeNumberSource::Constant(value), other => other } });
-                            }
-                            _ => return Err("net.udp.send destination port is invalid".into()),
+                            (host, port) => file_actions.push(CompiledAction::UdpSendRuntime { variable, contents, host, port }),
                         }
                     }
                     parser::Expression::Call { name, arguments }

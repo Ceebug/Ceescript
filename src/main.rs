@@ -1669,7 +1669,7 @@ fn runtime_function_body_supported(
                     parser::Expression::Variable(variable) => string_parameters && parameters.contains(variable),
                     parser::Expression::FileRead(_) => true,
                     parser::Expression::Call { name, .. } => {
-                        matches!(name.as_str(), "input" | "env.get" | "stdin.read" | "numbertostring" | "numbertohexstring")
+                        matches!(name.as_str(), "input" | "env.get" | "stdin.read" | "numbertostring" | "numbertohexstring" | "random.secure" | "system.info" | "terminal.info" | "cursor.hide" | "cursor.show" | "cls" | "clear" | "warn" | "info")
                             || known.get(name) == Some(&FunctionReturnKind::String)
                     }
                     _ => false,
@@ -6940,7 +6940,7 @@ fn c_runtime_expression(
                     let value = c_runtime_expression(receiver, parameters, locals, string_parameters, functions)?;
                     Ok(format!("((double)cs_utf8_length_owned({value}))"))
                 }
-                parser::Expression::Call { name: call_name, .. } if matches!(call_name.as_str(), "input" | "env.get" | "stdin.read" | "numbertostring" | "numbertohexstring")
+                parser::Expression::Call { name: call_name, .. } if matches!(call_name.as_str(), "input" | "env.get" | "stdin.read" | "numbertostring" | "numbertohexstring" | "random.secure" | "system.info" | "terminal.info" | "cursor.hide" | "cursor.show" | "cls" | "clear" | "warn" | "info")
                     || functions.get(call_name).is_some_and(|function| function.runtime_kind == Some(FunctionReturnKind::String)) => {
                     let value = c_runtime_expression(receiver, parameters, locals, string_parameters, functions)?;
                     Ok(format!("((double)cs_utf8_length_owned({value}))"))

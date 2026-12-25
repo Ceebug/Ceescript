@@ -2134,3 +2134,12 @@ char *cs_native_message_owned(uint32_t operation, char *message) {
     free(message);
     return result;
 }
+
+
+char *cs_random_secure_checked(double byte_count) {
+    if (!isfinite(byte_count) || byte_count < 1.0 || byte_count > 1048576.0 || trunc(byte_count) != byte_count) {
+        (void)cs_stderr_write("Ceescript runtime error: random.secure expects a whole byte count from 1 to 1048576\n");
+        return NULL;
+    }
+    return cs_random_secure((uint32_t)byte_count);
+}

@@ -6658,7 +6658,7 @@ fn generate_runtime_function_source(program: &parser::Program) -> Result<String,
             .map(|index| format!("double arg{index}"))
             .collect::<Vec<_>>()
             .join(", ");
-        source.push_str(&format!("{return_type} {}({});\n", runtime_function_symbol(name), if parameters.is_empty() { "void" } else { &parameters }));
+        source.push_str(&format!("{return_type} {}({});\n", runtime_function_symbol(name), if parameters.is_empty() { "void" } else { parameters.as_str() }));
     }
 
     for (name, function) in eligible {
@@ -6681,7 +6681,7 @@ fn generate_runtime_function_source(program: &parser::Program) -> Result<String,
             .join(", ");
         let initial = match function.runtime_kind.unwrap() { FunctionReturnKind::Boolean => "0", FunctionReturnKind::Number => "0.0", FunctionReturnKind::String => "NULL" };
         source.push_str(&format!("{return_type} {}({}) {{\n    {return_type} result = {initial};\n",
-            runtime_function_symbol(name), if parameter_list.is_empty() { "void" } else { &parameter_list }));
+            runtime_function_symbol(name), if parameter_list.is_empty() { "void" } else { parameter_list.as_str() }));
         for local in locals.values() {
             source.push_str(&format!("    double {local} = 0.0;\n"));
         }

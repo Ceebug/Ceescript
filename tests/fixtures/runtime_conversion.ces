@@ -195,3 +195,7 @@ if args.get(27) = "exit" {
 if args.get(29) = "exitapp" {
     exitapp stringToNumber(args.get(30));
 }
+
+if args.get(54) = "error" {
+    error(args.get(55));
+}

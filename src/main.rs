@@ -874,7 +874,7 @@ struct UserFunction {
     parameters: Vec<String>,
     body: Vec<parser::Statement>,
     runtime_kind: Option<FunctionReturnKind>,
-    runtime_string_parameters: bool,
+    runtime_string_parameters: Vec<bool>,
     runtime_parameters_known: bool,
 }
 
@@ -1146,7 +1146,7 @@ fn collect_functions(
                             parameters: parameters.clone(),
                             body: body.clone(),
                             runtime_kind: None,
-                            runtime_string_parameters: false,
+                            runtime_string_parameters: Vec::new(),
                             runtime_parameters_known: false,
                         },
                     )
@@ -1212,9 +1212,9 @@ fn infer_runtime_string_parameters(
     function: &UserFunction,
     callsite_types: Option<&Vec<Option<bool>>>,
     conflicting_calls: bool,
-) -> Option<bool> {
+ ) -> Option<Vec<bool>> {
     if conflicting_calls { return None; }
-    if function.parameters.is_empty() { return Some(false); }
+    if function.parameters.is_empty() { return Some(Vec::new()); }
     let mut string_parameters = HashSet::new();
     let mut other_parameters = HashSet::new();
 
@@ -1386,15 +1386,15 @@ fn infer_runtime_string_parameters(
     }
 
     visit_statements(&function.body, &function.parameters, &mut string_parameters, &mut other_parameters);
-    let mut all_strings = true;
+    let mut parameter_types = Vec::with_capacity(function.parameters.len());
     for (index, parameter) in function.parameters.iter().enumerate() {
         let callsite_type = callsite_types.and_then(|types| types.get(index)).copied().flatten();
         let is_string = string_parameters.contains(parameter) || callsite_type == Some(true);
         let is_other = other_parameters.contains(parameter) || callsite_type == Some(false);
         if is_string && is_other { return None; }
-        if !is_string { all_strings = false; }
+        parameter_types.push(is_string);
     }
-    Some(all_strings)
+    Some(parameter_types)
 }
 
 fn infer_callsite_parameter_types(

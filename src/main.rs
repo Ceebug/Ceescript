@@ -973,6 +973,7 @@ enum RuntimeBooleanSource {
     FileIsDir(RuntimeStringSource),
     Variable(String),
     UserFunctionCall { symbol: String, arguments: Vec<RuntimeNumberOperand> },
+    UserFunctionStringCall { symbol: String, arguments: Vec<StringOperand> },
 }
 
 fn runtime_function_symbol(name: &str) -> String {
@@ -1455,12 +1456,12 @@ fn runtime_function_body_supported(
     statements.iter().all(|statement| match statement {
         parser::Statement::Return(expression) => expression_supported(expression, parameters, locals, string_parameters, known),
         parser::Statement::Assign { name, value, constant } =>
-            !constant && (parameters.contains(name) || locals.contains(name)) && !contains_string_expression(value, known) && !expression_returns_boolean(value, known) && expression_supported(value, parameters, locals, known),
+            !constant && (parameters.contains(name) || locals.contains(name)) && !contains_string_expression(value, known) && !expression_returns_boolean(value, known) && expression_supported(value, parameters, locals, string_parameters, known),
         parser::Statement::PrivateAssign { name, value } =>
-            locals.contains(name) && !contains_string_expression(value, known) && !expression_returns_boolean(value, known) && expression_supported(value, parameters, locals, known),
+            locals.contains(name) && !contains_string_expression(value, known) && !expression_returns_boolean(value, known) && expression_supported(value, parameters, locals, string_parameters, known),
         parser::Statement::Increment { name, .. } => parameters.contains(name) || locals.contains(name),
         parser::Statement::CompoundAssign { name, value, .. } =>
-            (parameters.contains(name) || locals.contains(name)) && !contains_string_expression(value, known) && expression_supported(value, parameters, locals, known),
+            (parameters.contains(name) || locals.contains(name)) && !contains_string_expression(value, known) && expression_supported(value, parameters, locals, string_parameters, known),
         parser::Statement::Exit(_) | parser::Statement::Break | parser::Statement::Continue => true,
         parser::Statement::If { condition, then_branch, else_branch } =>
             expression_supported(condition, parameters, locals, string_parameters, known)
@@ -3099,7 +3100,7 @@ fn execute_statements(
                             Value::Number(value) if value.is_finite() && value.fract() == 0.0 && value >= 1.0 && value <= 65535.0 => Some(value as u32),
                             Value::Number(_) => return Err("net.tcp.connect port must be a whole number from 1 to 65535".into()),
                             Value::RuntimeNumber(port) => {
-                                file_actions.push(CompiledAction::TcpConnectRuntime { variable: name.clone(), host, port });
+                                file_actions.push(CompiledAction::TcpConnectRuntime { variable: name.clone(), host: host.clone(), port });
                                 None
                             }
                             _ => return Err("net.tcp.connect port must be a number".into()),
@@ -3876,6 +3877,7 @@ if ch == '"' {
             }
             Value::RuntimeBoolean(RuntimeBooleanSource::Constant(value)) => output.push_str(if value { "true" } else { "false" }),
             Value::RuntimeBoolean(RuntimeBooleanSource::And(_, _) | RuntimeBooleanSource::Or(_, _)) => return Err("Runtime boolean operators cannot be interpolated yet".into()),
+            Value::RuntimeBoolean(RuntimeBooleanSource::UserFunctionCall { .. } | RuntimeBooleanSource::UserFunctionStringCall { .. }) => return Err("Runtime function boolean values cannot be interpolated yet".into()),
             Value::RuntimeBoolean(RuntimeBooleanSource::NumberComparison { .. } | RuntimeBooleanSource::ArrayIncludes { .. } | RuntimeBooleanSource::FileIsDir(_)) => return Err("This runtime boolean expression cannot be interpolated yet".into()),
             Value::RuntimeBoolean(RuntimeBooleanSource::Variable(name)) => {
                 if !output.is_empty() {
@@ -4932,6 +4934,36 @@ fn emit_runtime_number(
             let function = module.declare_function(symbol, Linkage::Import, &signature).map_err(|e| e.to_string())?;
             let function_ref = module.declare_func_in_func(function, builder.func);
             let call = builder.ins().call(function_ref, &values);
+            Ok(builder.inst_results(call)[0])
+        }
+        RuntimeNumberSource::UserFunctionStringCall { symbol, arguments } => {
+            let mut signature = module.make_signature();
+            let mut values = Vec::with_capacity(arguments.len());
+            let mut owned_arguments = Vec::new();
+            for (argument, argument_index) in arguments.iter().zip(0..) {
+                signature.params.push(AbiParam::new(pointer_type));
+                let source = match argument {
+                    StringOperand::Static(value) => RuntimeStringSource::Literal(value.clone()),
+                    StringOperand::Runtime(source) => source.clone(),
+                };
+                let (address, should_free) = emit_runtime_string_source(
+                    &source, index + argument_index, module, builder, pointer_type, long_type,
+                    imports, argc, argv, runtime_strings, runtime_numbers, network_handles,
+                )?;
+                values.push(address);
+                if should_free { owned_arguments.push(address); }
+            }
+            signature.returns.push(AbiParam::new(types::F64));
+            let function = module.declare_function(symbol, Linkage::Import, &signature).map_err(|e| e.to_string())?;
+            let function_ref = module.declare_func_in_func(function, builder.func);
+            let call = builder.ins().call(function_ref, &values);
+            if !owned_arguments.is_empty() {
+                let mut free_signature = module.make_signature();
+                free_signature.params.push(AbiParam::new(pointer_type));
+                let free = module.declare_function("free", Linkage::Import, &free_signature).map_err(|e| e.to_string())?;
+                let free_ref = module.declare_func_in_func(free, builder.func);
+                for address in owned_arguments { builder.ins().call(free_ref, &[address]); }
+            }
             Ok(builder.inst_results(call)[0])
         }
     }
@@ -6688,7 +6720,7 @@ fn c_runtime_expression(
                 let (parameter_name, literal) = match (&**left, &**right) {
                     (parser::Expression::Variable(name), parser::Expression::String(value))
                     | (parser::Expression::String(value), parser::Expression::Variable(name))
-                        if parameters.contains_key(name) => (name, value),
+                        if parameters.contains_key(name) => (name.as_str(), value.as_str()),
                     _ => ("", ""),
                 };
                 if !parameter_name.is_empty() {

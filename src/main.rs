@@ -1891,9 +1891,18 @@ fn infer_callsite_array_parameters(
     ) {
         match expression {
             parser::Expression::Call { name, arguments } => {
-                if functions.contains_key(name) {
+                if let Some(function) = functions.get(name) {
                     let values = arguments.iter().map(|argument| is_array(argument, arrays)).collect::<Vec<_>>();
-                    observations.entry(name.clone()).or_default().push(values);
+                    let mut aliases = vec![name.clone()];
+                    let mut target = function.runtime_alias_target.clone();
+                    while let Some(alias_target) = target {
+                        if aliases.contains(&alias_target) { break; }
+                        aliases.push(alias_target.clone());
+                        target = functions.get(&alias_target).and_then(|function| function.runtime_alias_target.clone());
+                    }
+                    for function_name in aliases {
+                        observations.entry(function_name).or_default().push(values.clone());
+                    }
                 }
                 for argument in arguments { collect_expression(argument, arrays, functions, observations); }
             }

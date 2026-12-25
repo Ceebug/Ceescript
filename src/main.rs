@@ -1959,9 +1959,10 @@ fn runtime_function_body_supported(
 
     fn expression_supported(expression: &parser::Expression, parameters: &[String], locals: &HashSet<String>, string_parameters: &[bool], known: &HashMap<String, FunctionReturnKind>) -> bool {
         match expression {
-            parser::Expression::Number(_) | parser::Expression::Boolean(_) | parser::Expression::Null => true,
+            parser::Expression::Number(_) | parser::Expression::Boolean(_) => true,
             parser::Expression::String(value) => value.is_ascii() && !value.chars().any(|character| character.is_ascii_control()),
-            parser::Expression::Array(items) => items.iter().all(|item| expression_supported(item, parameters, locals, string_parameters, known)),
+            parser::Expression::Array(items) => items.iter().all(|item| matches!(item, parser::Expression::Null)
+                || expression_supported(item, parameters, locals, string_parameters, known)),
             parser::Expression::Index(receiver, index) => printable_string_expression(receiver, parameters, locals, string_parameters, known)
                 && numeric_expression_supported(index, parameters, locals, string_parameters, known),
             parser::Expression::FileRead(path) => printable_string_expression(path, parameters, locals, string_parameters, known),

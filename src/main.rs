@@ -7798,7 +7798,17 @@ fn c_runtime_statements(
                 let target = parameters.get(name).map(|index| format!("arg{index}"))
                     .or_else(|| c_runtime_local_name(locals, name))
                     .ok_or_else(|| format!("Unsupported runtime-native assignment target '{name}'"))?;
-                output.push_str(&format!("{pad}{target} = {};\n", c_runtime_expression(value, parameters, locals, string_parameters, functions)?));
+                let value_code = c_runtime_expression(value, parameters, locals, string_parameters, functions)?;
+                if locals.get(name).is_some_and(|local| local.starts_with("@string:")) {
+                    let value_code = if c_runtime_expression_is_owned_string(value, parameters, locals, string_parameters, functions) {
+                        value_code
+                    } else {
+                        format!("cs_duplicate_text({value_code})")
+                    };
+                    output.push_str(&format!("{pad}{{ char *next_value = {value_code}; free({target}); {target} = next_value; }}\n"));
+                } else {
+                    output.push_str(&format!("{pad}{target} = {value_code};\n"));
+                }
             }
             parser::Statement::Increment { name, amount } => {
                 let target = parameters.get(name).map(|index| format!("arg{index}"))

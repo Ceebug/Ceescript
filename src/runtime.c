@@ -1512,7 +1512,7 @@ char *cs_array_splice(const char *encoded, double start_value, double delete_val
         if (updated_items[output_index++] == NULL) goto splice_failure;
     }
     for (size_t index = 0; index < insert_count; index++) {
-        if (inserted == NULL || inserted[index] == NULL || strchr(inserted[index], '\x1f') != NULL) goto splice_failure;
+        if (inserted == NULL || inserted[index] == NULL) goto splice_failure;
         updated_items[output_index] = cs_duplicate_text(inserted[index]);
         if (updated_items[output_index++] == NULL) goto splice_failure;
     }

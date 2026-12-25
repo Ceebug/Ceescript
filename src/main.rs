@@ -1283,7 +1283,6 @@ fn infer_runtime_string_parameters(
             match statement {
                 parser::Statement::Return(expression) | parser::Statement::Exit(expression) | parser::Statement::ExitApp(expression)
                 | parser::Statement::Expression(expression) => visit_expression(expression, parameters, strings, others),
-                parser::Statement::Print(parser::Expression::Variable(name)) if parameters.contains(name) => { strings.insert(name.clone()); }
                 parser::Statement::Print(expression) => visit_expression(expression, parameters, strings, others),
                 parser::Statement::Assign { value, .. } | parser::Statement::PrivateAssign { value, .. } => visit_expression(value, parameters, strings, others),
                 parser::Statement::CompoundAssign { name, value, .. } => {

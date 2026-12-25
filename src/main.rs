@@ -8039,12 +8039,7 @@ fn c_runtime_statements(
             parser::Statement::Print(expression) => {
                 let value = c_runtime_expression(expression, parameters, locals, string_parameters, functions)?;
                 let is_string = c_runtime_expression_is_string(expression, parameters, locals, string_parameters, functions);
-                let is_boolean = matches!(expression, parser::Expression::Boolean(_))
-                    || matches!(expression, parser::Expression::Binary { op, .. } if matches!(op,
-                        parser::BinaryOp::Equal | parser::BinaryOp::NotEqual | parser::BinaryOp::Greater
-                        | parser::BinaryOp::Less | parser::BinaryOp::GreaterEqual | parser::BinaryOp::LessEqual
-                        | parser::BinaryOp::And | parser::BinaryOp::Or))
-                    || matches!(expression, parser::Expression::Call { name, .. } if name == "file.isdir" || functions.get(name).is_some_and(|function| function.runtime_kind == Some(FunctionReturnKind::Boolean)));
+                let is_boolean = c_runtime_expression_is_boolean(expression, functions);
                 if is_string && matches!(expression, parser::Expression::Variable(name) if parameters.contains_key(name)) {
                     output.push_str(&format!("{pad}(void)cs_print({value});\n"));
                 } else if is_string {

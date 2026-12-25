@@ -6751,7 +6751,7 @@ fn c_runtime_expression(
                     match expression {
                         parser::Expression::Variable(name) => parameters.get(name)
                             .map(|index| format!("arg{index}")),
-                        parser::Expression::String(value) => Some(format!("cs_duplicate_text({value:?})")),
+                        parser::Expression::String(value) => Some(format!("{value:?}")),
                         _ => None,
                     }
                 };

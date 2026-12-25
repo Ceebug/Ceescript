@@ -68,13 +68,13 @@ pub fn emit_c_tables(program: &RuntimeProgram) -> Result<String, String> {
         let mut output = String::from("\"");
         for byte in value.as_bytes() {
             match *byte {
-                b'\\\\' => output.push_str("\\\\\\\\"),
-                b'\"' => output.push_str("\\\\\""),
-                b'\\n' => output.push_str("\\\\n"),
-                b'\\r' => output.push_str("\\\\r"),
-                b'\\t' => output.push_str("\\\\t"),
+                b'\\' => output.push_str("\\\\"),
+                b'"' => output.push_str("\\\""),
+                b'\n' => output.push_str("\\n"),
+                b'\r' => output.push_str("\\r"),
+                b'\t' => output.push_str("\\t"),
                 0x20..=0x7e => output.push(*byte as char),
-                byte => output.push_str(&format!("\\\\{byte:03o}")),
+                byte => output.push_str(&format!("\\{byte:03o}")),
             }
         }
         output.push('"');
@@ -116,40 +116,40 @@ pub fn emit_c_tables(program: &RuntimeProgram) -> Result<String, String> {
     }
 
     fn emit_code(name: &str, code: &[Instruction], output: &mut String) {
-        output.push_str(&format!("static const CsVmInstruction {name}[] = {{\\n"));
+        output.push_str(&format!("static const CsVmInstruction {name}[] = {{\n"));
         for instruction in code {
             let (op, number, text, argument) = opcode(instruction);
-            output.push_str(&format!("    {{{op}, {number}, {text}, {argument}}},\\n"));
+            output.push_str(&format!("    {{{op}, {number}, {text}, {argument}}},\n"));
         }
-        output.push_str("};\\n");
+        output.push_str("};\n");
     }
 
-    let mut output = String::from("#include \"runtime_vm.h\"\\n");
+    let mut output = String::from("#include \"runtime_vm.h\"\n");
     emit_code("cs_vm_main_code", &program.code, &mut output);
     for (index, function) in program.functions.iter().enumerate() {
         emit_code(&format!("cs_vm_function_code_{index}"), &function.code, &mut output);
         if function.parameters.is_empty() {
-            output.push_str(&format!("static const char *const cs_vm_parameters_{index}[] = {{NULL}};\\n"));
+            output.push_str(&format!("static const char *const cs_vm_parameters_{index}[] = {{NULL}};\n"));
         } else {
-            output.push_str(&format!("static const char *const cs_vm_parameters_{index}[] = {{{}}};\\n",
+            output.push_str(&format!("static const char *const cs_vm_parameters_{index}[] = {{{}}};\n",
                 function.parameters.iter().map(|parameter| c_string(parameter)).collect::<Vec<_>>().join(", ")));
         }
     }
-    output.push_str("static const CsVmFunction cs_vm_functions[] = {\\n");
+    output.push_str("static const CsVmFunction cs_vm_functions[] = {\n");
     for (index, function) in program.functions.iter().enumerate() {
         output.push_str(&format!(
-            "    {{{}, cs_vm_parameters_{index}, {}, cs_vm_function_code_{index}, {}}},\\n",
+            "    {{{}, cs_vm_parameters_{index}, {}, cs_vm_function_code_{index}, {}}},\n",
             c_string(&function.name), function.parameters.len(), function.code.len()
         ));
     }
-    output.push_str("};\\n");
-    output.push_str("static const CsVmAlias cs_vm_aliases[] = {\\n");
+    output.push_str("};\n");
+    output.push_str("static const CsVmAlias cs_vm_aliases[] = {\n");
     for (alias, target) in &program.aliases {
-        output.push_str(&format!("    {{{}, {}}},\\n", c_string(alias), c_string(target)));
+        output.push_str(&format!("    {{{}, {}}},\n", c_string(alias), c_string(target)));
     }
-    output.push_str("};\\n");
+    output.push_str("};\n");
     output.push_str(&format!(
-        "int main(int argc, char **argv) {{ return cs_vm_run(cs_vm_main_code, {}, cs_vm_functions, {}, cs_vm_aliases, {} , argc, argv); }}\\n",
+        "int main(int argc, char **argv) {{ return cs_vm_run(cs_vm_main_code, {}, cs_vm_functions, {}, cs_vm_aliases, {}, argc, argv); }}\n",
         program.code.len(), program.functions.len(), program.aliases.len()
     ));
     Ok(output)

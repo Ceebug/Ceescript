@@ -6630,6 +6630,7 @@ fn c_runtime_expression(
     expression: &parser::Expression,
     parameters: &HashMap<String, usize>,
     locals: &HashMap<String, String>,
+    string_parameters: bool,
     functions: &HashMap<String, UserFunction>,
 ) -> Result<String, String> {
     match expression {
@@ -6640,10 +6641,10 @@ fn c_runtime_expression(
             .map(|index| format!("arg{index}"))
             .or_else(|| locals.get(name).cloned())
             .ok_or_else(|| format!("Runtime-native function references unsupported variable '{name}'")),
-        parser::Expression::UnaryMinus(value) => Ok(format!("(-{})", c_runtime_expression(value, parameters, locals, functions)?)),
+        parser::Expression::UnaryMinus(value) => Ok(format!("(-{})", c_runtime_expression(value, parameters, locals, string_parameters, functions)?)),
         parser::Expression::Binary { left, op, right } => {
-            let left = c_runtime_expression(left, parameters, locals, functions)?;
-            let right = c_runtime_expression(right, parameters, locals, functions)?;
+            let left = c_runtime_expression(left, parameters, locals, string_parameters, functions)?;
+            let right = c_runtime_expression(right, parameters, locals, string_parameters, functions)?;
             let operator = match op {
                 parser::BinaryOp::Add => "+",
                 parser::BinaryOp::Subtract => "-",
@@ -6667,7 +6668,7 @@ fn c_runtime_expression(
         }
         parser::Expression::Call { name, arguments } => {
             let args = arguments.iter()
-                .map(|argument| c_runtime_expression(argument, parameters, locals, functions))
+                .map(|argument| c_runtime_expression(argument, parameters, locals, string_parameters, functions))
                 .collect::<Result<Vec<_>, _>>()?
                 .join(", ");
             if let Some(function) = functions.get(name) {
@@ -6693,6 +6694,7 @@ fn c_runtime_statements(
     statements: &[parser::Statement],
     parameters: &HashMap<String, usize>,
     locals: &HashMap<String, String>,
+    string_parameters: bool,
     functions: &HashMap<String, UserFunction>,
     indent: usize,
 ) -> Result<String, String> {
@@ -6732,25 +6734,25 @@ fn c_runtime_statements(
                 }
             }
             parser::Statement::If { condition, then_branch, else_branch } => {
-                output.push_str(&format!("{pad}if ({}) {{\n", c_runtime_expression(condition, parameters, locals, functions)?));
-                output.push_str(&c_runtime_statements(then_branch, parameters, locals, functions, indent + 1)?);
+                output.push_str(&format!("{pad}if ({}) {{\n", c_runtime_expression(condition, parameters, locals, string_parameters, functions)?));
+                output.push_str(&c_runtime_statements(then_branch, parameters, locals, string_parameters, functions, indent + 1)?);
                 if else_branch.is_empty() {
                     output.push_str(&format!("{pad}}}\n"));
                 } else {
                     output.push_str(&format!("{pad}}} else {{\n"));
-                    output.push_str(&c_runtime_statements(else_branch, parameters, locals, functions, indent + 1)?);
+                    output.push_str(&c_runtime_statements(else_branch, parameters, locals, string_parameters, functions, indent + 1)?);
                     output.push_str(&format!("{pad}}}\n"));
                 }
             }
             parser::Statement::While { condition, body } => {
                 output.push_str(&format!("{pad}while ({}) {{\n", c_runtime_expression(condition, parameters, locals, functions)?));
-                output.push_str(&c_runtime_statements(body, parameters, locals, functions, indent + 1)?);
+                output.push_str(&c_runtime_statements(body, parameters, locals, string_parameters, functions, indent + 1)?);
                 output.push_str(&format!("{pad}}}\n"));
             }
             parser::Statement::Break => output.push_str(&format!("{pad}break;\n")),
             parser::Statement::Continue => output.push_str(&format!("{pad}continue;\n")),
             parser::Statement::Expression(parser::Expression::Call { name, arguments }) => {
-                output.push_str(&format!("{pad}(void){};\n", c_runtime_expression(&parser::Expression::Call { name: name.clone(), arguments: arguments.clone() }, parameters, locals, functions)?));
+                output.push_str(&format!("{pad}(void){};\n", c_runtime_expression(&parser::Expression::Call { name: name.clone(), arguments: arguments.clone() }, parameters, locals, string_parameters, functions)?));
             }
             _ => return Err("Statement is not supported in a runtime-native function".into()),
         }

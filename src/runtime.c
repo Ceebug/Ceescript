@@ -2088,3 +2088,26 @@ char *cs_native_call(uint32_t operation, const char *argument1, const char *argu
     }
     return NULL;
 }
+
+char *cs_input_prompt(const char *prompt) {
+    if (prompt == NULL || cs_write_styled(stdout, prompt) != 0 ||
+        fputs(" ", stdout) == EOF || fflush(stdout) != 0) {
+        (void)cs_stderr_write("Ceescript runtime error: input prompt failed\n");
+        return NULL;
+    }
+    return cs_stdin_read();
+}
+
+char *cs_input_prompt_owned(char *prompt) {
+    if (prompt == NULL) return NULL;
+    char *result = cs_input_prompt(prompt);
+    free(prompt);
+    return result;
+}
+
+char *cs_native_env_get_owned(char *name) {
+    if (name == NULL) return NULL;
+    char *result = cs_native_call(19, name, "", "");
+    free(name);
+    return result;
+}

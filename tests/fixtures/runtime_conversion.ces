@@ -5,6 +5,8 @@
 runtimeSource = args.get(0);
 runtimeDestination = args.get(1);
 runtimeMode = args.get(2);
+runtimeEnvironmentName = args.get(7);
+runtimePrompt = args.get(8);
 runtimeDirectory = args.get(3);
 runtimeText = file.read(runtimeSource);
 file.write(runtimeDestination runtimeText overwrite);
@@ -18,6 +20,12 @@ fn decorate value {
 
 decoratedText = decorate(runtimeText);
 print decoratedText;
+warnResult = warn(runtimeText);
+infoResult = info(runtimeText);
+replacementResult = rpls(runtimeText);
+inputResult = input(runtimePrompt);
+environmentResult = env.get(runtimeEnvironmentName);
+print environmentResult;
 
 if runtimeMode = "append" {
     file.write(runtimeDestination decoratedText append);

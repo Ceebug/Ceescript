@@ -2744,6 +2744,10 @@ fn runtime_function_body_supported(
             parser::Expression::MethodCall { receiver, name, arguments } if matches!(name.as_str(), "length" | "indexof") =>
                 expression_supported(receiver, parameters, locals, string_parameters, known)
                     && arguments.iter().all(|argument| expression_supported(argument, parameters, locals, string_parameters, known)),
+            parser::Expression::Call { name, arguments } if runtime_dotted_method_expression(name, arguments).is_some() => {
+                let method = runtime_dotted_method_expression(name, arguments).unwrap();
+                printable_string_expression(&method, parameters, locals, string_parameters, known)
+            }
             parser::Expression::Call { name, arguments } => known.get(name) == Some(&FunctionReturnKind::String)
                 && arguments.iter().all(|argument| expression_supported(argument, parameters, locals, string_parameters, known)),
             _ => false,
@@ -2841,6 +2845,10 @@ fn runtime_function_body_supported(
                 arguments.len() == 1 && numeric_expression_supported(&arguments[0], parameters, locals, string_parameters, known),
             parser::Expression::Call { name, arguments } if name == "file.isdir" || name == "input" || name == "env.get" || name == "warn" || name == "info" || name == "listInput" =>
                 arguments.len() == 1 && printable_string_expression(&arguments[0], parameters, locals, string_parameters, known),
+            parser::Expression::Call { name, arguments } if runtime_dotted_method_expression(name, arguments).is_some() => {
+                let method = runtime_dotted_method_expression(name, arguments).unwrap();
+                expression_supported(&method, parameters, locals, string_parameters, known)
+            }
             parser::Expression::Call { name, arguments } if known.get(name) == Some(&FunctionReturnKind::String) =>
                 arguments.iter().all(|argument| expression_supported(argument, parameters, locals, string_parameters, known)),
             parser::Expression::Call { name, arguments } if matches!(name.as_str(), "stdin.read" | "system.info" | "terminal.info" | "cursor.hide" | "cursor.show" | "cls" | "clear") => arguments.is_empty(),

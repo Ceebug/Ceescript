@@ -4645,7 +4645,21 @@ fn execute_statements(
                             mode: *mode,
                         })
                     }
-                    _ => return Err("file.write contents must be a string".into()),
+                    value => return Err(format!(
+                        "file.write contents must be a string (got {})",
+                        match value {
+                            Value::Number(_) => "number",
+                            Value::Boolean(_) => "boolean",
+                            Value::Null => "null",
+                            Value::Array(_) => "array",
+                            Value::RuntimeArray(_) => "runtime array",
+                            Value::RuntimeBoolean(_) => "runtime boolean",
+                            Value::RuntimeNumber(_) => "runtime number",
+                            Value::ProcessHandle(_) => "process handle",
+                            Value::NetworkHandle(_) => "network handle",
+                            Value::String(_) | Value::RuntimeString(_) => "string",
+                        }
+                    )),
                 }
             }
             parser::Statement::FileCreate(path) => {

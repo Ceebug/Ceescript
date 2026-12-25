@@ -1246,6 +1246,12 @@ char *cs_utf8_case_convert(const char *text, int uppercase) {
 }
 
 size_t cs_utf8_length(const char *text) { return text == NULL ? 0 : cs_utf8_character_count(text); }
+double cs_utf8_length_owned(char *text) {
+    if (text == NULL) return 0.0;
+    size_t length = cs_utf8_length(text);
+    free(text);
+    return (double)length;
+}
 char *cs_utf8_character_at(const char *text, size_t index) {
     if (text == NULL) return NULL;
     return cs_utf8_slice(text, index, index + 1);

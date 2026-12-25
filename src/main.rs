@@ -6643,6 +6643,23 @@ fn c_runtime_expression(
             .ok_or_else(|| format!("Runtime-native function references unsupported variable '{name}'")),
         parser::Expression::UnaryMinus(value) => Ok(format!("(-{})", c_runtime_expression(value, parameters, locals, string_parameters, functions)?)),
         parser::Expression::Binary { left, op, right } => {
+            if string_parameters && matches!(op, parser::BinaryOp::Equal | parser::BinaryOp::NotEqual) {
+                let (parameter_name, literal) = match (&**left, &**right) {
+                    (parser::Expression::Variable(name), parser::Expression::String(value))
+                    | (parser::Expression::String(value), parser::Expression::Variable(name))
+                        if parameters.contains_key(name) => (name, value),
+                    _ => ("", ""),
+                };
+                if !parameter_name.is_empty() {
+                    let parameter = format!("arg{}", parameters[parameter_name]);
+                    let comparison = format!("strcmp({parameter}, {literal:?})");
+                    return Ok(if *op == parser::BinaryOp::Equal {
+                        format!("({comparison} == 0)")
+                    } else {
+                        format!("({comparison} != 0)")
+                    });
+                }
+            }
             let left = c_runtime_expression(left, parameters, locals, string_parameters, functions)?;
             let right = c_runtime_expression(right, parameters, locals, string_parameters, functions)?;
             let operator = match op {
@@ -6703,7 +6720,7 @@ fn c_runtime_statements(
     for statement in statements {
         match statement {
             parser::Statement::Return(expression) => {
-                output.push_str(&format!("{pad}result = {};\n", c_runtime_expression(expression, parameters, locals, functions)?));
+                output.push_str(&format!("{pad}result = {};\n", c_runtime_expression(expression, parameters, locals, string_parameters, functions)?));
             }
             parser::Statement::Exit(_) => output.push_str(&format!("{pad}return result;\n")),
             parser::Statement::Assign { name, value, .. }
@@ -6711,7 +6728,7 @@ fn c_runtime_statements(
                 let target = parameters.get(name).map(|index| format!("arg{index}"))
                     .or_else(|| locals.get(name).cloned())
                     .ok_or_else(|| format!("Unsupported runtime-native assignment target '{name}'"))?;
-                output.push_str(&format!("{pad}{target} = {};\n", c_runtime_expression(value, parameters, locals, functions)?));
+                output.push_str(&format!("{pad}{target} = {};\n", c_runtime_expression(value, parameters, locals, string_parameters, functions)?));
             }
             parser::Statement::Increment { name, amount } => {
                 let target = parameters.get(name).map(|index| format!("arg{index}"))

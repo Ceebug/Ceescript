@@ -1197,8 +1197,106 @@ fn collect_runtime_private_names(statements: &[parser::Statement]) -> HashSet<St
     names
 }
 
+fn infer_runtime_string_parameters(function: &UserFunction) -> bool {
+    if function.parameters.is_empty() { return false; }
+    let mut string_parameters = HashSet::new();
+    let mut other_parameters = HashSet::new();
+
+    fn mark_non_string(expression: &parser::Expression, parameters: &[String], marked: &mut HashSet<String>) {
+        match expression {
+            parser::Expression::Variable(name) if parameters.contains(name) => { marked.insert(name.clone()); }
+            parser::Expression::Binary { left, right, .. } => {
+                mark_non_string(left, parameters, marked);
+                mark_non_string(right, parameters, marked);
+            }
+            parser::Expression::UnaryMinus(value) => mark_non_string(value, parameters, marked),
+            parser::Expression::Call { arguments, .. } | parser::Expression::Array(arguments) => {
+                for argument in arguments { mark_non_string(argument, parameters, marked); }
+            }
+            _ => {}
+        }
+    }
+
+    fn visit_expression(expression: &parser::Expression, parameters: &[String], strings: &mut HashSet<String>, others: &mut HashSet<String>) {
+        match expression {
+            parser::Expression::Binary { left, op, right } => {
+                let string_comparison = matches!(op, parser::BinaryOp::Equal | parser::BinaryOp::NotEqual);
+                if string_comparison {
+                    match (&**left, &**right) {
+                        (parser::Expression::Variable(name), parser::Expression::String(_))
+                        | (parser::Expression::String(_), parser::Expression::Variable(name))
+                            if parameters.contains(name) => { strings.insert(name.clone()); }
+                        _ => mark_non_string(expression, parameters, others),
+                    }
+                } else {
+                    mark_non_string(expression, parameters, others);
+                }
+                visit_expression(left, parameters, strings, others);
+                visit_expression(right, parameters, strings, others);
+            }
+            parser::Expression::UnaryMinus(value) => {
+                mark_non_string(value, parameters, others);
+                visit_expression(value, parameters, strings, others);
+            }
+            parser::Expression::Call { arguments, .. } | parser::Expression::Array(arguments) => {
+                for argument in arguments {
+                    mark_non_string(argument, parameters, others);
+                    visit_expression(argument, parameters, strings, others);
+                }
+            }
+            parser::Expression::Index(receiver, index) => {
+                mark_non_string(receiver, parameters, others);
+                mark_non_string(index, parameters, others);
+            }
+            parser::Expression::MethodCall { receiver, arguments, .. } => {
+                mark_non_string(receiver, parameters, others);
+                for argument in arguments { mark_non_string(argument, parameters, others); }
+            }
+            parser::Expression::Property { receiver, .. } | parser::Expression::FileRead(receiver) => mark_non_string(receiver, parameters, others),
+            _ => {}
+        }
+    }
+
+    fn visit_statements(statements: &[parser::Statement], parameters: &[String], strings: &mut HashSet<String>, others: &mut HashSet<String>) {
+        for statement in statements {
+            match statement {
+                parser::Statement::Return(expression) | parser::Statement::Exit(expression) | parser::Statement::ExitApp(expression)
+                | parser::Statement::Print(expression) | parser::Statement::Expression(expression) => visit_expression(expression, parameters, strings, others),
+                parser::Statement::Assign { value, .. } | parser::Statement::PrivateAssign { value, .. } => visit_expression(value, parameters, strings, others),
+                parser::Statement::CompoundAssign { name, value, .. } => {
+                    if parameters.contains(name) { others.insert(name.clone()); }
+                    visit_expression(value, parameters, strings, others);
+                }
+                parser::Statement::Increment { name, .. } => { if parameters.contains(name) { others.insert(name.clone()); } }
+                parser::Statement::If { condition, then_branch, else_branch } => {
+                    visit_expression(condition, parameters, strings, others);
+                    visit_statements(then_branch, parameters, strings, others);
+                    visit_statements(else_branch, parameters, strings, others);
+                }
+                parser::Statement::While { condition, body } => {
+                    visit_expression(condition, parameters, strings, others);
+                    visit_statements(body, parameters, strings, others);
+                }
+                parser::Statement::FileWrite { path, contents, .. } => {
+                    visit_expression(path, parameters, strings, others);
+                    visit_expression(contents, parameters, strings, others);
+                }
+                parser::Statement::FileCreate(path) | parser::Statement::FileDelete(path) => visit_expression(path, parameters, strings, others),
+                parser::Statement::FileRename { source, destination } => {
+                    visit_expression(source, parameters, strings, others);
+                    visit_expression(destination, parameters, strings, others);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    visit_statements(&function.body, &function.parameters, &mut string_parameters, &mut other_parameters);
+    function.parameters.iter().all(|parameter| string_parameters.contains(parameter) && !other_parameters.contains(parameter))
+}
+
 fn infer_runtime_function_kinds(functions: &mut HashMap<String, UserFunction>) {
-    let mut inferred = HashMap::<String, FunctionReturnKind>::new();
+    for function in functions.values_mut() {\n        function.runtime_string_parameters = infer_runtime_string_parameters(function);\n    }\n    let mut inferred = HashMap::<String, FunctionReturnKind>::new();
     for _ in 0..functions.len().max(1) {
         let snapshot = inferred.clone();
         let mut changed = false;

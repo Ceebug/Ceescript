@@ -9788,13 +9788,26 @@ fn first_unsupported_runtime_statement_shape(
                 continue;
             }
             match statement {
-                parser::Statement::If { then_branch, else_branch, .. } => {
+                parser::Statement::If { condition, then_branch, else_branch } => {
                     if let Some(shape) = find(then_branch, function, locals, known_functions) {
                         return Some(shape);
                     }
                     if let Some(shape) = find(else_branch, function, locals, known_functions) {
                         return Some(shape);
                     }
+                    return Some(format!(
+                        "if-condition[shape={}, expression_supported={}, boolean_shape={}]",
+                        expression_kind(condition),
+                        expression_supported(
+                            condition,
+                            &function.parameters,
+                            locals,
+                            &function.runtime_string_parameters,
+                            known_functions,
+                        ),
+                        matches!(condition, parser::Expression::Boolean(_) | parser::Expression::Binary { op: parser::BinaryOp::Equal | parser::BinaryOp::NotEqual | parser::BinaryOp::Greater | parser::BinaryOp::Less | parser::BinaryOp::GreaterEqual | parser::BinaryOp::LessEqual | parser::BinaryOp::And | parser::BinaryOp::Or, .. })
+                            || matches!(condition, parser::Expression::MethodCall { name, .. } if matches!(name.as_str(), "contains" | "includes")),
+                    ));
                 }
                 parser::Statement::While { body, .. } => {
                     if let Some(shape) = find(body, function, locals, known_functions) {

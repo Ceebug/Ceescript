@@ -4628,6 +4628,9 @@ fn c_runtime_statements(
     for statement in statements {
         if let parser::Statement::Located { line, column, statement: inner } = statement {
             if let parser::Statement::While { condition, body } = inner.as_ref() {
+                if !c_runtime_expression_is_boolean(condition, locals, functions) {
+                    return Err("while condition must be a boolean".into());
+                }
                 let condition = c_runtime_expression(condition, parameters, locals, string_parameters, functions)?;
                 output.push_str(&format!(
                     "{pad}while ((cs_runtime_set_location({line}, {column}), ({condition}))) {{\n"
@@ -4933,6 +4936,9 @@ fn c_runtime_statements(
                 ));
             }
             parser::Statement::If { condition, then_branch, else_branch } => {
+                if !c_runtime_expression_is_boolean(condition, locals, functions) {
+                    return Err("if condition must be a boolean".into());
+                }
                 output.push_str(&format!("{pad}if ({}) {{\n", c_runtime_expression(condition, parameters, locals, string_parameters, functions)?));
                 output.push_str(&c_runtime_statements(then_branch, parameters, locals, string_parameters, functions, string_return, program_entry, indent + 1)?);
                 if else_branch.is_empty() {
@@ -4944,6 +4950,9 @@ fn c_runtime_statements(
                 }
             }
             parser::Statement::While { condition, body } => {
+                if !c_runtime_expression_is_boolean(condition, locals, functions) {
+                    return Err("while condition must be a boolean".into());
+                }
                 output.push_str(&format!("{pad}while ({}) {{\n", c_runtime_expression(condition, parameters, locals, string_parameters, functions)?));
                 output.push_str(&c_runtime_statements(body, parameters, locals, string_parameters, functions, string_return, program_entry, indent + 1)?);
                 output.push_str(&format!("{pad}}}\n"));

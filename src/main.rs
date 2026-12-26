@@ -3801,26 +3801,33 @@ fn c_runtime_expression(
                     };
                     let target = strip_runtime_array_marker(local).unwrap_or(variable);
                     let global_array = local.starts_with("@globalarray:");
-                    let items = arguments.iter().map(|argument| {
-                        if matches!(argument, parser::Expression::Null) {
-                            return Ok("cs_duplicate_text(\"null\")".to_owned());
-                        }
-                        let value = c_runtime_expression(argument, parameters, locals, string_parameters, functions)?;
-                        if c_runtime_expression_is_boolean(argument, locals, functions) {
-                            Ok(format!("cs_boolean_to_string({value})"))
-                        } else if c_runtime_expression_is_string(argument, parameters, locals, string_parameters, functions) {
-                            if c_runtime_expression_is_owned_string(argument, parameters, locals, string_parameters, functions) { Ok(value) }
-                            else { Ok(format!("cs_duplicate_text({value})")) }
+                    let mut declarations = Vec::new();
+                    let mut items = Vec::new();
+                    for (index, argument) in arguments.iter().enumerate() {
+                        let value = if matches!(argument, parser::Expression::Null) {
+                            "cs_duplicate_text(\"null\")".to_owned()
                         } else {
-                            Ok(format!("cs_number_to_string({value})"))
-                        }
-                    }).collect::<Result<Vec<_>, String>>()?;
-                    let prepend = if matches!(name.as_str(), "prepend" | "unshift") { 1 } else { 0 };
-                    if global_array {
-                        Ok(format!("cs_global_array_insert_owned_ref({variable:?}, (char *[]){{{}}}, {}, {prepend})", items.join(", "), items.len()))
-                    } else {
-                        Ok(format!("cs_array_insert_owned_ref(&{target}, (char *[]){{{}}}, {}, {prepend})", items.join(", "), items.len()))
+                            let value = c_runtime_expression(argument, parameters, locals, string_parameters, functions)?;
+                            if c_runtime_expression_is_boolean(argument, locals, functions) {
+                                format!("cs_boolean_to_string({value})")
+                            } else if c_runtime_expression_is_string(argument, parameters, locals, string_parameters, functions) {
+                                if c_runtime_expression_is_owned_string(argument, parameters, locals, string_parameters, functions) { value }
+                                else { format!("cs_duplicate_text({value})") }
+                            } else {
+                                format!("cs_number_to_string({value})")
+                            }
+                        };
+                        let temporary = format!("csc_array_item_{index}");
+                        declarations.push(format!("char *{temporary} = {value};"));
+                        items.push(temporary);
                     }
+                    let prepend = if matches!(name.as_str(), "prepend" | "unshift") { 1 } else { 0 };
+                    let call = if global_array {
+                        format!("cs_global_array_insert_owned_ref({variable:?}, (char *[]){{{}}}, {}, {prepend})", items.join(", "), items.len())
+                    } else {
+                        format!("cs_array_insert_owned_ref(&{target}, (char *[]){{{}}}, {}, {prepend})", items.join(", "), items.len())
+                    };
+                    Ok(format!("({{ {} {call}; }})", declarations.join(" ")))
                 }
                 "splice" if arguments.len() >= 2 => {
                     let parser::Expression::Variable(variable) = receiver.as_ref() else {

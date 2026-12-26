@@ -4595,7 +4595,7 @@ fn c_runtime_statements(
                 let (contents_value, contents_owned) = c_runtime_string_coercion(contents, parameters, locals, string_parameters, functions)?;
                 let contents_value = if contents_owned { contents_value } else { format!("cs_duplicate_text({contents_value})") };
                 let append = if *mode == parser::WriteMode::Append { 1 } else { 0 };
-                output.push_str(&format!("{pad}cs_file_write_owned({path_value}, {contents_value}, {append});\\n"));
+                output.push_str(&format!("{pad}cs_file_write_owned({path_value}, {contents_value}, {append});\n"));
             }
             parser::Statement::FileCreate(path) => {
                 if !c_runtime_expression_is_string(path, parameters, locals, string_parameters, functions) {
@@ -4607,7 +4607,7 @@ fn c_runtime_statements(
                 } else {
                     format!("cs_duplicate_text({value})")
                 };
-                output.push_str(&format!("{pad}cs_file_create_owned({value});\\n"));
+                output.push_str(&format!("{pad}cs_file_create_owned({value});\n"));
             }
             parser::Statement::FileDelete(path) => {
                 if !c_runtime_expression_is_string(path, parameters, locals, string_parameters, functions) {
@@ -4640,7 +4640,7 @@ fn c_runtime_statements(
                     format!("cs_duplicate_text({destination_value})")
                 };
                 output.push_str(&format!(
-                    "{pad}{{ char *runtime_source = {source_value}; char *runtime_destination = {destination_value}; cs_file_rename_owned(runtime_source, runtime_destination); }}\\n"
+                    "{pad}{{ char *runtime_source = {source_value}; char *runtime_destination = {destination_value}; cs_file_rename_owned(runtime_source, runtime_destination); }}\n"
                 ));
             }
             parser::Statement::Exit(expression) => {

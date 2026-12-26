@@ -8702,7 +8702,7 @@ fn c_runtime_string_literal(value: &str) -> Result<String, String> {
             b'"' => literal.push_str("\\\""),
             b'\\' => literal.push_str("\\\\"),
             0x20..=0x7e => literal.push(*byte as char),
-            byte => literal.push_str(&format!("\\\\{:03o}", byte)),
+            byte => literal.push_str(&format!("\\{:03o}", byte)),
         }
     }
     literal.push('"');

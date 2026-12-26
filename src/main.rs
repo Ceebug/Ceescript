@@ -1739,11 +1739,9 @@ fn infer_runtime_string_parameters(
                         (parser::Expression::Variable(name), parser::Expression::String(_))
                         | (parser::Expression::String(_), parser::Expression::Variable(name))
                             if parameters.contains(name) => { strings.insert(name.clone()); }
-                        (parser::Expression::Variable(left), parser::Expression::Variable(right))
-                            if parameters.contains(left) && parameters.contains(right) => {
-                                strings.insert(left.clone());
-                                strings.insert(right.clone());
-                            }
+                        // Addition of two parameters is type-ambiguous. Let call-site
+                        // inference decide whether they are strings or numbers.
+                        (parser::Expression::Variable(_), parser::Expression::Variable(_)) => {}
                         (parser::Expression::Variable(name), parser::Expression::Call { .. })
                         | (parser::Expression::Call { .. }, parser::Expression::Variable(name))
                             if parameters.contains(name) => { strings.insert(name.clone()); }

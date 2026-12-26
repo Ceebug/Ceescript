@@ -1570,6 +1570,124 @@ fn collect_runtime_array_private_names(
     arrays
 }
 
+fn collect_runtime_array_depth_private_names(
+    statements: &[parser::Statement],
+    parameters: &[String],
+    array_parameters: &[bool],
+    known_arrays: &HashSet<String>,
+) -> HashMap<String, usize> {
+    let private_names = collect_runtime_private_names(statements);
+    let mut depths = HashMap::new();
+    for (index, parameter) in parameters.iter().enumerate() {
+        if array_parameters.get(index).copied().unwrap_or(false) {
+            depths.insert(parameter.clone(), 1);
+        }
+    }
+    fn expression_depth(
+        expression: &parser::Expression,
+        depths: &HashMap<String, usize>,
+        known_arrays: &HashSet<String>,
+    ) -> usize {
+        match expression {
+            parser::Expression::Array(items) => {
+                if items.is_empty() { return 1; }
+                let child_depths = items.iter().map(|item| expression_depth(item, depths, known_arrays)).collect::<Vec<_>>();
+                if child_depths.iter().all(|depth| *depth > 0) {
+                    1 + child_depths.into_iter().min().unwrap_or(0)
+                } else {
+                    1
+                }
+            }
+            parser::Expression::Variable(name) =>
+                depths.get(name).copied().or_else(|| known_arrays.contains(name).then_some(1)).unwrap_or(0),
+            parser::Expression::Index(receiver, _) => expression_depth(receiver, depths, known_arrays).saturating_sub(1),
+            parser::Expression::MethodCall { receiver, name, .. } if matches!(name.as_str(), "slice" | "splice") =>
+                expression_depth(receiver, depths, known_arrays),
+            parser::Expression::Call { name, arguments } => {
+                if let Some(method) = runtime_dotted_method_expression(name, arguments) {
+                    expression_depth(&method, depths, known_arrays)
+                } else if matches!(name.as_str(), "file.list" | "getkey") || known_arrays.contains(name) {
+                    1
+                } else {
+                    0
+                }
+            }
+            _ => 0,
+        }
+    }
+    fn visit(
+        statements: &[parser::Statement],
+        private_names: &HashSet<String>,
+        known_arrays: &HashSet<String>,
+        depths: &mut HashMap<String, usize>,
+    ) {
+        for statement in statements {
+            match statement {
+                parser::Statement::Assign { name, value, .. } | parser::Statement::PrivateAssign { name, value }
+                    if private_names.contains(name) => {
+                    let depth = expression_depth(value, depths, known_arrays);
+                    if depth == 0 { depths.remove(name); } else { depths.insert(name.clone(), depth); }
+                }
+                parser::Statement::If { then_branch, else_branch, .. } => {
+                    visit(then_branch, private_names, known_arrays, depths);
+                    visit(else_branch, private_names, known_arrays, depths);
+                }
+                parser::Statement::While { body, .. } =>
+                    visit(body, private_names, known_arrays, depths),
+                _ => {}
+            }
+        }
+    }
+    visit(statements, &private_names, known_arrays, &mut depths);
+    depths
+}
+
+fn strip_runtime_array_marker(local: &str) -> Option<&str> {
+    if let Some(name) = strip_runtime_array_marker(local) {
+        return Some(name);
+    }
+    let rest = local.strip_prefix("@array")?;
+    let (depth, name) = rest.split_once(':')?;
+    (depth.parse::<usize>().ok().is_some_and(|depth| depth >= 2)).then_some(name)
+}
+
+fn c_runtime_array_depth(
+    expression: &parser::Expression,
+    locals: &HashMap<String, String>,
+    functions: &HashMap<String, UserFunction>,
+) -> usize {
+    match expression {
+        parser::Expression::Array(items) => {
+            if items.is_empty() { return 1; }
+            let depths = items.iter().map(|item| c_runtime_array_depth(item, locals, functions)).collect::<Vec<_>>();
+            if depths.iter().all(|depth| *depth > 0) { 1 + depths.into_iter().min().unwrap_or(0) } else { 1 }
+        }
+        parser::Expression::Variable(name) => locals.get(name).and_then(|local| {
+            if local.starts_with("@globalarray:") || local.starts_with("@array:") {
+                Some(1)
+            } else {
+                let rest = local.strip_prefix("@array")?;
+                let (depth, _) = rest.split_once(':')?;
+                depth.parse::<usize>().ok().filter(|depth| *depth >= 2)
+            }
+        }).unwrap_or(0),
+        parser::Expression::Index(receiver, _) => c_runtime_array_depth(receiver, locals, functions).saturating_sub(1),
+        parser::Expression::MethodCall { receiver, name, .. } if matches!(name.as_str(), "slice" | "splice") =>
+            c_runtime_array_depth(receiver, locals, functions),
+        parser::Expression::Call { name, arguments } => {
+            if let Some(method) = runtime_dotted_method_expression(name, arguments) {
+                c_runtime_array_depth(&method, locals, functions)
+            } else if matches!(name.as_str(), "file.list" | "getkey")
+                || functions.get(name).is_some_and(|function| function.runtime_array_return) {
+                1
+            } else {
+                0
+            }
+        }
+        _ => 0,
+    }
+}
+
 fn runtime_parameter_is_string(parameters: &[String], parameter_types: &[bool], name: &str) -> bool {
     parameters.iter().position(|parameter| parameter == name)
         .and_then(|index| parameter_types.get(index))
@@ -8590,7 +8708,7 @@ fn c_runtime_expression_is_string(
     match expression {
         parser::Expression::Null | parser::Expression::String(_) | parser::Expression::FileRead(_) | parser::Expression::Array(_) | parser::Expression::Index(_, _) => true,
         parser::Expression::Variable(name) => runtime_c_parameter_is_string(parameters, string_parameters, name)
-            || locals.get(name).is_some_and(|local| local.starts_with("@string:") || local.starts_with("@array:") || local.starts_with("@globalstring:") || local.starts_with("@globalarray:")),
+            || locals.get(name).is_some_and(|local| local.starts_with("@string:") || local.starts_with("@array") || local.starts_with("@globalstring:") || local.starts_with("@globalarray:")),
         parser::Expression::Binary { left, op: parser::BinaryOp::Add, right } =>
             c_runtime_expression_is_string(left, parameters, locals, string_parameters, functions)
                 || c_runtime_expression_is_string(right, parameters, locals, string_parameters, functions),
@@ -8617,20 +8735,7 @@ fn c_runtime_expression_is_array(
     locals: &HashMap<String, String>,
     functions: &HashMap<String, UserFunction>,
 ) -> bool {
-    match expression {
-        parser::Expression::Array(_) => true,
-        parser::Expression::Variable(name) => locals.get(name).is_some_and(|local| local.starts_with("@array:") || local.starts_with("@globalarray:")),
-        parser::Expression::Call { name, arguments } => {
-            if let Some(method) = runtime_dotted_method_expression(name, arguments) {
-                c_runtime_expression_is_array(&method, locals, functions)
-            } else {
-                matches!(name.as_str(), "file.list" | "getkey")
-                    || functions.get(name).is_some_and(|function| function.runtime_array_return)
-            }
-        },
-        parser::Expression::MethodCall { receiver, name, .. } if matches!(name.as_str(), "slice" | "splice") => c_runtime_expression_is_array(receiver, locals, functions),
-        _ => false,
-    }
+    c_runtime_array_depth(expression, locals, functions) > 0
 }
 
 fn c_runtime_string_coercion(
@@ -8868,7 +8973,7 @@ fn c_runtime_expression(
                 } else if local.starts_with("@globalnumber:") {
                     format!("cs_global_get_number({name:?})")
                 } else {
-                    local.strip_prefix("@string:").or_else(|| local.strip_prefix("@array:"))
+                    local.strip_prefix("@string:").or_else(|| strip_runtime_array_marker(local))
                         .map(|value| format!("cs_duplicate_text({value})"))
                         .unwrap_or_else(|| local.clone())
                 }
@@ -8911,10 +9016,10 @@ fn c_runtime_expression(
                     let parser::Expression::Variable(variable) = receiver.as_ref() else {
                         return Err("Runtime-native array insertion requires a mutable local array receiver".into());
                     };
-                    let Some(local) = locals.get(variable).filter(|local| local.starts_with("@array:") || local.starts_with("@globalarray:")) else {
+                    let Some(local) = locals.get(variable).filter(|local| local.starts_with("@array") || local.starts_with("@globalarray:")) else {
                         return Err("Runtime-native array insertion requires a mutable array receiver".into());
                     };
-                    let target = local.strip_prefix("@array:").unwrap_or(variable);
+                    let target = strip_runtime_array_marker(local).unwrap_or(variable);
                     let global_array = local.starts_with("@globalarray:");
                     let items = arguments.iter().map(|argument| {
                         if matches!(argument, parser::Expression::Null) {
@@ -8941,10 +9046,10 @@ fn c_runtime_expression(
                     let parser::Expression::Variable(variable) = receiver.as_ref() else {
                         return Err("Runtime-native array splice requires a mutable local array receiver".into());
                     };
-                    let Some(local) = locals.get(variable).filter(|local| local.starts_with("@array:") || local.starts_with("@globalarray:")) else {
+                    let Some(local) = locals.get(variable).filter(|local| local.starts_with("@array") || local.starts_with("@globalarray:")) else {
                         return Err("Runtime-native array splice requires a mutable array receiver".into());
                     };
-                    let target = local.strip_prefix("@array:").unwrap_or(variable);
+                    let target = strip_runtime_array_marker(local).unwrap_or(variable);
                     let global_array = local.starts_with("@globalarray:");
                     let start = c_runtime_expression(&arguments[0], parameters, locals, string_parameters, functions)?;
                     let remove_count = c_runtime_expression(&arguments[1], parameters, locals, string_parameters, functions)?;
@@ -8972,13 +9077,13 @@ fn c_runtime_expression(
                     let parser::Expression::Variable(variable) = receiver.as_ref() else {
                         return Err(format!("Runtime-native array '{name}' requires a mutable local array receiver"));
                     };
-                    let Some(local) = locals.get(variable).filter(|local| local.starts_with("@array:") || local.starts_with("@globalarray:")) else {
+                    let Some(local) = locals.get(variable).filter(|local| local.starts_with("@array") || local.starts_with("@globalarray:")) else {
                         return Err(format!("Runtime-native array '{name}' requires a mutable array receiver"));
                     };
                     if local.starts_with("@globalarray:") {
                         Ok(format!("cs_global_array_remove_owned_ref({variable:?}, {})", if name == "shift" { 1 } else { 0 }))
                     } else {
-                        let target = local.strip_prefix("@array:").unwrap();
+                        let target = strip_runtime_array_marker(local).unwrap();
                         Ok(format!("cs_array_remove_owned_ref(&{target}, {})", if name == "shift" { 1 } else { 0 }))
                     }
                 }
@@ -9488,7 +9593,7 @@ fn c_runtime_expression(
 }
 
 fn c_runtime_local_name(locals: &HashMap<String, String>, name: &str) -> Option<String> {
-    locals.get(name).map(|local| local.strip_prefix("@string:").or_else(|| local.strip_prefix("@array:")).or_else(|| local.strip_prefix("@boolean:")).unwrap_or(local).to_owned())
+    locals.get(name).map(|local| local.strip_prefix("@string:").or_else(|| strip_runtime_array_marker(local)).or_else(|| local.strip_prefix("@boolean:")).unwrap_or(local).to_owned())
 }
 
 fn c_runtime_statements(
@@ -9590,7 +9695,7 @@ fn c_runtime_statements(
                         return Err(format!("Runtime-native constant '{name}' cannot replace a function parameter"));
                     }
                     if let Some(local) = locals.get(name).filter(|local| !local.starts_with("@global")) {
-                        let local_name = local.strip_prefix("@string:").or_else(|| local.strip_prefix("@array:")).or_else(|| local.strip_prefix("@boolean:")).unwrap_or(local);
+                        let local_name = local.strip_prefix("@string:").or_else(|| strip_runtime_array_marker(local)).or_else(|| local.strip_prefix("@boolean:")).unwrap_or(local);
                         let escaped_name = name.replace('\\', "\\\\").replace('"', "\\\"");
                         output.push_str(&format!("{pad}if ({local_name}_initialized) {{ (void)cs_stderr_write(\"Ceescript runtime error: constant '{escaped_name}' cannot be reassigned\\n\"); exit(EXIT_FAILURE); }} {local_name}_initialized = 1;\n"));
                     }
@@ -9617,7 +9722,7 @@ fn c_runtime_statements(
                     .or_else(|| c_runtime_local_name(locals, name))
                     .ok_or_else(|| format!("Unsupported runtime-native assignment target '{name}'"))?;
                 let value_code = c_runtime_expression(value, parameters, locals, string_parameters, functions)?;
-                if locals.get(name).is_some_and(|local| local.starts_with("@string:") || local.starts_with("@array:")) {
+                if locals.get(name).is_some_and(|local| local.starts_with("@string:") || local.starts_with("@array")) {
                     let value_code = if c_runtime_expression_is_owned_string(value, parameters, locals, string_parameters, functions) {
                         value_code
                     } else {
@@ -9665,7 +9770,7 @@ fn c_runtime_statements(
                     .ok_or_else(|| format!("Unsupported runtime-native compound assignment target '{name}'"))?;
                 let value_expression = value;
                 let value = c_runtime_expression(value_expression, parameters, locals, string_parameters, functions)?;
-                let target_owned = locals.get(name).is_some_and(|local| local.starts_with("@string:") || local.starts_with("@array:"));
+                let target_owned = locals.get(name).is_some_and(|local| local.starts_with("@string:") || local.starts_with("@array"));
                 if (runtime_c_parameter_is_string(parameters, string_parameters, name) || target_owned) && *op == parser::BinaryOp::Add {
                     let (value, value_owned) = c_runtime_string_coercion(value_expression, parameters, locals, string_parameters, functions)?;
                     let helper = match (target_owned, value_owned) {
@@ -9778,10 +9883,16 @@ fn generate_runtime_function_source(program: &parser::Program) -> Result<String,
         let array_local_names = collect_runtime_array_private_names(
             &function.body, &function.parameters, &function.runtime_string_parameters, &known, &array_return_names,
         );
+        let array_depths = collect_runtime_array_depth_private_names(
+            &function.body, &function.parameters, &function.runtime_array_parameters, &array_return_names,
+        );
         let mut locals = local_names.iter().enumerate()
             .map(|(index, local)| (
                 local.clone(),
-                if array_local_names.contains(local) { format!("@array:local{index}") }
+                if array_local_names.contains(local) {
+                    let depth = array_depths.get(local).copied().unwrap_or(1);
+                    if depth > 1 { format!("@array{depth}:local{index}") } else { format!("@array:local{index}") }
+                }
                 else if string_local_names.contains(local) { format!("@string:local{index}") }
                 else if boolean_local_names.contains(local) { format!("@boolean:local{index}") }
                 else { format!("local{index}") },
@@ -9816,8 +9927,8 @@ fn generate_runtime_function_source(program: &parser::Program) -> Result<String,
         /* Array arguments arrive as owned values and are released at this call boundary. */
         for (name, local) in &locals {
             if parameters.contains_key(name) || local.starts_with("@global") { continue; }
-            let local_name = local.strip_prefix("@string:").or_else(|| local.strip_prefix("@array:")).or_else(|| local.strip_prefix("@boolean:")).unwrap_or(local);
-            if local.starts_with("@string:") || local.starts_with("@array:") {
+            let local_name = local.strip_prefix("@string:").or_else(|| strip_runtime_array_marker(local)).or_else(|| local.strip_prefix("@boolean:")).unwrap_or(local);
+            if local.starts_with("@string:") || local.starts_with("@array") {
                 source.push_str(&format!("    char *{local_name} = NULL;\n"));
             } else if local.starts_with("@boolean:") {
                 source.push_str(&format!("    int32_t {local_name} = 0;\n"));
@@ -9838,7 +9949,7 @@ fn generate_runtime_function_source(program: &parser::Program) -> Result<String,
         source.push_str("csc_cleanup:\n");
         for (name, local) in &locals {
             if parameters.contains_key(name) || local.starts_with("@global") { continue; }
-            if let Some(local_name) = local.strip_prefix("@string:").or_else(|| local.strip_prefix("@array:")) {
+            if let Some(local_name) = local.strip_prefix("@string:").or_else(|| strip_runtime_array_marker(local)) {
                 source.push_str(&format!("    free({local_name});\n"));
             }
         }

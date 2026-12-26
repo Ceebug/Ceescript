@@ -2846,6 +2846,11 @@ fn runtime_function_body_supported(
                 )
             }
             parser::Expression::UnaryMinus(value) => expression_supported(value, parameters, locals, string_parameters, known),
+            parser::Expression::Binary { left, op: parser::BinaryOp::And | parser::BinaryOp::Or, right } =>
+                expression_returns_boolean(left, locals, known)
+                    && expression_returns_boolean(right, locals, known)
+                    && expression_supported(left, parameters, locals, string_parameters, known)
+                    && expression_supported(right, parameters, locals, string_parameters, known),
             parser::Expression::Binary { left, op, right } => {
                 let string_comparison = matches!(op, parser::BinaryOp::Equal | parser::BinaryOp::NotEqual | parser::BinaryOp::Greater | parser::BinaryOp::Less | parser::BinaryOp::GreaterEqual | parser::BinaryOp::LessEqual)
                     && printable_string_expression(left, parameters, locals, string_parameters, known)

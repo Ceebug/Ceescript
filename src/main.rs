@@ -2701,7 +2701,7 @@ fn infer_callsite_boolean_parameters(
 fn infer_runtime_function_kinds(functions: &mut HashMap<String, UserFunction>, statements: &[parser::Statement]) {
     fn has_function_exit(statements: &[parser::Statement]) -> bool {
         statements.iter().any(|statement| match statement {
-            parser::Statement::Exit(_) => true,
+            parser::Statement::Exit(_) | parser::Statement::ExitApp(_) => true,
             parser::Statement::If { then_branch, else_branch, .. } => has_function_exit(then_branch) || has_function_exit(else_branch),
             parser::Statement::While { body, .. } => has_function_exit(body),
             _ => false,
@@ -3536,6 +3536,8 @@ parser::Expression::Call { name, arguments } if name == "numbertostring" || name
         parser::Statement::Return(expression) => expression_supported(expression, parameters, locals, string_parameters, known),
         // Match the interpreter: exit in a function terminates that function.
         parser::Statement::Exit(_) => true,
+        parser::Statement::ExitApp(expression) =>
+            numeric_expression_supported(expression, parameters, locals, string_parameters, known),
         parser::Statement::Print(expression) => {
             printable_string_expression(expression, parameters, locals, string_parameters, known)
                 || (expression_returns_boolean(expression, locals, known)

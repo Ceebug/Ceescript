@@ -475,6 +475,12 @@ char *cs_random_secure_from_text(const char *count_text) {
     return cs_random_secure((uint32_t)count);
 }
 
+char *cs_random_secure_from_text_checked(const char *count_text) {
+    char *result = cs_random_secure_from_text(count_text);
+    if (result == NULL) cs_runtime_fail("random.secure expects a whole byte count from 1 to 1048576");
+    return result;
+}
+
 char *cs_random_secure_from_text_owned(char *count_text) {
     char *result = cs_random_secure_from_text(count_text);
     free(count_text);

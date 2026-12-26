@@ -1629,7 +1629,7 @@ fn collect_runtime_array_private_names(
                                     _ => false,
                                 }
                             } else {
-                                matches!(name.as_str(), "getkey") || known_arrays.contains(name)
+                                matches!(name.as_str(), "file.list" | "getkey") || known_arrays.contains(name)
                             }
                         },
                         parser::Expression::Variable(variable) => arrays.contains(variable),
@@ -1689,7 +1689,7 @@ fn collect_runtime_array_depth_private_names(
             parser::Expression::Call { name, arguments } => {
                 if let Some(method) = runtime_dotted_method_expression(name, arguments) {
                     expression_depth(&method, depths, known_array_depths)
-                } else if matches!(name.as_str(), "getkey") {
+                } else if matches!(name.as_str(), "file.list" | "getkey") {
                     1
                 } else {
                     known_array_depths.get(name).copied().unwrap_or(0)
@@ -1760,7 +1760,7 @@ fn c_runtime_array_depth(
         parser::Expression::Call { name, arguments } => {
             if let Some(method) = runtime_dotted_method_expression(name, arguments) {
                 c_runtime_array_depth(&method, locals, functions)
-            } else if matches!(name.as_str(), "getkey")
+            } else if matches!(name.as_str(), "file.list" | "getkey")
                 || functions.get(name).is_some_and(|function| function.runtime_array_return_depth > 0) {
                 functions.get(name).map(|function| function.runtime_array_return_depth).filter(|depth| *depth > 0).unwrap_or(1)
             } else {
@@ -2224,7 +2224,7 @@ fn infer_callsite_array_parameter_depths(
             parser::Expression::Call { name, arguments } => {
                 if let Some(method) = runtime_dotted_method_expression(name, arguments) {
                     expression_depth(&method, arrays, functions)
-                } else if matches!(name.as_str(), "getkey")
+                } else if matches!(name.as_str(), "file.list" | "getkey")
                     || functions.get(name).is_some_and(|function| function.runtime_array_return_depth > 0) {
                     functions.get(name).map(|function| function.runtime_array_return_depth).filter(|depth| *depth > 0).unwrap_or(1)
                 } else {
@@ -2486,7 +2486,7 @@ fn collect_runtime_global_arrays(statements: &[parser::Statement]) -> HashSet<St
             parser::Expression::Array(_) => true,
                         parser::Expression::Call { name, arguments } => {
                 if let Some(method) = runtime_dotted_method_expression(name, arguments) { is_array(&method, known) }
-                else { name == "getkey" || known.contains(name) }
+                else { matches!(name.as_str(), "file.list" | "getkey") || known.contains(name) }
             }
             parser::Expression::Variable(name) => known.contains(name),
             parser::Expression::MethodCall { receiver, name, .. } if matches!(name.as_str(), "slice" | "splice") =>
@@ -2540,7 +2540,7 @@ fn infer_function_array_return_depth(
             parser::Expression::Call { name, arguments } => {
                 if let Some(method) = runtime_dotted_method_expression(name, arguments) {
                     expression_depth(&method, locals, known_array_depths)
-                } else if matches!(name.as_str(), "getkey") {
+                } else if matches!(name.as_str(), "file.list" | "getkey") {
                     1
                 } else {
                     known_array_depths.get(name).copied().unwrap_or(0)

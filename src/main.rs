@@ -2956,6 +2956,8 @@ parser::Expression::Call { name, arguments } if name == "numbertostring" || name
                     matches!(&arguments[0], parser::Expression::Variable(axis) if axis == "x" || axis == "y")
                         || printable_string_expression(&arguments[0], parameters, locals, string_parameters, known)
                 )),
+            parser::Expression::Call { name, arguments } if name == "error" =>
+                arguments.len() == 1 && printable_string_expression(&arguments[0], parameters, locals, string_parameters, known),
             parser::Expression::Call { name, arguments } if name == "args.get" =>
                 arguments.len() == 1 && numeric_expression_supported(&arguments[0], parameters, locals, string_parameters, known),
             parser::Expression::Call { name, arguments } if name == "process.start" =>
@@ -3050,6 +3052,8 @@ parser::Expression::Call { name, arguments } if name == "numbertostring" || name
             expression_supported(condition, parameters, locals, string_parameters, known)
                 && expression_returns_boolean(condition, locals, known)
                 && runtime_function_body_supported(body, parameters, locals, string_parameters, known),
+        parser::Statement::Expression(parser::Expression::Call { name, arguments }) if name == "error" =>
+            arguments.len() == 1 && printable_string_expression(&arguments[0], parameters, locals, string_parameters, known),
         parser::Statement::Expression(expression) =>
             expression_supported(expression, parameters, locals, string_parameters, known)
                 || printable_string_expression(expression, parameters, locals, string_parameters, known),

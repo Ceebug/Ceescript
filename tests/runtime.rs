@@ -929,13 +929,15 @@ fn binary_operands_are_evaluated_left_to_right_and_logical_operators_short_circu
     let executable = compile(&directory, r#"
 counter = 0;
 fn next { counter += 1; return counter; exit; }
+fn mark value { print value; return value; exit; }
 print next() + next();
+print mark("left") + mark("right");
 counter = 0;
 if false & next() = 1 { print "unexpected"; } else { print counter; }
 "#);
     let result = Command::new(&executable).output().unwrap();
     assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
-    assert_eq!(stdout_text(&result), "3\n0\n");
+    assert_eq!(stdout_text(&result), "3\nleft\nright\nleftright\n0\n");
     fs::remove_dir_all(directory).unwrap();
 }
 #[test]

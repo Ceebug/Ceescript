@@ -2241,6 +2241,10 @@ fn infer_callsite_array_parameter_depths(
     collect_statements(statements, &mut arrays, functions, &mut observations);
     for function in functions.values() {
         let mut function_arrays = arrays.clone();
+        for (index, parameter) in function.parameters.iter().enumerate() {
+            let depth = function.runtime_array_parameter_depths.get(index).copied().unwrap_or(0);
+            if depth > 0 { function_arrays.insert(parameter.clone(), depth); }
+        }
         collect_statements(&function.body, &mut function_arrays, functions, &mut observations);
     }
     observations.into_iter().map(|(name, calls)| {
@@ -2564,6 +2568,38 @@ fn infer_runtime_function_kinds(functions: &mut HashMap<String, UserFunction>, s
     }
     for (name, function) in functions.iter_mut() {
         function.runtime_array_return = known_arrays.contains(name);
+        function.runtime_array_return_depth = if function.runtime_array_return { 1 } else { 0 };
+    }
+    let mut array_return_depths = known_arrays.iter()
+        .map(|name| (name.clone(), 1usize))
+        .collect::<HashMap<_, _>>();
+    for name in &global_arrays { array_return_depths.entry(name.clone()).or_insert(1); }
+    for _ in 0..functions.len().max(1) {
+        let refined_parameters = infer_callsite_array_parameter_depths(statements, functions);
+        let mut changed = false;
+        for (name, function) in functions.iter_mut() {
+            let depths = refined_parameters.get(name).cloned().unwrap_or_else(|| vec![0; function.parameters.len()]);
+            if function.runtime_array_parameter_depths != depths {
+                function.runtime_array_parameter_depths = depths;
+                function.runtime_array_parameters = function.runtime_array_parameter_depths.iter().map(|depth| *depth > 0).collect();
+                changed = true;
+            }
+        }
+        let mut refined_returns = array_return_depths.clone();
+        for (name, function) in functions.iter() {
+            if !function.runtime_array_return { continue; }
+            let depth = infer_function_array_return_depth(function, &array_return_depths);
+            let previous = refined_returns.get(name).copied().unwrap_or(1);
+            if depth > previous {
+                refined_returns.insert(name.clone(), depth);
+                changed = true;
+            }
+        }
+        array_return_depths = refined_returns;
+        for (name, function) in functions.iter_mut() {
+            function.runtime_array_return_depth = array_return_depths.get(name).copied().unwrap_or(0);
+        }
+        if !changed { break; }
     }
     known_arrays.extend(global_arrays.iter().cloned());
 

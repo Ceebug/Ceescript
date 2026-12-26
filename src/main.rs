@@ -891,6 +891,7 @@ struct UserFunction {
     runtime_kind: Option<FunctionReturnKind>,
     runtime_string_parameters: Vec<bool>,
     runtime_array_parameters: Vec<bool>,
+    runtime_array_parameter_depths: Vec<usize>,
     runtime_array_return: bool,
     runtime_alias_target: Option<String>,
     runtime_global_types: HashMap<String, FunctionReturnKind>,
@@ -1258,6 +1259,7 @@ fn collect_functions(
                             runtime_kind: None,
                             runtime_string_parameters: Vec::new(),
                             runtime_array_parameters: Vec::new(),
+                            runtime_array_parameter_depths: Vec::new(),
                             runtime_array_return: false,
                             runtime_alias_target: None,
                             runtime_global_types: HashMap::new(),
@@ -1579,9 +1581,8 @@ fn collect_runtime_array_depth_private_names(
     let private_names = collect_runtime_private_names(statements);
     let mut depths = HashMap::new();
     for (index, parameter) in parameters.iter().enumerate() {
-        if array_parameters.get(index).copied().unwrap_or(false) {
-            depths.insert(parameter.clone(), 1);
-        }
+        let depth = array_parameters.get(index).copied().unwrap_or(false);
+        if depth { depths.insert(parameter.clone(), 1); }
     }
     fn expression_depth(
         expression: &parser::Expression,
@@ -2106,39 +2107,48 @@ fn infer_callsite_parameter_types(
     (hints, conflicts)
 }
 
-fn infer_callsite_array_parameters(
+fn infer_callsite_array_parameter_depths(
     statements: &[parser::Statement],
     functions: &HashMap<String, UserFunction>,
-) -> HashMap<String, Vec<bool>> {
-    fn is_array(expression: &parser::Expression, arrays: &HashSet<String>) -> bool {
+) -> HashMap<String, Vec<usize>> {
+    fn expression_depth(
+        expression: &parser::Expression,
+        arrays: &HashMap<String, usize>,
+        functions: &HashMap<String, UserFunction>,
+    ) -> usize {
         match expression {
-            parser::Expression::Array(_) => true,
+            parser::Expression::Array(items) => {
+                if items.is_empty() { return 1; }
+                let depths = items.iter().map(|item| expression_depth(item, arrays, functions)).collect::<Vec<_>>();
+                if depths.iter().all(|depth| *depth > 0) { 1 + depths.into_iter().min().unwrap_or(0) } else { 1 }
+            }
+            parser::Expression::Variable(name) => arrays.get(name).copied().unwrap_or(0),
+            parser::Expression::Index(receiver, _) => expression_depth(receiver, arrays, functions).saturating_sub(1),
+            parser::Expression::MethodCall { receiver, name, .. } if matches!(name.as_str(), "slice" | "splice") =>
+                expression_depth(receiver, arrays, functions),
             parser::Expression::Call { name, arguments } => {
-                if let Some(parser::Expression::MethodCall { receiver, name: method, .. }) = runtime_dotted_method_expression(name, arguments) {
-                    matches!(method.as_str(), "slice" | "splice") && match *receiver {
-                        parser::Expression::Variable(variable) => arrays.contains(&variable),
-                        parser::Expression::Array(_) => true,
-                        _ => false,
-                    }
+                if let Some(method) = runtime_dotted_method_expression(name, arguments) {
+                    expression_depth(&method, arrays, functions)
+                } else if matches!(name.as_str(), "file.list" | "getkey")
+                    || functions.get(name).is_some_and(|function| function.runtime_array_return) {
+                    1
                 } else {
-                    matches!(name.as_str(), "file.list" | "getkey")
+                    0
                 }
-            },
-            parser::Expression::Variable(name) => arrays.contains(name),
-            parser::Expression::MethodCall { receiver, name, .. } if matches!(name.as_str(), "slice" | "splice") => is_array(receiver, arrays),
-            _ => false,
+            }
+            _ => 0,
         }
     }
     fn collect_expression(
         expression: &parser::Expression,
-        arrays: &HashSet<String>,
+        arrays: &HashMap<String, usize>,
         functions: &HashMap<String, UserFunction>,
-        observations: &mut HashMap<String, Vec<Vec<bool>>>,
+        observations: &mut HashMap<String, Vec<Vec<usize>>>,
     ) {
         match expression {
             parser::Expression::Call { name, arguments } => {
                 if let Some(function) = functions.get(name) {
-                    let values = arguments.iter().map(|argument| is_array(argument, arrays)).collect::<Vec<_>>();
+                    let values = arguments.iter().map(|argument| expression_depth(argument, arrays, functions)).collect::<Vec<_>>();
                     let mut aliases = vec![name.clone()];
                     let mut target = function.runtime_alias_target.clone();
                     while let Some(alias_target) = target {
@@ -2156,21 +2166,25 @@ fn infer_callsite_array_parameters(
                 collect_expression(receiver, arrays, functions, observations);
                 for argument in arguments { collect_expression(argument, arrays, functions, observations); }
             }
-            parser::Expression::Array(items) => for item in items { collect_expression(item, arrays, functions, observations); },
-            parser::Expression::Index(array, index) | parser::Expression::Binary { left: array, right: index, .. } => {
-                collect_expression(array, arrays, functions, observations);
+            parser::Expression::Array(items) => {
+                for item in items { collect_expression(item, arrays, functions, observations); }
+            }
+            parser::Expression::Index(receiver, index) | parser::Expression::Binary { left: receiver, right: index, .. } => {
+                collect_expression(receiver, arrays, functions, observations);
                 collect_expression(index, arrays, functions, observations);
             }
-            parser::Expression::FileRead(path) | parser::Expression::UnaryMinus(path) => collect_expression(path, arrays, functions, observations),
-            parser::Expression::Property { receiver, .. } => collect_expression(receiver, arrays, functions, observations),
+            parser::Expression::FileRead(path) | parser::Expression::UnaryMinus(path) =>
+                collect_expression(path, arrays, functions, observations),
+            parser::Expression::Property { receiver, .. } =>
+                collect_expression(receiver, arrays, functions, observations),
             _ => {}
         }
     }
     fn collect_statements(
         statements: &[parser::Statement],
-        arrays: &HashSet<String>,
+        arrays: &mut HashMap<String, usize>,
         functions: &HashMap<String, UserFunction>,
-        observations: &mut HashMap<String, Vec<Vec<bool>>>,
+        observations: &mut HashMap<String, Vec<Vec<usize>>>,
     ) {
         for statement in statements {
             match statement {
@@ -2186,40 +2200,55 @@ fn infer_callsite_array_parameters(
                     collect_expression(source, arrays, functions, observations);
                     collect_expression(destination, arrays, functions, observations);
                 }
-                parser::Statement::Assign { value, .. } | parser::Statement::PrivateAssign { value, .. }
-                | parser::Statement::CompoundAssign { value, .. } => collect_expression(value, arrays, functions, observations),
+                parser::Statement::Assign { name, value, .. } | parser::Statement::PrivateAssign { name, value } => {
+                    collect_expression(value, arrays, functions, observations);
+                    let depth = expression_depth(value, arrays, functions);
+                    if depth == 0 { arrays.remove(name); } else { arrays.insert(name.clone(), depth); }
+                }
+                parser::Statement::CompoundAssign { value, .. } => collect_expression(value, arrays, functions, observations),
                 parser::Statement::If { condition, then_branch, else_branch } => {
                     collect_expression(condition, arrays, functions, observations);
-                    collect_statements(then_branch, arrays, functions, observations);
-                    collect_statements(else_branch, arrays, functions, observations);
+                    let mut then_arrays = arrays.clone();
+                    let mut else_arrays = arrays.clone();
+                    collect_statements(then_branch, &mut then_arrays, functions, observations);
+                    collect_statements(else_branch, &mut else_arrays, functions, observations);
+                    arrays.retain(|name, _| then_arrays.contains_key(name) && else_arrays.contains_key(name));
+                    for (name, depth) in then_arrays {
+                        if let Some(other_depth) = else_arrays.get(&name) {
+                            arrays.insert(name, depth.min(*other_depth));
+                        }
+                    }
                 }
                 parser::Statement::While { condition, body } => {
                     collect_expression(condition, arrays, functions, observations);
-                    collect_statements(body, arrays, functions, observations);
+                    let mut body_arrays = arrays.clone();
+                    collect_statements(body, &mut body_arrays, functions, observations);
+                    for (name, depth) in body_arrays {
+                        if let Some(previous) = arrays.get(&name).copied() {
+                            arrays.insert(name, previous.min(depth));
+                        }
+                    }
                 }
                 _ => {}
             }
         }
     }
-    let mut arrays = HashSet::new();
-    for statement in statements {
-        match statement {
-            parser::Statement::Assign { name, value, .. } | parser::Statement::PrivateAssign { name, value } => {
-                if is_array(value, &arrays) { arrays.insert(name.clone()); } else { arrays.remove(name); }
-            }
-            _ => {}
-        }
-    }
+
+    let mut arrays = HashMap::new();
     let mut observations = HashMap::new();
-    collect_statements(statements, &arrays, functions, &mut observations);
+    collect_statements(statements, &mut arrays, functions, &mut observations);
     for function in functions.values() {
-        collect_statements(&function.body, &arrays, functions, &mut observations);
+        let mut function_arrays = arrays.clone();
+        collect_statements(&function.body, &mut function_arrays, functions, &mut observations);
     }
     observations.into_iter().map(|(name, calls)| {
         let count = functions.get(&name).map_or(0, |function| function.parameters.len());
-        let mut result = vec![false; count];
+        let mut result = vec![0usize; count];
         for index in 0..count {
-            result[index] = !calls.is_empty() && calls.iter().all(|call| call.get(index).copied().unwrap_or(false));
+            let depths = calls.iter().map(|call| call.get(index).copied().unwrap_or(0)).collect::<Vec<_>>();
+            if !depths.is_empty() && depths.iter().all(|depth| *depth > 0) {
+                result[index] = depths.into_iter().min().unwrap_or(0);
+            }
         }
         (name, result)
     }).collect()
@@ -2438,11 +2467,12 @@ fn infer_runtime_function_kinds(functions: &mut HashMap<String, UserFunction>, s
         global_types.entry(name.clone()).or_insert(FunctionReturnKind::String);
     }
     let (callsite_types, conflicting_calls) = infer_callsite_parameter_types(statements, functions);
-    let array_parameter_types = infer_callsite_array_parameters(statements, functions);
+    let array_parameter_depths = infer_callsite_array_parameter_depths(statements, functions);
     for (name, function) in functions.iter_mut() {
         function.runtime_global_types = global_types.clone();
         function.runtime_global_arrays = global_arrays.clone();
-        function.runtime_array_parameters = array_parameter_types.get(name).cloned().unwrap_or_else(|| vec![false; function.parameters.len()]);
+        function.runtime_array_parameter_depths = array_parameter_depths.get(name).cloned().unwrap_or_else(|| vec![0; function.parameters.len()]);
+        function.runtime_array_parameters = function.runtime_array_parameter_depths.iter().map(|depth| *depth > 0).collect();
         if let Some(string_parameters) = infer_runtime_string_parameters(
             function,
             callsite_types.get(name),

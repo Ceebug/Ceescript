@@ -3983,6 +3983,8 @@ fn c_runtime_expression(
             let right_is_boolean = c_runtime_expression_is_boolean(right, locals, functions);
             let left_is_numeric = c_runtime_expression_is_numeric(left, parameters, locals, string_parameters, functions);
             let right_is_numeric = c_runtime_expression_is_numeric(right, parameters, locals, string_parameters, functions);
+            let left_is_resource = c_runtime_expression_is_resource(left);
+            let right_is_resource = c_runtime_expression_is_resource(right);
             let left_is_null = matches!(left.as_ref(), parser::Expression::Null);
             let right_is_null = matches!(right.as_ref(), parser::Expression::Null);
 
@@ -4010,7 +4012,7 @@ fn c_runtime_expression(
                     let operator = if *op == parser::BinaryOp::Equal { "==" } else { "!=" };
                     return Ok(format!("({{ int32_t csc_left = {left_value}; int32_t csc_right = {right_value}; (csc_left {operator} csc_right); }})"));
                 }
-                if left_is_numeric && right_is_numeric {
+                if left_is_numeric && right_is_numeric && !left_is_resource && !right_is_resource {
                     let left_value = c_runtime_numeric_expression(left, parameters, locals, string_parameters, functions)?;
                     let right_value = c_runtime_numeric_expression(right, parameters, locals, string_parameters, functions)?;
                     let operator = if *op == parser::BinaryOp::Equal { "==" } else { "!=" };
@@ -4034,6 +4036,9 @@ fn c_runtime_expression(
                 ));
             }
 
+            if left_is_resource || right_is_resource {
+                return Err("Resource handles cannot be ordered".into());
+            }
             if left_is_plain_string && right_is_plain_string {
                 let left_value = c_runtime_expression(left, parameters, locals, string_parameters, functions)?;
                 let right_value = c_runtime_expression(right, parameters, locals, string_parameters, functions)?;

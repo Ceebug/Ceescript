@@ -1361,6 +1361,32 @@ fn while_loops_increment_continue_and_break_work() {
 }
 
 #[test]
+fn invalid_sleep_duration_fails_at_runtime_with_a_source_location() {
+    let directory = temporary_directory("invalid-runtime-sleep");
+    let executable = compile(&directory, "time.sleep(-1); print \"continued\";");
+    let result = Command::new(&executable).output().unwrap();
+    assert_eq!(result.status.code(), Some(1));
+    assert_eq!(stdout_text(&result), "");
+    let stderr = String::from_utf8_lossy(&result.stderr);
+    assert!(stderr.contains("at line 1, column 1"), "{stderr}");
+    assert!(stderr.contains("time.sleep expects a non-negative whole number"), "{stderr}");
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn environment_update_failures_exit_with_source_locations() {
+    let directory = temporary_directory("invalid-env-set");
+    let executable = compile(&directory, "env.set(\"\", \"value\"); print \"continued\";");
+    let result = Command::new(&executable).output().unwrap();
+    assert_eq!(result.status.code(), Some(1));
+    assert_eq!(stdout_text(&result), "");
+    let stderr = String::from_utf8_lossy(&result.stderr);
+    assert!(stderr.contains("at line 1, column 1"), "{stderr}");
+    assert!(stderr.contains("env.set failed"), "{stderr}");
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
 fn sleep_runs_in_the_executable_and_preserves_statement_order() {
     let directory = temporary_directory("runtime-sleep");
     let executable = compile(

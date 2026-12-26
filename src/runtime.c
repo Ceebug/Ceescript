@@ -2695,14 +2695,16 @@ char *cs_native_env_set_owned(char *name, char *value) {
 }
 
 char *cs_native_env_remove_owned(char *name) {
-    if (name == NULL) return NULL;
+    if (name == NULL) cs_runtime_fail("env.remove received a null name");
+    if (getenv(name) == NULL) { free(name); cs_runtime_fail("env.remove could not find the requested variable"); }
 #ifdef _WIN32
     int status = _putenv_s(name, "");
 #else
     int status = unsetenv(name);
 #endif
     free(name);
-    return status == 0 ? cs_duplicate_text("") : NULL;
+    if (status != 0) cs_runtime_fail("env.remove failed");
+    return cs_duplicate_text("");
 }
 
 intptr_t cs_process_start_owned_path(char *path) {

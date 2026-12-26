@@ -1182,12 +1182,6 @@ void cs_global_set_resource(const char *name, intptr_t handle) {
 
 static void cs_global_read_error(const char *name, const char *expected);
 
-intptr_t cs_global_get_resource(const char *name) {
-    cs_global_value *slot = cs_global_slot(name, 0);
-    if (slot == NULL || slot->type != CS_GLOBAL_RESOURCE) cs_global_read_error(name, "resource handle");
-    return slot->value.resource;
-}
-
 char *cs_global_get_string_owned(const char *name) {
     cs_global_value *slot = cs_global_slot(name, 0);
     if (slot == NULL) return cs_duplicate_text("null");
@@ -2930,19 +2924,6 @@ char *cs_native_env_remove_owned(char *name) {
     free(name);
     if (status != 0) cs_runtime_fail("env.remove failed");
     return cs_duplicate_text("");
-}
-
-intptr_t cs_process_start_owned_path(char *path) {
-    if (path == NULL) return (intptr_t)-1;
-    intptr_t handle = cs_process_start(path);
-    free(path);
-    if (handle < 0) return (intptr_t)-1;
-    if (cs_resource_register(handle, CS_RESOURCE_PROCESS) != 0) {
-        (void)cs_process_kill(handle);
-        (void)cs_process_wait(handle);
-        return (intptr_t)-1;
-    }
-    return handle;
 }
 
 intptr_t cs_tcp_connect_owned_host(char *host, double port) {

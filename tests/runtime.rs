@@ -1519,6 +1519,26 @@ stderr.write("diagnostic");
 }
 
 #[test]
+fn stream_write_functions_reject_non_string_arguments() {
+    let directory = temporary_directory("stream-write-type");
+    let source = directory.join("program.ces");
+    fs::write(&source, "stdout.write(42);").unwrap();
+    let result = Command::new(env!("CARGO_BIN_EXE_csc"))
+        .arg(&source)
+        .arg("-o")
+        .arg(directory.join(if cfg!(windows) { "program.exe" } else { "program" }))
+        .output()
+        .unwrap();
+    assert!(!result.status.success());
+    assert!(
+        String::from_utf8_lossy(&result.stderr).contains("stdout.write argument must be a string"),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
 fn stream_write_functions_accept_runtime_strings_and_preserve_style_tags() {
     let directory = temporary_directory("stream-write-runtime-string");
     let executable = compile(

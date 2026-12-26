@@ -1126,8 +1126,9 @@ static cs_global_value *cs_global_slot(const char *name, int create) {
 }
 
 static void cs_global_reassignment_error(const char *name) {
-    (void)fprintf(stderr, "Ceescript runtime error: Cannot reassign constant '%s'\n", name == NULL ? "" : name);
-    exit(1);
+    char message[512];
+    (void)snprintf(message, sizeof(message), "Cannot reassign constant '%s'", name == NULL ? "" : name);
+    cs_runtime_fail(message);
 }
 
 void cs_global_mark_constant(const char *name) {
@@ -1221,8 +1222,10 @@ char *cs_global_get_array_owned(const char *name) {
 }
 
 static void cs_global_read_error(const char *name, const char *expected) {
-    (void)fprintf(stderr, "Ceescript runtime error: global '%s' is not a %s\n", name == NULL ? "" : name, expected);
-    exit(1);
+    char message[512];
+    (void)snprintf(message, sizeof(message), "Global '%s' is not a %s",
+        name == NULL ? "" : name, expected == NULL ? "compatible value" : expected);
+    cs_runtime_fail(message);
 }
 
 double cs_global_get_number(const char *name) {

@@ -4051,7 +4051,9 @@ fn c_runtime_expression(
                 if !matches!(arguments[2], parser::Expression::String(_)) && c_runtime_expression_is_owned_string(&arguments[2], parameters, locals, string_parameters, functions) { value } else { format!("cs_duplicate_text({value})") }
             };
             let operation = if name == "serial.read" { 4 } else { 5 };
-            Ok(format!("cs_native_call_owned3({operation}, {path}, {baud}, {third})"))
+            Ok(format!(
+                "({{ char *csc_serial_path = {path}; char *csc_serial_baud = {baud}; char *csc_serial_data = {third}; cs_native_call_owned3({operation}, csc_serial_path, csc_serial_baud, csc_serial_data); }})"
+            ))
         }
         parser::Expression::Call { name, arguments } if name == "process.start" => {
             if arguments.is_empty() { return Err("process.start expects an executable path".into()); }

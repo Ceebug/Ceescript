@@ -997,6 +997,24 @@ print returnOne() + args.get(0);
 }
 
 #[test]
+fn global_constant_reassignment_uses_located_runtime_diagnostics() {
+    let directory = temporary_directory("global-constant-reassignment");
+    let executable = compile(
+        &directory,
+        r#"
+value == 1;
+value = 2;
+"#,
+    );
+    let result = Command::new(&executable).output().unwrap();
+    assert_eq!(result.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&result.stderr);
+    assert!(stderr.contains("at line 3, column 1"), "{stderr}");
+    assert!(stderr.contains("Cannot reassign constant 'value'"), "{stderr}");
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
 fn local_constant_reassignment_uses_located_runtime_diagnostics() {
     let directory = temporary_directory("local-constant-reassignment");
     let executable = compile(

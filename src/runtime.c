@@ -2876,6 +2876,17 @@ char *cs_native_message_owned(uint32_t operation, char *message) {
     return result;
 }
 
+double cs_native_stream_write_owned(int use_stderr, char *text) {
+    if (text == NULL) cs_runtime_fail("stdout.write/stderr.write expects a string");
+    FILE *stream = use_stderr ? stderr : stdout;
+    if (cs_write_styled(stream, text) != 0 || fflush(stream) != 0) {
+        free(text);
+        cs_runtime_fail(use_stderr ? "stderr.write failed" : "stdout.write failed");
+    }
+    free(text);
+    return 0.0;
+}
+
 
 char *cs_random_secure_checked(double byte_count) {
     if (!isfinite(byte_count) || byte_count < 1.0 || byte_count > 1048576.0 || trunc(byte_count) != byte_count) {

@@ -2419,7 +2419,7 @@ double cs_hex_to_number(const char *text) {
 }
 
 char *cs_number_to_hex(double value) {
-    if (!isfinite(value) || value < 0.0 || floor(value) != value || value > 18446744073709551615.0) {
+    if (!isfinite(value) || value < 0.0 || floor(value) != value || value >= 18446744073709551616.0) {
         cs_runtime_fail("numberToHexString expects a non-negative whole number");
     }
     char buffer[32];

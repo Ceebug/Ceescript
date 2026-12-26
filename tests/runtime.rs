@@ -1779,10 +1779,11 @@ stderr.write("diagnostic");
 #[test]
 fn stream_write_functions_reject_non_string_arguments() {
     let directory = temporary_directory("stream-write-type");
-    for (label, source_text) in [
-        ("number", "stdout.write(42);"),
-        ("null", "stdout.write(null);"),
-        ("array", "stdout.write([1, 2]);"),
+    for (label, source_text, expected) in [
+        ("number", "stdout.write(42);", "stdout.write argument must be a string"),
+        ("null", "stdout.write(null);", "stdout.write argument must be a string"),
+        ("array", "stdout.write([1, 2]);", "stdout.write argument must be a string"),
+        ("missing", "stdout.write();", "stdout.write expects exactly one string argument"),
     ] {
         let case_directory = directory.join(label);
         fs::create_dir_all(&case_directory).unwrap();
@@ -1796,7 +1797,7 @@ fn stream_write_functions_reject_non_string_arguments() {
             .unwrap();
         assert!(!result.status.success(), "{label} unexpectedly compiled");
         assert!(
-            String::from_utf8_lossy(&result.stderr).contains("stdout.write argument must be a string"),
+            String::from_utf8_lossy(&result.stderr).contains(expected),
             "{label}: {}",
             String::from_utf8_lossy(&result.stderr)
         );

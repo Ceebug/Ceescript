@@ -1643,7 +1643,7 @@ fn collect_runtime_array_depth_private_names(
 }
 
 fn strip_runtime_array_marker(local: &str) -> Option<&str> {
-    if let Some(name) = strip_runtime_array_marker(local) {
+    if let Some(name) = local.strip_prefix("@array:") {
         return Some(name);
     }
     let rest = local.strip_prefix("@array")?;
@@ -1663,7 +1663,7 @@ fn c_runtime_array_depth(
             if depths.iter().all(|depth| *depth > 0) { 1 + depths.into_iter().min().unwrap_or(0) } else { 1 }
         }
         parser::Expression::Variable(name) => locals.get(name).and_then(|local| {
-            if local.starts_with("@globalarray:") || local.starts_with("@array:") {
+            if local.starts_with("@globalarray:") || strip_runtime_array_marker(local).is_some() {
                 Some(1)
             } else {
                 let rest = local.strip_prefix("@array")?;
@@ -9516,7 +9516,7 @@ fn c_runtime_expression(
                     match expression {
                         parser::Expression::Number(_) => true,
                         parser::Expression::Variable(variable) => locals.get(variable).is_some_and(|local|
-                            !local.starts_with("@string:") && !local.starts_with("@array:")
+                            !local.starts_with("@string:") && strip_runtime_array_marker(local).is_none()
                                 && !local.starts_with("@globalstring:") && !local.starts_with("@globalarray:") && !local.starts_with("@globalboolean:"))
                             || (parameters.contains_key(variable) && !runtime_c_parameter_is_string(parameters, string_parameters, variable)),
                         parser::Expression::UnaryMinus(value) => argument_is_number(value, parameters, locals, string_parameters, functions),

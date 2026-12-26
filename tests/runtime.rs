@@ -940,6 +940,26 @@ print replaced;
 }
 
 #[test]
+fn array_parameters_are_owned_mutable_runtime_values() {
+    let directory = temporary_directory("runtime-array-parameter-ownership");
+    let executable = compile(&directory, r#"
+fn appendItem values {
+    values.append(3);
+    return values;
+    exit;
+}
+original = [1, 2];
+updated = appendItem(original);
+print original;
+print updated;
+"#);
+    let output = Command::new(&executable).output().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(stdout_text(&output), "[1, 2]\n[1, 2, 3]\n");
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
 fn recursive_and_nested_array_runtime_fixtures_execute_correctly() {
     let directory = temporary_directory("runtime-fixture-execution");
 

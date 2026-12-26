@@ -854,6 +854,14 @@ char *cs_tcp_receive_dynamic(intptr_t handle, double maximum) {
     return cs_tcp_receive(handle, (uint32_t)maximum);
 }
 
+static int cs_runtime_argument_count = 0;
+static char **cs_runtime_arguments = NULL;
+
+void cs_runtime_set_arguments(int argc, char **argv) {
+    cs_runtime_argument_count = argc;
+    cs_runtime_arguments = argv;
+}
+
 const char *cs_argument_at(int argc, char **argv, int32_t index) {
 #ifdef _WIN32
     (void)argc;
@@ -861,6 +869,10 @@ const char *cs_argument_at(int argc, char **argv, int32_t index) {
     if (index < 0 || cs_initialize_utf8_arguments() != 0 || index + 1 >= cs_utf8_argument_count) return NULL;
     return cs_utf8_arguments[index + 1];
 #else
+    if (argc == 0 && argv == NULL) {
+        argc = cs_runtime_argument_count;
+        argv = cs_runtime_arguments;
+    }
     if (index < 0 || index + 1 >= argc || argv == NULL) return NULL;
     return argv[index + 1];
 #endif

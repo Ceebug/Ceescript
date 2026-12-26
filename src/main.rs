@@ -3894,12 +3894,12 @@ fn c_runtime_expression(
                 }
                 "append" | "prepend" | "push" | "unshift" if c_runtime_expression_is_array(receiver, locals, functions) && !arguments.is_empty() => {
                     let nested_receiver = matches!(receiver.as_ref(), parser::Expression::Index(_, _));
-                    let (target, global_array, mut declarations) = match receiver.as_ref() {
+                    let (variable, target, global_array, mut declarations) = match receiver.as_ref() {
                         parser::Expression::Variable(variable) => {
                             let Some(local) = locals.get(variable).filter(|local| local.starts_with("@array") || local.starts_with("@globalarray")) else {
                                 return Err("Runtime-native array insertion requires a mutable array receiver".into());
                             };
-                            (strip_runtime_array_marker(local).unwrap_or(variable).to_owned(), local.starts_with("@globalarray"), Vec::new())
+                            (variable.clone(), strip_runtime_array_marker(local).unwrap_or(variable).to_owned(), local.starts_with("@globalarray"), Vec::new())
                         }
                         parser::Expression::Index(parent, index) => {
                             let parser::Expression::Variable(variable) = parent.as_ref() else {
@@ -3916,7 +3916,7 @@ fn c_runtime_expression(
                                 "char *csc_nested_array = cs_array_get_dynamic_owned(csc_parent_array, csc_parent_index);".to_owned(),
                                 "if (csc_nested_array == NULL) cs_runtime_fail(\"Nested array insertion receiver is not an array\");".to_owned(),
                             ];
-                            (strip_runtime_array_marker(local).unwrap_or(variable).to_owned(), local.starts_with("@globalarray"), setup)
+                            (variable.clone(), strip_runtime_array_marker(local).unwrap_or(variable).to_owned(), local.starts_with("@globalarray"), setup)
                         }
                         _ => return Err("Runtime-native array insertion requires a mutable array receiver".into()),
                     };

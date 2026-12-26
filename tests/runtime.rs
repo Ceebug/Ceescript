@@ -998,7 +998,7 @@ print env.get("1");
 "#);
     let result = Command::new(&executable).output().unwrap();
     assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
-    assert_eq!(stdout_text(&result), "2\\n");
+    assert_eq!(stdout_text(&result), "2\n");
     fs::remove_dir_all(directory).unwrap();
 }
 

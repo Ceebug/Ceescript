@@ -894,6 +894,44 @@ print isEven(7);
     fs::remove_dir_all(directory).unwrap();
 }
 #[test]
+fn compound_assignments_snapshot_the_left_value_and_own_string_parameters() {
+    let directory = temporary_directory("runtime-compound-assignment-order");
+    let executable = compile(&directory, r#"
+counter = 10;
+fn updateCounter {
+    counter = 11;
+    return 2;
+    exit;
+}
+counter += updateCounter();
+print counter;
+
+message = "A";
+fn updateMessage {
+    message = "B";
+    return "C";
+    exit;
+}
+message += updateMessage();
+print message;
+
+fn append(value) {
+    value += "!";
+    return value;
+    exit;
+}
+original = "base";
+result = append(original);
+print original;
+print result;
+"#);
+    let output = Command::new(&executable).output().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(stdout_text(&output), "12\nAC\nbase\nbase!\n");
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
 fn recursive_and_nested_array_runtime_fixtures_execute_correctly() {
     let directory = temporary_directory("runtime-fixture-execution");
 

@@ -2715,6 +2715,46 @@ fn infer_runtime_function_kinds(functions: &mut HashMap<String, UserFunction>, s
             _ => false,
         })
     }
+    fn recursive_numeric_assignments(function_name: &str, statements: &[parser::Statement]) -> HashSet<String> {
+        fn visit_expression(expression: &parser::Expression, numeric_context: bool, numeric_uses: &mut HashSet<String>) {
+            match expression {
+                parser::Expression::Variable(name) if numeric_context => { numeric_uses.insert(name.clone()); }
+                parser::Expression::Binary { left, op, right } => {
+                    let numeric = matches!(op, parser::BinaryOp::Subtract | parser::BinaryOp::Multiply | parser::BinaryOp::Divide | parser::BinaryOp::Remainder);
+                    visit_expression(left, numeric_context || numeric, numeric_uses);
+                    visit_expression(right, numeric_context || numeric, numeric_uses);
+                }
+                parser::Expression::UnaryMinus(value) => visit_expression(value, true, numeric_uses),
+                parser::Expression::Call { arguments, .. } | parser::Expression::Array(arguments) => for argument in arguments { visit_expression(argument, false, numeric_uses); },
+                parser::Expression::MethodCall { receiver, arguments, .. } => { visit_expression(receiver, false, numeric_uses); for argument in arguments { visit_expression(argument, false, numeric_uses); } }
+                parser::Expression::Index(receiver, index) => { visit_expression(receiver, false, numeric_uses); visit_expression(index, false, numeric_uses); }
+                parser::Expression::Property { receiver, .. } | parser::Expression::FileRead(receiver) => visit_expression(receiver, false, numeric_uses),
+                _ => {}
+            }
+        }
+        fn visit_statements(function_name: &str, statements: &[parser::Statement], recursive: &mut HashSet<String>, numeric_uses: &mut HashSet<String>) {
+            for statement in statements {
+                match statement {
+                    parser::Statement::Assign { name, value, .. } | parser::Statement::PrivateAssign { name, value } => {
+                        if matches!(value, parser::Expression::Call { name: callee, .. } if callee == function_name) { recursive.insert(name.clone()); }
+                        visit_expression(value, false, numeric_uses);
+                    }
+                    parser::Statement::Return(expression) | parser::Statement::Print(expression) | parser::Statement::Expression(expression) => visit_expression(expression, false, numeric_uses),
+                    parser::Statement::If { condition, then_branch, else_branch } => {
+                        visit_expression(condition, false, numeric_uses);
+                        visit_statements(function_name, then_branch, recursive, numeric_uses);
+                        visit_statements(function_name, else_branch, recursive, numeric_uses);
+                    }
+                    parser::Statement::While { condition, body } => { visit_expression(condition, false, numeric_uses); visit_statements(function_name, body, recursive, numeric_uses); }
+                    _ => {}
+                }
+            }
+        }
+        let mut recursive = HashSet::new();
+        let mut numeric_uses = HashSet::new();
+        visit_statements(function_name, statements, &mut recursive, &mut numeric_uses);
+        recursive.intersection(&numeric_uses).cloned().collect()
+    }
     let mut global_types = collect_runtime_global_types(statements, functions);
     let global_arrays = collect_runtime_global_arrays(statements);
     for name in &global_arrays {
@@ -2804,6 +2844,7 @@ fn infer_runtime_function_kinds(functions: &mut HashMap<String, UserFunction>, s
         for (name, function) in functions.iter() {
             if inferred.contains_key(name) { continue; }
             let mut locals = collect_runtime_private_names(&function.body);
+            locals.extend(recursive_numeric_assignments(name, &function.body));
             for (index, parameter) in function.parameters.iter().enumerate() {
                 if function.runtime_array_parameters.get(index).copied().unwrap_or(false) {
                     locals.insert(format!("@array:{parameter}"));
@@ -2848,6 +2889,7 @@ fn infer_runtime_function_kinds(functions: &mut HashMap<String, UserFunction>, s
         for (name, function) in functions.iter() {
             if refined_inferred.contains_key(name) { continue; }
             let mut locals = collect_runtime_private_names(&function.body);
+            locals.extend(recursive_numeric_assignments(name, &function.body));
             for (index, parameter) in function.parameters.iter().enumerate() {
                 if function.runtime_array_parameters.get(index).copied().unwrap_or(false) {
                     locals.insert(format!("@array:{parameter}"));

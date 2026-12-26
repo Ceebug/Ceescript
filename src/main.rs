@@ -2621,6 +2621,22 @@ fn infer_callsite_boolean_parameters(
 }
 
 fn infer_runtime_function_kinds(functions: &mut HashMap<String, UserFunction>, statements: &[parser::Statement]) {
+    fn has_function_exit(statements: &[parser::Statement]) -> bool {
+        statements.iter().any(|statement| match statement {
+            parser::Statement::Exit(_) => true,
+            parser::Statement::If { then_branch, else_branch, .. } => has_function_exit(then_branch) || has_function_exit(else_branch),
+            parser::Statement::While { body, .. } => has_function_exit(body),
+            _ => false,
+        })
+    }
+    fn has_return(statements: &[parser::Statement]) -> bool {
+        statements.iter().any(|statement| match statement {
+            parser::Statement::Return(_) => true,
+            parser::Statement::If { then_branch, else_branch, .. } => has_return(then_branch) || has_return(else_branch),
+            parser::Statement::While { body, .. } => has_return(body),
+            _ => false,
+        })
+    }
     let mut global_types = collect_runtime_global_types(statements, functions);
     let global_arrays = collect_runtime_global_arrays(statements);
     for name in &global_arrays {
@@ -2725,7 +2741,9 @@ fn infer_runtime_function_kinds(functions: &mut HashMap<String, UserFunction>, s
                 locals.insert(format!("@array:{local}"));
             }
             add_runtime_global_locals(&mut locals, &function.runtime_global_types, &function.runtime_global_arrays, &function.parameters);
-            if let Some(kind) = infer_function_return_kind(&function.body, &function.parameters, &locals, &function.runtime_string_parameters, &snapshot) {
+            let kind = infer_function_return_kind(&function.body, &function.parameters, &locals, &function.runtime_string_parameters, &snapshot)
+                .or_else(|| (!has_return(&function.body) && has_function_exit(&function.body)).then_some(FunctionReturnKind::Number));
+            if let Some(kind) = kind {
                 inferred.insert(name.clone(), kind);
                 changed = true;
             }
@@ -2770,7 +2788,9 @@ fn infer_runtime_function_kinds(functions: &mut HashMap<String, UserFunction>, s
                 locals.insert(format!("@array:{local}"));
             }
             add_runtime_global_locals(&mut locals, &function.runtime_global_types, &function.runtime_global_arrays, &function.parameters);
-            if let Some(kind) = infer_function_return_kind(&function.body, &function.parameters, &locals, &function.runtime_string_parameters, &snapshot) {
+            let kind = infer_function_return_kind(&function.body, &function.parameters, &locals, &function.runtime_string_parameters, &snapshot)
+                .or_else(|| (!has_return(&function.body) && has_function_exit(&function.body)).then_some(FunctionReturnKind::Number));
+            if let Some(kind) = kind {
                 refined_inferred.insert(name.clone(), kind);
                 changed = true;
             }
@@ -3382,6 +3402,8 @@ parser::Expression::Call { name, arguments } if name == "numbertostring" || name
 
     statements.iter().all(|statement| match statement {
         parser::Statement::Return(expression) => expression_supported(expression, parameters, locals, string_parameters, known),
+        // Match the interpreter: exit in a function terminates that function.
+        parser::Statement::Exit(_) => true,
         parser::Statement::Print(expression) => {
             printable_string_expression(expression, parameters, locals, string_parameters, known)
                 || (expression_returns_boolean(expression, locals, known)

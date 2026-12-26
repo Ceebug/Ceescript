@@ -3990,8 +3990,22 @@ fn c_runtime_expression(
                     let operator = if *op == parser::BinaryOp::Equal { "==" } else { "!=" };
                     return Ok(format!("({{ double csc_left = {left_value}; double csc_right = {right_value}; (csc_left {operator} csc_right); }})"));
                 }
-                let operator = if *op == parser::BinaryOp::Equal { "0" } else { "1" };
-                return Ok(operator.into());
+                let left_value = c_runtime_expression(left, parameters, locals, string_parameters, functions)?;
+                let right_value = c_runtime_expression(right, parameters, locals, string_parameters, functions)?;
+                let left_cleanup = if c_runtime_expression_is_owned_string(left, parameters, locals, string_parameters, functions) {
+                    "free(csc_left);"
+                } else {
+                    ""
+                };
+                let right_cleanup = if c_runtime_expression_is_owned_string(right, parameters, locals, string_parameters, functions) {
+                    "free(csc_right);"
+                } else {
+                    ""
+                };
+                let result = if *op == parser::BinaryOp::Equal { "0" } else { "1" };
+                return Ok(format!(
+                    "({{ __auto_type csc_left = {left_value}; __auto_type csc_right = {right_value}; {left_cleanup} {right_cleanup} {result}; }})"
+                ));
             }
 
             if left_is_plain_string && right_is_plain_string {

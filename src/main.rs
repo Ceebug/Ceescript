@@ -4254,19 +4254,19 @@ fn c_runtime_expression(
             if arguments.len() != 2 { return Err("net.send expects a handle and text".into()); }
             let handle = c_runtime_expression(&arguments[0], parameters, locals, string_parameters, functions)?;
             let (text_value, owned) = c_runtime_string_coercion(&arguments[1], parameters, locals, string_parameters, functions)?;
-            if owned { Ok(format!("((double)cs_tcp_send_owned_text((intptr_t)({handle}), {text_value}))")) }
-            else { Ok(format!("((double)cs_tcp_send_owned_text((intptr_t)({handle}), cs_duplicate_text({text_value})))")) }
+            if owned { Ok(format!("((double)cs_tcp_send_owned_text({handle}, {text_value}))")) }
+            else { Ok(format!("((double)cs_tcp_send_owned_text({handle}, cs_duplicate_text({text_value})))")) }
         }
         parser::Expression::Call { name, arguments } if name == "net.receive" => {
             if arguments.len() != 2 { return Err("net.receive expects a handle and maximum byte count".into()); }
             let handle = c_runtime_expression(&arguments[0], parameters, locals, string_parameters, functions)?;
             let maximum = c_runtime_expression(&arguments[1], parameters, locals, string_parameters, functions)?;
-            Ok(format!("cs_tcp_receive_dynamic((intptr_t)({handle}), {maximum})"))
+            Ok(format!("cs_tcp_receive_dynamic({handle}, {maximum})"))
         }
         parser::Expression::Call { name, arguments } if name == "net.close" => {
             if arguments.len() != 1 { return Err("net.close expects exactly one handle".into()); }
             let handle = c_runtime_expression(&arguments[0], parameters, locals, string_parameters, functions)?;
-            Ok(format!("((double)cs_tcp_close((intptr_t)({handle})))"))
+            Ok(format!("((double)cs_tcp_close_dynamic({handle}))"))
         }
         parser::Expression::Call { name, arguments } if name == "net.udp.send" => {
             if arguments.len() != 4 { return Err("net.udp.send expects a handle, text, host and port".into()); }
@@ -4276,13 +4276,13 @@ fn c_runtime_expression(
             let port = c_runtime_expression(&arguments[3], parameters, locals, string_parameters, functions)?;
             let text_value = if text_owned { text_value } else { format!("cs_duplicate_text({text_value})") };
             let host_value = if host_owned { host_value } else { format!("cs_duplicate_text({host_value})") };
-            Ok(format!("((double)cs_udp_send_owned_text_host((intptr_t)({handle}), {text_value}, {host_value}, {port}))"))
+            Ok(format!("((double)cs_udp_send_owned_text_host({handle}, {text_value}, {host_value}, {port}))"))
         }
         parser::Expression::Call { name, arguments } if name == "net.udp.receive" => {
             if arguments.len() != 2 { return Err("net.udp.receive expects a handle and maximum byte count".into()); }
             let handle = c_runtime_expression(&arguments[0], parameters, locals, string_parameters, functions)?;
             let maximum = c_runtime_expression(&arguments[1], parameters, locals, string_parameters, functions)?;
-            Ok(format!("cs_udp_receive_dynamic((intptr_t)({handle}), {maximum})"))
+            Ok(format!("cs_udp_receive_dynamic({handle}, {maximum})"))
         }
         parser::Expression::Call { name, arguments } => {
             if let Some(method) = runtime_dotted_method_expression(name, arguments) {

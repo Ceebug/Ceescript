@@ -1012,7 +1012,7 @@ file.write(args.get(2), answer, overwrite);
         .stdout(Stdio::piped())
         .spawn()
         .unwrap();
-    child_process.stdin.take().unwrap().write_all(b"runtime answer\\n").unwrap();
+    child_process.stdin.take().unwrap().write_all(b"runtime answer\n").unwrap();
     let output = child_process.wait_with_output().unwrap();
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     assert!(String::from_utf8_lossy(&output.stdout).contains("runtime prompt"));

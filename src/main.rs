@@ -2067,33 +2067,48 @@ fn infer_callsite_parameter_types(
         hints: &mut HashMap<String, Vec<Option<bool>>>,
         conflicts: &mut HashSet<String>,
     ) {
+        let mut current_variables = variables.clone();
         for statement in statements {
             match statement {
                 parser::Statement::Print(expression) | parser::Statement::Expression(expression)
                 | parser::Statement::Return(expression) | parser::Statement::Exit(expression)
-                | parser::Statement::ExitApp(expression) => visit_expression(expression, functions, variables, hints, conflicts),
-                parser::Statement::Assign { value, .. } | parser::Statement::PrivateAssign { value, .. } => visit_expression(value, functions, variables, hints, conflicts),
-                parser::Statement::CompoundAssign { value, .. } => visit_expression(value, functions, variables, hints, conflicts),
-                parser::Statement::FileWrite { path, contents, .. } => {
-                    visit_expression(path, functions, variables, hints, conflicts);
-                    visit_expression(contents, functions, variables, hints, conflicts);
+                | parser::Statement::ExitApp(expression) => visit_expression(expression, functions, &current_variables, hints, conflicts),
+                parser::Statement::Assign { name, value, .. } | parser::Statement::PrivateAssign { name, value } => {
+                    visit_expression(value, functions, &current_variables, hints, conflicts);
+                    if let Some(value_type) = expression_type(value, functions, &current_variables) {
+                        current_variables.insert(name.clone(), value_type);
+                    } else {
+                        current_variables.remove(name);
+                    }
                 }
-                parser::Statement::FileCreate(path) | parser::Statement::FileDelete(path) => visit_expression(path, functions, variables, hints, conflicts),
+                parser::Statement::CompoundAssign { name, value, .. } => {
+                    visit_expression(value, functions, &current_variables, hints, conflicts);
+                    if let Some(value_type) = expression_type(value, functions, &current_variables) { current_variables.insert(name.clone(), value_type); }
+                }
+                parser::Statement::FileWrite { path, contents, .. } => {
+                    visit_expression(path, functions, &current_variables, hints, conflicts);
+                    visit_expression(contents, functions, &current_variables, hints, conflicts);
+                }
+                parser::Statement::FileCreate(path) | parser::Statement::FileDelete(path) => visit_expression(path, functions, &current_variables, hints, conflicts),
                 parser::Statement::FileRename { source, destination } => {
-                    visit_expression(source, functions, variables, hints, conflicts);
-                    visit_expression(destination, functions, variables, hints, conflicts);
+                    visit_expression(source, functions, &current_variables, hints, conflicts);
+                    visit_expression(destination, functions, &current_variables, hints, conflicts);
                 }
                 parser::Statement::If { condition, then_branch, else_branch } => {
-                    visit_expression(condition, functions, variables, hints, conflicts);
-                    visit_statements(then_branch, functions, variables, hints, conflicts);
-                    visit_statements(else_branch, functions, variables, hints, conflicts);
+                    visit_expression(condition, functions, &current_variables, hints, conflicts);
+                    let mut then_variables = current_variables.clone();
+                    let mut else_variables = current_variables.clone();
+                    visit_statements(then_branch, functions, &then_variables, hints, conflicts);
+                    visit_statements(else_branch, functions, &else_variables, hints, conflicts);
+                    current_variables.retain(|name, value_type| then_variables.get(name) == Some(value_type) && else_variables.get(name) == Some(value_type));
                 }
                 parser::Statement::While { condition, body } => {
-                    visit_expression(condition, functions, variables, hints, conflicts);
-                    visit_statements(body, functions, variables, hints, conflicts);
+                    visit_expression(condition, functions, &current_variables, hints, conflicts);
+                    let mut body_variables = current_variables.clone();
+                    visit_statements(body, functions, &body_variables, hints, conflicts);
                 }
                 parser::Statement::Function { parameters: function_parameters, body, .. } => {
-                    let mut function_variables = variables.clone();
+                    let mut function_variables = current_variables.clone();
                     for parameter in function_parameters { function_variables.remove(parameter); }
                     visit_statements(body, functions, &function_variables, hints, conflicts);
                 }

@@ -1859,7 +1859,7 @@ char *cs_array_build(const char *const *items, size_t count) {
         size_t escaped_length = length == 0 ? 1u : length;
         if (length != 0) {
             for (const unsigned char *cursor = (const unsigned char *)items[index]; *cursor != 0; cursor++) {
-                if (*cursor == 0x1d || *cursor == 0x1e || *cursor == 0x1f) {
+                if (*cursor == 0x1b || *cursor == 0x1c || *cursor == 0x1d || *cursor == 0x1e || *cursor == 0x1f) {
                     if (escaped_length == SIZE_MAX) return NULL;
                     escaped_length++;
                 }

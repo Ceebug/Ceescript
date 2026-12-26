@@ -862,6 +862,18 @@ print isEven(7);
     fs::remove_dir_all(directory).unwrap();
 }
 #[test]
+fn user_functions_can_return_null_at_runtime() {
+    let directory = temporary_directory("runtime-function-null-return");
+    let executable = compile(&directory, r#"
+fn returnNull { return null; exit; }
+if returnNull() = null { print "null"; } else { print "not null"; }
+"#);
+    let result = Command::new(&executable).output().unwrap();
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    assert_eq!(stdout_text(&result), "null\n");
+    fs::remove_dir_all(directory).unwrap();
+}
+#[test]
 fn functions_receive_null_for_missing_parameters_and_can_check_them() {
     let directory = temporary_directory("runtime-function-missing-parameter");
     let executable = compile(

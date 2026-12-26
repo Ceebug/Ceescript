@@ -977,6 +977,26 @@ print value;
 }
 
 #[test]
+fn runtime_errors_restore_the_callers_source_location_after_function_returns() {
+    let directory = temporary_directory("runtime-caller-error-location");
+    let executable = compile(&directory, r#"
+fn returnOne {
+    return 1;
+    exit;
+}
+print returnOne() + args.get(0);
+"#);
+    let result = Command::new(&executable).output().unwrap();
+    assert_eq!(result.status.code(), Some(1));
+    assert!(
+        String::from_utf8_lossy(&result.stderr).contains("at line 6, column 1"),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
 fn nested_array_elements_can_be_mutated_in_place() {
     let directory = temporary_directory("runtime-nested-array-mutation");
     let executable = compile(&directory, r#"

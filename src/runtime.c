@@ -236,14 +236,14 @@ char *cs_stdin_read(void) {
         size_t capacity = 128;
         size_t length = 0;
         wchar_t *wide = (wchar_t *)malloc(capacity * sizeof(wchar_t));
-        if (wide == NULL) return NULL;
+        if (wide == NULL) cs_runtime_fail("stdin.read failed"); return NULL;
         int complete = 0;
         while (!complete) {
             wchar_t chunk[128];
             DWORD received = 0;
             if (!ReadConsoleW(input, chunk, (DWORD)(sizeof(chunk) / sizeof(chunk[0])), &received, NULL)) {
                 free(wide);
-                return NULL;
+                cs_runtime_fail("stdin.read failed"); return NULL;
             }
             if (received == 0) break;
             for (DWORD index = 0; index < received; index++) {
@@ -252,7 +252,7 @@ char *cs_stdin_read(void) {
                     wchar_t *next = (wchar_t *)realloc(wide, next_capacity * sizeof(wchar_t));
                     if (next == NULL) {
                         free(wide);
-                        return NULL;
+                        cs_runtime_fail("stdin.read failed"); return NULL;
                     }
                     wide = next;
                     capacity = next_capacity;
@@ -267,22 +267,22 @@ char *cs_stdin_read(void) {
         while (length > 0 && (wide[length - 1] == L'\n' || wide[length - 1] == L'\r')) length--;
         if (length > INT_MAX) {
             free(wide);
-            return NULL;
+            cs_runtime_fail("stdin.read failed"); return NULL;
         }
         int utf8_length = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide, (int)length, NULL, 0, NULL, NULL);
         if (utf8_length == 0 && length != 0) {
             free(wide);
-            return NULL;
+            cs_runtime_fail("stdin.read failed"); return NULL;
         }
         char *utf8 = (char *)malloc((size_t)utf8_length + 1);
         if (utf8 == NULL) {
             free(wide);
-            return NULL;
+            cs_runtime_fail("stdin.read failed"); return NULL;
         }
         if (utf8_length != 0 && WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide, (int)length, utf8, utf8_length, NULL, NULL) == 0) {
             free(wide);
             free(utf8);
-            return NULL;
+            cs_runtime_fail("stdin.read failed"); return NULL;
         }
         utf8[utf8_length] = '\0';
         free(wide);
@@ -292,7 +292,7 @@ char *cs_stdin_read(void) {
     size_t capacity = 128;
     size_t length = 0;
     char *buffer = (char *)malloc(capacity);
-    if (buffer == NULL) return NULL;
+    if (buffer == NULL) cs_runtime_fail("stdin.read failed"); return NULL;
     int character;
     while ((character = getchar()) != EOF && character != '\n') {
         if (length + 1 >= capacity) {
@@ -300,7 +300,7 @@ char *cs_stdin_read(void) {
             char *next = (char *)realloc(buffer, next_capacity);
             if (next == NULL) {
                 free(buffer);
-                return NULL;
+                cs_runtime_fail("stdin.read failed"); return NULL;
             }
             buffer = next;
             capacity = next_capacity;
@@ -2829,11 +2829,13 @@ char *cs_input_prompt(const char *prompt) {
         fputs(" ", stdout) == EOF || fflush(stdout) != 0) {
         cs_runtime_fail("input prompt failed");
     }
-    return cs_stdin_read();
+    char *result = cs_stdin_read();
+    if (result == NULL) cs_runtime_fail("input read failed");
+    return result;
 }
 
 char *cs_input_prompt_owned(char *prompt) {
-    if (prompt == NULL) return NULL;
+    if (prompt == NULL) cs_runtime_fail("input prompt is null");
     char *result = cs_input_prompt(prompt);
     free(prompt);
     return result;

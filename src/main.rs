@@ -4259,7 +4259,7 @@ fn c_runtime_expression(
             if c_runtime_expression_is_string(argument, parameters, locals, string_parameters, functions) {
                 let (count, owned) = c_runtime_string_coercion(argument, parameters, locals, string_parameters, functions)?;
                 if owned { Ok(format!("cs_random_secure_from_text_owned({count})")) }
-                else { Ok(format!("cs_random_secure_from_text({count})")) }
+                else { Ok(format!("cs_random_secure_from_text_checked({count})")) }
             } else {
                 let count = c_runtime_expression(argument, parameters, locals, string_parameters, functions)?;
                 Ok(format!("cs_random_secure_checked({count})"))

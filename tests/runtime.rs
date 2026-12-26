@@ -1762,6 +1762,39 @@ fn stream_write_functions_reject_non_string_arguments() {
 }
 
 #[test]
+fn process_network_and_serial_builtins_validate_argument_types() {
+    let directory = temporary_directory("native-handle-argument-types");
+    for (label, source_text, expected) in [
+        ("process-handle", "process.wait(\"bad\");", "process.wait expects a numeric process handle"),
+        ("tcp-host", "net.tcp.connect(42, 80);", "net.tcp.connect host must be a string"),
+        ("tcp-port", "net.tcp.connect(\"localhost\", \"80\");", "net.tcp.connect port must be a number"),
+        ("network-text", "net.send(1, 42);", "net.send text must be a string"),
+        ("network-limit", "net.receive(1, \"4\");", "net.receive expects numeric handle and byte count arguments"),
+        ("udp-port", "net.udp.open(\"9000\");", "net.udp.open port must be a number"),
+        ("serial-port", "serial.write(42, 9600, \"text\");", "serial port must be a string"),
+        ("serial-baud", "serial.write(\"COM1\", \"9600\", \"text\");", "serial baud rate must be a number"),
+    ] {
+        let case_directory = directory.join(label);
+        fs::create_dir_all(&case_directory).unwrap();
+        let source = case_directory.join("program.ces");
+        fs::write(&source, source_text).unwrap();
+        let result = Command::new(env!("CARGO_BIN_EXE_csc"))
+            .arg(&source)
+            .arg("-o")
+            .arg(case_directory.join(if cfg!(windows) { "program.exe" } else { "program" }))
+            .output()
+            .unwrap();
+        assert!(!result.status.success(), "{label} unexpectedly compiled");
+        assert!(
+            String::from_utf8_lossy(&result.stderr).contains(expected),
+            "{label}: {}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+    }
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
 fn conversion_builtins_reject_wrong_argument_types() {
     let directory = temporary_directory("conversion-argument-types");
     for (label, source_text, expected) in [

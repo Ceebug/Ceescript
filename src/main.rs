@@ -169,8 +169,10 @@ fn run() -> Result<(), String> {
     let source = namespace_private_symbols(&source, &private_namespace(&source_path.to_string_lossy()));
     let expanded_source = expand_imports(&source, &source_path, reload_remote_modules)?;
     let standard_library = namespace_private_symbols(include_str!("../libs.ces"), "standard_library");
-    let source = format!("{standard_library}\n{expanded_source}");
-    let program = parser::parse(&source)?;
+    let standard_library_prefix = format!("{standard_library}\n");
+    let source_line_offset = standard_library_prefix.matches('\\n').count();
+    let source = format!("{standard_library_prefix}{expanded_source}");
+    let program = parser::parse_with_line_offset(&source, source_line_offset)?;
 
     let requested_output = output.unwrap_or_else(|| {
         let mut path = source_path.with_extension("");

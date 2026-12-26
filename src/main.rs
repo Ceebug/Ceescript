@@ -9805,7 +9805,7 @@ fn c_runtime_expression(
                 return c_runtime_expression(&method, parameters, locals, string_parameters, functions);
             }
             if let Some(function) = functions.get(name) {
-                if function.runtime_kind.is_none() || arguments.len() > function.parameters.len() {
+                if function.runtime_kind.is_none() {
                     return Err(format!("Runtime-native function call '{name}' is not supported"));
                 }
                 fn argument_is_number(

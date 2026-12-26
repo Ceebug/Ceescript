@@ -2872,9 +2872,16 @@ double cs_hex_to_number_owned(char *text) {
 
 
 char *cs_native_message_owned(uint32_t operation, char *message) {
-    if (message == NULL) return NULL;
+    if (message == NULL) cs_runtime_fail("native operation message is null");
     char *result = cs_native_call(operation, message, "", "");
     free(message);
+    if (result == NULL) cs_runtime_fail("native operation failed");
+    return result;
+}
+
+char *cs_native_call_checked0(uint32_t operation) {
+    char *result = cs_native_call(operation, "", "", "");
+    if (result == NULL) cs_runtime_fail("native operation failed");
     return result;
 }
 

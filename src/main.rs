@@ -4583,50 +4583,67 @@ fn c_runtime_statements(
                 }
             }
             parser::Statement::FileWrite { path, contents, mode } => {
+                if !c_runtime_expression_is_string(path, parameters, locals, string_parameters, functions) {
+                    return Err("file.write path must be a string".into());
+                }
                 let path_value = c_runtime_expression(path, parameters, locals, string_parameters, functions)?;
+                let path_value = if c_runtime_expression_is_owned_string(path, parameters, locals, string_parameters, functions) {
+                    path_value
+                } else {
+                    format!("cs_duplicate_text({path_value})")
+                };
                 let (contents_value, contents_owned) = c_runtime_string_coercion(contents, parameters, locals, string_parameters, functions)?;
-                let path_free = !matches!(path, parser::Expression::String(_))
-                    && !matches!(path, parser::Expression::Variable(name) if runtime_c_parameter_is_string(parameters, string_parameters, name));
-                let contents_free = contents_owned;
-                let mode = if *mode == parser::WriteMode::Append { "ab" } else { "wb" };
-                output.push_str(&format!(
-                    "{pad}{{ const char *runtime_path = {path_value}; const char *runtime_contents = {contents_value}; if (runtime_path == NULL || runtime_contents == NULL) {{ (void)cs_stderr_write(\"Ceescript runtime error: file.write received a null value\\n\"); }} else {{ FILE *runtime_file = fopen(runtime_path, \"{mode}\"); if (runtime_file == NULL) {{ (void)cs_stderr_write(\"Ceescript runtime error: file.write failed\\n\"); }} else {{ size_t runtime_length = strlen(runtime_contents); if (fwrite(runtime_contents, 1, runtime_length, runtime_file) != runtime_length) (void)cs_stderr_write(\"Ceescript runtime error: file.write failed\\n\"); if (fclose(runtime_file) != 0) (void)cs_stderr_write(\"Ceescript runtime error: file.write failed\\n\"); }} }} {} {} }}\n",
-                    if path_free { "free((void *)runtime_path);" } else { "" },
-                    if contents_free { "free((void *)runtime_contents);" } else { "" },
-                ));
+                let contents_value = if contents_owned { contents_value } else { format!("cs_duplicate_text({contents_value})") };
+                let append = if *mode == parser::WriteMode::Append { 1 } else { 0 };
+                output.push_str(&format!("{pad}cs_file_write_owned({path_value}, {contents_value}, {append});\\n"));
             }
             parser::Statement::FileCreate(path) => {
-                let path_value = c_runtime_expression(path, parameters, locals, string_parameters, functions)?;
-                let path_free = !matches!(path, parser::Expression::String(_))
-                    && !matches!(path, parser::Expression::Variable(name) if runtime_c_parameter_is_string(parameters, string_parameters, name));
-                output.push_str(&format!(
-                    "{pad}{{ const char *runtime_path = {path_value}; FILE *runtime_file = runtime_path == NULL ? NULL : fopen(runtime_path, \"ab\"); if (runtime_file == NULL) (void)cs_stderr_write(\"Ceescript runtime error: file.create failed\\n\"); else if (fclose(runtime_file) != 0) (void)cs_stderr_write(\"Ceescript runtime error: file.create failed\\n\"); {} }}\n",
-                    if path_free { "free((void *)runtime_path);" } else { "" },
-                ));
+                if !c_runtime_expression_is_string(path, parameters, locals, string_parameters, functions) {
+                    return Err("file.create path must be a string".into());
+                }
+                let value = c_runtime_expression(path, parameters, locals, string_parameters, functions)?;
+                let value = if c_runtime_expression_is_owned_string(path, parameters, locals, string_parameters, functions) {
+                    value
+                } else {
+                    format!("cs_duplicate_text({value})")
+                };
+                output.push_str(&format!("{pad}cs_file_create_owned({value});\\n"));
             }
             parser::Statement::FileDelete(path) => {
-                let path_value = c_runtime_expression(path, parameters, locals, string_parameters, functions)?;
-                let path_free = !matches!(path, parser::Expression::String(_))
-                    && !matches!(path, parser::Expression::Variable(name) if runtime_c_parameter_is_string(parameters, string_parameters, name));
-                output.push_str(&format!(
-                    "{pad}{{ const char *runtime_path = {path_value}; if (runtime_path == NULL || remove(runtime_path) != 0) (void)cs_stderr_write(\"Ceescript runtime error: file.delete failed\\n\"); {} }}\n",
-                    if path_free { "free((void *)runtime_path);" } else { "" },
-                ));
+                if !c_runtime_expression_is_string(path, parameters, locals, string_parameters, functions) {
+                    return Err("file.delete path must be a string".into());
+                }
+                let value = c_runtime_expression(path, parameters, locals, string_parameters, functions)?;
+                let value = if c_runtime_expression_is_owned_string(path, parameters, locals, string_parameters, functions) {
+                    value
+                } else {
+                    format!("cs_duplicate_text({value})")
+                };
+                output.push_str(&format!("{pad}cs_file_delete_owned({value});\\n"));
             }
             parser::Statement::FileRename { source, destination } => {
+                if !c_runtime_expression_is_string(source, parameters, locals, string_parameters, functions)
+                    || !c_runtime_expression_is_string(destination, parameters, locals, string_parameters, functions)
+                {
+                    return Err("file.rename paths must be strings".into());
+                }
                 let source_value = c_runtime_expression(source, parameters, locals, string_parameters, functions)?;
+                let source_value = if c_runtime_expression_is_owned_string(source, parameters, locals, string_parameters, functions) {
+                    source_value
+                } else {
+                    format!("cs_duplicate_text({source_value})")
+                };
                 let destination_value = c_runtime_expression(destination, parameters, locals, string_parameters, functions)?;
-                let source_free = !matches!(source, parser::Expression::String(_))
-                    && !matches!(source, parser::Expression::Variable(name) if runtime_c_parameter_is_string(parameters, string_parameters, name));
-                let destination_free = !matches!(destination, parser::Expression::String(_))
-                    && !matches!(destination, parser::Expression::Variable(name) if runtime_c_parameter_is_string(parameters, string_parameters, name));
+                let destination_value = if c_runtime_expression_is_owned_string(destination, parameters, locals, string_parameters, functions) {
+                    destination_value
+                } else {
+                    format!("cs_duplicate_text({destination_value})")
+                };
                 output.push_str(&format!(
-                    "{pad}{{ const char *runtime_source = {source_value}; const char *runtime_destination = {destination_value}; if (runtime_source == NULL || runtime_destination == NULL || rename(runtime_source, runtime_destination) != 0) (void)cs_stderr_write(\"Ceescript runtime error: file.rename failed\\n\"); {} {} }}\n",
-                    if source_free { "free((void *)runtime_source);" } else { "" },
-                    if destination_free { "free((void *)runtime_destination);" } else { "" },
+                    "{pad}{{ char *runtime_source = {source_value}; char *runtime_destination = {destination_value}; cs_file_rename_owned(runtime_source, runtime_destination); }}\\n"
                 ));
             }
-                        parser::Statement::Exit(expression) => {
+            parser::Statement::Exit(expression) => {
                 if program_entry {
                     let code = c_runtime_numeric_expression(expression, parameters, locals, string_parameters, functions)?;
                     output.push_str(&format!("{pad}result = (double)((int32_t)({code})); goto csc_cleanup;\n"));

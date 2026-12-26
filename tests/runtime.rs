@@ -884,6 +884,21 @@ print isEven(7);
     fs::remove_dir_all(directory).unwrap();
 }
 #[test]
+fn compiling_programs_does_not_execute_runtime_statements() {
+    let directory = temporary_directory("runtime-only-no-compile-execution");
+    let executable = compile(&directory, r#"
+print "runtime output";
+file.write("compile-marker.txt" "written at runtime");
+"#);
+    let marker = directory.join("compile-marker.txt");
+    assert!(!marker.exists(), "file.write ran while the program was being compiled");
+    let result = Command::new(&executable).current_dir(&directory).output().unwrap();
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    assert_eq!(stdout_text(&result), "runtime output\n");
+    assert_eq!(fs::read_to_string(&marker).unwrap(), "written at runtime");
+    fs::remove_dir_all(directory).unwrap();
+}
+#[test]
 fn user_functions_can_return_null_at_runtime() {
     let directory = temporary_directory("runtime-function-null-return");
     let executable = compile(&directory, r#"

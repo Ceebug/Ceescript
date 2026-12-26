@@ -170,7 +170,7 @@ fn run() -> Result<(), String> {
     let expanded_source = expand_imports(&source, &source_path, reload_remote_modules)?;
     let standard_library = namespace_private_symbols(include_str!("../libs.ces"), "standard_library");
     let standard_library_prefix = format!("{standard_library}\n");
-    let source_line_offset = standard_library_prefix.matches('\\n').count();
+    let source_line_offset = standard_library_prefix.matches('\n').count();
     let source = format!("{standard_library_prefix}{expanded_source}");
     let program = parser::parse_with_line_offset(&source, source_line_offset)?;
 

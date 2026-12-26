@@ -110,6 +110,87 @@ static void cs_runtime_fail(const char *message) {
     exit(EXIT_FAILURE);
 }
 
+typedef enum {
+    CS_RESOURCE_TCP = 1,
+    CS_RESOURCE_UDP = 2,
+    CS_RESOURCE_PROCESS = 3
+} cs_resource_kind;
+
+typedef struct {
+    intptr_t handle;
+    cs_resource_kind kind;
+} cs_resource_entry;
+
+static cs_resource_entry *cs_resources = NULL;
+static size_t cs_resource_count = 0;
+static size_t cs_resource_capacity = 0;
+static int cs_resource_cleanup_registered = 0;
+
+static void cs_resource_close_network(intptr_t handle) {
+#ifdef _WIN32
+    (void)closesocket((SOCKET)handle);
+#else
+    (void)close((int)handle);
+#endif
+}
+
+static void cs_resource_cleanup(void) {
+    for (size_t index = 0; index < cs_resource_count; index++) {
+        if (cs_resources[index].kind == CS_RESOURCE_TCP ||
+            cs_resources[index].kind == CS_RESOURCE_UDP) {
+            cs_resource_close_network(cs_resources[index].handle);
+        }
+    }
+    free(cs_resources);
+    cs_resources = NULL;
+    cs_resource_count = 0;
+    cs_resource_capacity = 0;
+}
+
+static int cs_resource_register(intptr_t handle, cs_resource_kind kind) {
+    if (handle < 0) return -1;
+    if (!cs_resource_cleanup_registered) {
+        if (atexit(cs_resource_cleanup) != 0) return -1;
+        cs_resource_cleanup_registered = 1;
+    }
+    if (cs_resource_count == cs_resource_capacity) {
+        size_t capacity = cs_resource_capacity == 0 ? 8 : cs_resource_capacity * 2;
+        if (capacity < cs_resource_capacity || capacity > SIZE_MAX / sizeof(cs_resource_entry)) return -1;
+        cs_resource_entry *entries = (cs_resource_entry *)realloc(
+            cs_resources, capacity * sizeof(cs_resource_entry));
+        if (entries == NULL) return -1;
+        cs_resources = entries;
+        cs_resource_capacity = capacity;
+    }
+    cs_resources[cs_resource_count].handle = handle;
+    cs_resources[cs_resource_count].kind = kind;
+    cs_resource_count++;
+    return 0;
+}
+
+static int cs_resource_find(intptr_t handle, cs_resource_kind kind) {
+    for (size_t index = 0; index < cs_resource_count; index++) {
+        if (cs_resources[index].handle == handle && cs_resources[index].kind == kind) return (int)index;
+    }
+    return -1;
+}
+
+static int cs_resource_release(intptr_t handle, cs_resource_kind kind) {
+    int found = cs_resource_find(handle, kind);
+    if (found < 0) return -1;
+    size_t index = (size_t)found;
+    if (kind == CS_RESOURCE_TCP || kind == CS_RESOURCE_UDP) {
+        cs_resource_close_network(handle);
+    }
+    cs_resources[index] = cs_resources[cs_resource_count - 1];
+    cs_resource_count--;
+    return 0;
+}
+
+static int cs_resource_valid(intptr_t handle, cs_resource_kind kind) {
+    return cs_resource_find(handle, kind) >= 0;
+}
+
 void cs_runtime_initialize(void) {
 #ifdef _WIN32
     (void)SetConsoleCP(65001);

@@ -9945,9 +9945,14 @@ fn c_runtime_statements(
             }
             parser::Statement::Print(expression) => {
                 let value = c_runtime_expression(expression, parameters, locals, string_parameters, functions)?;
+                let is_array = c_runtime_expression_is_array(expression, locals, functions);
                 let is_string = c_runtime_expression_is_string(expression, parameters, locals, string_parameters, functions);
                 let is_boolean = c_runtime_expression_is_boolean(expression, locals, functions);
-                if is_string && matches!(expression, parser::Expression::Variable(name) if parameters.contains_key(name)) {
+                if is_array && matches!(expression, parser::Expression::Variable(name) if parameters.contains_key(name)) {
+                    output.push_str(&format!("{pad}{{ char *printed = cs_array_to_display({value}); if (printed != NULL) {{ (void)cs_print(printed); free(printed); }} }}\n"));
+                } else if is_array {
+                    output.push_str(&format!("{pad}{{ char *printed = cs_array_to_display_owned({value}); if (printed != NULL) {{ (void)cs_print(printed); free(printed); }} }}\n"));
+                } else if is_string && matches!(expression, parser::Expression::Variable(name) if parameters.contains_key(name)) {
                     output.push_str(&format!("{pad}(void)cs_print({value});\n"));
                 } else if is_string && matches!(expression, parser::Expression::String(_)) {
                     output.push_str(&format!("{pad}(void)cs_print({value});\n"));

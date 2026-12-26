@@ -1388,7 +1388,7 @@ fn runtime_expression_is_string_for_function(
     known: &HashMap<String, FunctionReturnKind>,
 ) -> bool {
     match expression {
-        parser::Expression::String(_) | parser::Expression::FileRead(_) | parser::Expression::Array(_) | parser::Expression::Index(_, _) => true,
+        parser::Expression::Null | parser::Expression::String(_) | parser::Expression::FileRead(_) | parser::Expression::Array(_) | parser::Expression::Index(_, _) => true,
         parser::Expression::Variable(name) =>
             runtime_parameter_is_string(parameters, parameter_types, name)
                 || string_locals.contains(name)

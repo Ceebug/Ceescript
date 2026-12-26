@@ -8649,7 +8649,7 @@ fn c_runtime_expression_is_owned_string(
     functions: &HashMap<String, UserFunction>,
 ) -> bool {
     c_runtime_expression_is_string(expression, parameters, locals, string_parameters, functions)
-        && !matches!(expression, parser::Expression::String(_))
+        && !matches!(expression, parser::Expression::String(value) if !value.contains('('))
         && !matches!(expression, parser::Expression::Variable(name) if runtime_c_parameter_is_string(parameters, string_parameters, name))
 }
 
@@ -8825,7 +8825,7 @@ fn c_runtime_expression(
             if value.contains('(') {
                 c_runtime_interpolation_expression(value, parameters, locals, string_parameters, functions)
             } else {
-                Ok(format!("cs_duplicate_text({value:?})"))
+                Ok(format!("{value:?}"))
             }
         },
         parser::Expression::Boolean(value) => Ok(if *value { "1".into() } else { "0".into() }),

@@ -3233,8 +3233,11 @@ parser::Expression::Call { name, arguments } if name == "time.sleep" =>
             parser::Expression::Call { name, arguments } if name == "bluetooth.scan" => arguments.is_empty(),
             parser::Expression::Call { name, arguments } if name == "stringtonumber" || name == "hexstringtonumber" =>
                 arguments.len() == 1 && printable_string_expression(&arguments[0], parameters, locals, string_parameters, known),
-parser::Expression::Call { name, arguments } if name == "numbertostring" || name == "numbertohexstring" || name == "random.secure" =>
+parser::Expression::Call { name, arguments } if name == "numbertostring" || name == "numbertohexstring" =>
                 arguments.len() == 1 && numeric_expression_supported(&arguments[0], parameters, locals, string_parameters, known),
+            parser::Expression::Call { name, arguments } if name == "random.secure" =>
+                arguments.len() == 1 && (numeric_expression_supported(&arguments[0], parameters, locals, string_parameters, known)
+                    || printable_string_expression(&arguments[0], parameters, locals, string_parameters, known)),
             parser::Expression::MethodCall { receiver, name, arguments } if matches!(name.as_str(), "pop" | "shift") =>
                 arguments.is_empty()
                     && matches!(receiver.as_ref(), parser::Expression::Variable(variable) if runtime_local_is_array(locals, variable)),
@@ -3392,8 +3395,11 @@ parser::Expression::Call { name, arguments } if name == "numbertostring" || name
                 arguments.iter().all(|argument| expression_supported(argument, parameters, locals, string_parameters, known)),
             parser::Expression::Call { name, arguments } if name == "stringtonumber" || name == "hexstringtonumber" =>
                 arguments.len() == 1 && printable_string_expression(&arguments[0], parameters, locals, string_parameters, known),
-            parser::Expression::Call { name, arguments } if name == "numbertostring" || name == "numbertohexstring" || name == "random.secure" =>
+            parser::Expression::Call { name, arguments } if name == "numbertostring" || name == "numbertohexstring" =>
                 arguments.len() == 1 && numeric_expression_supported(&arguments[0], parameters, locals, string_parameters, known),
+            parser::Expression::Call { name, arguments } if name == "random.secure" =>
+                arguments.len() == 1 && (numeric_expression_supported(&arguments[0], parameters, locals, string_parameters, known)
+                    || printable_string_expression(&arguments[0], parameters, locals, string_parameters, known)),
             parser::Expression::Call { name, arguments } if known.get(name).is_some_and(|kind| *kind != FunctionReturnKind::String) =>
                 arguments.iter().all(|argument| expression_supported(argument, parameters, locals, string_parameters, known)),
             parser::Expression::Call { name, arguments } => {
@@ -9714,9 +9720,16 @@ fn c_runtime_expression(
             Ok(format!("cs_native_call({operation}, \"\", \"\", \"\")"))
         }
         parser::Expression::Call { name, arguments } if name == "random.secure" => {
-            if arguments.len() != 1 { return Err("random.secure expects exactly one numeric byte count".into()); }
-            let count = c_runtime_expression(&arguments[0], parameters, locals, string_parameters, functions)?;
-            Ok(format!("cs_random_secure_checked({count})"))
+            if arguments.len() != 1 { return Err("random.secure expects exactly one byte count".into()); }
+            let argument = &arguments[0];
+            if c_runtime_expression_is_string(argument, parameters, locals, string_parameters, functions) {
+                let (count, owned) = c_runtime_string_coercion(argument, parameters, locals, string_parameters, functions)?;
+                if owned { Ok(format!("cs_random_secure_from_text_owned({count})")) }
+                else { Ok(format!("cs_random_secure_from_text({count})")) }
+            } else {
+                let count = c_runtime_expression(argument, parameters, locals, string_parameters, functions)?;
+                Ok(format!("cs_random_secure_checked({count})"))
+            }
         }
         parser::Expression::Call { name, arguments } if name == "stdin.read" => {
             if !arguments.is_empty() { return Err("stdin.read expects no arguments".into()); }
@@ -10153,6 +10166,11 @@ fn c_runtime_statements(
                 } else {
                     output.push_str(&format!("{pad}(void){writer}({value});\n"));
                 }
+            }
+            parser::Statement::Expression(expression @ parser::Expression::Call { name, .. })
+                if matches!(name.as_str(), "rpls" | "replacescreen" | "rplacescreen" | "signal.wait") => {
+                let value = c_runtime_expression(expression, parameters, locals, string_parameters, functions)?;
+                output.push_str(&format!("{pad}{{ char *result_text = {value}; if (result_text != NULL) {{ (void)cs_print(result_text); free(result_text); }} }}\\n"));
             }
             parser::Statement::Expression(expression) => {
                 let value = c_runtime_expression(expression, parameters, locals, string_parameters, functions)?;

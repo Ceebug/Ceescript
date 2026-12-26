@@ -2764,7 +2764,10 @@ fn runtime_function_body_supported(
             parser::Expression::Call { name, arguments } if matches!(name.as_str(), "rpls" | "replacescreen" | "rplacescreen") =>
                 arguments.len() == 1 && printable_string_expression(&arguments[0], parameters, locals, string_parameters, known),
             parser::Expression::Call { name, arguments } if name == "getconsolesize" =>
-                arguments.len() <= 1 && arguments.iter().all(|argument| printable_string_expression(argument, parameters, locals, string_parameters, known)),
+                arguments.is_empty() || (arguments.len() == 1 && (
+                    matches!(&arguments[0], parser::Expression::Variable(axis) if axis == "x" || axis == "y")
+                        || printable_string_expression(&arguments[0], parameters, locals, string_parameters, known)
+                )),
             parser::Expression::Call { name, arguments } if name == "args.get" =>
                 arguments.len() == 1 && numeric_expression_supported(&arguments[0], parameters, locals, string_parameters, known),
             parser::Expression::Call { name, arguments } if name == "net.receive" || name == "net.udp.receive" =>
@@ -2942,7 +2945,10 @@ parser::Expression::Call { name, arguments } if name == "numbertostring" || name
             parser::Expression::Call { name, arguments } if matches!(name.as_str(), "rpls" | "replacescreen" | "rplacescreen") =>
                 arguments.len() == 1 && printable_string_expression(&arguments[0], parameters, locals, string_parameters, known),
             parser::Expression::Call { name, arguments } if name == "getconsolesize" =>
-                arguments.len() <= 1 && arguments.iter().all(|argument| printable_string_expression(argument, parameters, locals, string_parameters, known)),
+                arguments.is_empty() || (arguments.len() == 1 && (
+                    matches!(&arguments[0], parser::Expression::Variable(axis) if axis == "x" || axis == "y")
+                        || printable_string_expression(&arguments[0], parameters, locals, string_parameters, known)
+                )),
             parser::Expression::Call { name, arguments } if name == "args.get" =>
                 arguments.len() == 1 && numeric_expression_supported(&arguments[0], parameters, locals, string_parameters, known),
             parser::Expression::Call { name, arguments } if name == "process.start" =>

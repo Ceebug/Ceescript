@@ -2817,7 +2817,9 @@ fn infer_runtime_function_kinds(functions: &mut HashMap<String, UserFunction>, s
             }
             add_runtime_global_locals(&mut locals, &function.runtime_global_types, &function.runtime_global_arrays, &function.parameters);
             let shadows_parameter = locals.iter().any(|local| function.parameters.contains(local));
-            if inferred.contains_key(name) && (!function.runtime_parameters_known || shadows_parameter || !runtime_function_body_supported(&function.body, &function.parameters, &locals, &function.runtime_string_parameters, &inferred)) {
+            let mut function_known = inferred.clone();
+            if let Some(kind) = inferred.get(name).copied() { function_known.insert(name.clone(), kind); }
+            if inferred.contains_key(name) && (!function.runtime_parameters_known || shadows_parameter || !runtime_function_body_supported(&function.body, &function.parameters, &locals, &function.runtime_string_parameters, &function_known)) {
                 rejected.push(name.clone());
             }
         }

@@ -2674,7 +2674,7 @@ fn runtime_function_body_supported(
                 }
             },
             parser::Expression::Binary { left, right, .. } => contains_string_expression(left, known) || contains_string_expression(right, known),
-            parser::Expression::MethodCall { name, .. } if matches!(name.as_str(), "slice" | "tolowercase" | "touppercase") => true,
+            parser::Expression::MethodCall { name, .. } if matches!(name.as_str(), "slice" | "tolowercase" | "touppercase" | "pop" | "shift" | "splice") => true,
             parser::Expression::UnaryMinus(value) => contains_string_expression(value, known),
             _ => false,
         }
@@ -2817,6 +2817,15 @@ fn runtime_function_body_supported(
                     && arguments.iter().all(|argument| numeric_expression_supported(argument, parameters, locals, string_parameters, known)),
             parser::Expression::MethodCall { receiver, name, arguments } if matches!(name.as_str(), "tolowercase" | "touppercase") =>
                 arguments.is_empty() && printable_string_expression(receiver, parameters, locals, string_parameters, known),
+            parser::Expression::MethodCall { receiver, name, arguments } if matches!(name.as_str(), "pop" | "shift") =>
+                arguments.is_empty()
+                    && matches!(receiver.as_ref(), parser::Expression::Variable(variable) if runtime_local_is_array(locals, variable)),
+            parser::Expression::MethodCall { receiver, name, arguments } if name == "splice" =>
+                arguments.len() >= 2
+                    && matches!(receiver.as_ref(), parser::Expression::Variable(variable) if runtime_local_is_array(locals, variable))
+                    && numeric_expression_supported(&arguments[0], parameters, locals, string_parameters, known)
+                    && numeric_expression_supported(&arguments[1], parameters, locals, string_parameters, known)
+                    && arguments[2..].iter().all(|argument| expression_supported(argument, parameters, locals, string_parameters, known)),
             parser::Expression::MethodCall { receiver, name, arguments } if matches!(name.as_str(), "append" | "prepend") =>
                 !arguments.is_empty() && printable_string_expression(receiver, parameters, locals, string_parameters, known)
                     && arguments.iter().all(|argument| expression_supported(argument, parameters, locals, string_parameters, known)),

@@ -1361,6 +1361,27 @@ fn while_loops_increment_continue_and_break_work() {
 }
 
 #[test]
+fn invalid_list_input_string_parameters_fail_at_runtime() {
+    let directory = temporary_directory("invalid-list-input-parameter");
+    let executable = compile(
+        &directory,
+        r#"
+fn choose choices {
+    return listInput(choices);
+    exit;
+}
+choice = choose("");
+print choice;
+"#,
+    );
+    let result = Command::new(&executable).output().unwrap();
+    assert_eq!(result.status.code(), Some(1));
+    assert_eq!(stdout_text(&result), "");
+    assert!(String::from_utf8_lossy(&result.stderr).contains("listInput failed"));
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
 fn invalid_list_input_choices_fail_at_runtime_with_a_source_location() {
     let directory = temporary_directory("invalid-list-input");
     let executable = compile(&directory, "choice = listInput(\"16\", \"\"); print choice;");

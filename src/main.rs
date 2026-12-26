@@ -10117,6 +10117,7 @@ fn c_runtime_expression(
                             !local.starts_with("@string:") && strip_runtime_array_marker(local).is_none()
                                 && !local.starts_with("@globalstring:") && !local.starts_with("@globalarray:") && !local.starts_with("@globalboolean:"))
                             || (parameters.contains_key(variable) && !runtime_c_parameter_is_string(parameters, string_parameters, variable) && !locals.get(variable).is_some_and(|local| local.starts_with("@boolean:"))),
+                        parser::Expression::Index(receiver, _) => c_runtime_expression_is_array(receiver, locals, functions),
                         parser::Expression::UnaryMinus(value) => argument_is_number(value, parameters, locals, string_parameters, functions),
                         parser::Expression::Binary { left, op, right } if matches!(op,
                             parser::BinaryOp::Add | parser::BinaryOp::Subtract | parser::BinaryOp::Multiply
@@ -10157,7 +10158,13 @@ fn c_runtime_expression(
                         });
                         continue;
                     };
-                    let value = c_runtime_expression(argument, parameters, locals, string_parameters, functions)?;
+                    let value = if function.runtime_string_parameters.get(index).copied().unwrap_or(false)
+                        || function.runtime_array_parameters.get(index).copied().unwrap_or(false)
+                        || function.runtime_boolean_parameters.get(index).copied().unwrap_or(false) {
+                        c_runtime_expression(argument, parameters, locals, string_parameters, functions)?
+                    } else {
+                        c_runtime_numeric_expression(argument, parameters, locals, string_parameters, functions)?
+                    };
                     let takes_string = function.runtime_string_parameters.get(index).copied().unwrap_or(false)
                         || function.runtime_array_parameters.get(index).copied().unwrap_or(false);
                     if takes_string && c_runtime_expression_is_owned_string(argument, parameters, locals, string_parameters, functions) {

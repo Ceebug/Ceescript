@@ -9253,6 +9253,37 @@ StreamKind::Stderr => stderr_write_id,
 }
 
 
+fn c_runtime_expression_is_numeric(
+    expression: &parser::Expression,
+    parameters: &HashMap<String, usize>,
+    locals: &HashMap<String, String>,
+    string_parameters: &[bool],
+    functions: &HashMap<String, UserFunction>,
+) -> bool {
+    match expression {
+        parser::Expression::Number(_) => true,
+        parser::Expression::Variable(name) => {
+            if parameters.contains_key(name) {
+                !runtime_c_parameter_is_string(parameters, string_parameters, name)
+                    && !locals.get(name).is_some_and(|local| local.starts_with("@boolean:") || local.starts_with("@globalboolean:") || local.starts_with("@array") || local.starts_with("@globalarray:"))
+            } else {
+                locals.get(name).is_some_and(|local| !local.starts_with("@string:") && !local.starts_with("@globalstring:") && !local.starts_with("@boolean:") && !local.starts_with("@globalboolean:") && !local.starts_with("@array") && !local.starts_with("@globalarray:"))
+            }
+        }
+        parser::Expression::Index(receiver, _) => c_runtime_expression_is_array(receiver, locals, functions),
+        parser::Expression::UnaryMinus(value) => c_runtime_expression_is_numeric(value, parameters, locals, string_parameters, functions),
+        parser::Expression::Binary { left, op, right } if matches!(op, parser::BinaryOp::Add | parser::BinaryOp::Subtract | parser::BinaryOp::Multiply | parser::BinaryOp::Divide | parser::BinaryOp::Remainder) =>
+            c_runtime_expression_is_numeric(left, parameters, locals, string_parameters, functions)
+                && c_runtime_expression_is_numeric(right, parameters, locals, string_parameters, functions),
+        parser::Expression::MethodCall { name, .. } if name == "length" || name == "indexof" => true,
+        parser::Expression::Property { name, .. } if name == "length" => true,
+        parser::Expression::Call { name, .. } => {
+            functions.get(name).and_then(|function| function.runtime_kind) == Some(FunctionReturnKind::Number)
+                || matches!(name.as_str(), "abs" | "round" | "floor" | "ceil" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "sqrt" | "pow" | "stringtonumber" | "hexstringtonumber" | "time.sleep" | "process.start" | "process.wait" | "process.kill" | "net.tcp.connect" | "net.udp.open" | "net.send" | "net.close" | "net.udp.send")
+        }
+        _ => false,
+    }
+}
 fn c_runtime_expression_is_string(
     expression: &parser::Expression,
     parameters: &HashMap<String, usize>,

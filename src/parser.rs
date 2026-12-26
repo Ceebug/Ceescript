@@ -1037,7 +1037,7 @@ mod tests {
             matches!(unwrap_statement(&program.statements[0]), Statement::Print(Expression::String(value)) if value == "Hello")
         );
         assert!(matches!(
-            &program.statements[1],
+            unwrap_statement(&program.statements[1]),
             Statement::Exit(Expression::Number(3.0))
         ));
     }
@@ -1078,7 +1078,7 @@ mod tests {
             matches!(unwrap_statement(&program.statements[0]), Statement::Assign { name, constant: false, value: Expression::Binary { op: BinaryOp::Add, .. } } if name == "amount")
         );
         assert!(matches!(
-            &program.statements[1],
+            unwrap_statement(&program.statements[1]),
             Statement::Assign { constant: true, .. }
         ));
     }
@@ -1086,7 +1086,7 @@ mod tests {
     fn parses_all_file_operations_with_parentheses() {
         let program = parse("contents = file.read(\"notes.txt\"); file.create(\"new.txt\"); file.delete(\"old.txt\"); file.rename(\"a.txt\" \"b.txt\");").unwrap();
         assert!(matches!(
-            &program.statements[0],
+            unwrap_statement(&program.statements[0]),
             Statement::Assign {
                 value: Expression::FileRead(_),
                 ..
@@ -1095,7 +1095,7 @@ mod tests {
         assert!(matches!(unwrap_statement(&program.statements[1]), Statement::FileCreate(_)));
         assert!(matches!(unwrap_statement(&program.statements[2]), Statement::FileDelete(_)));
         assert!(matches!(
-            &program.statements[3],
+            unwrap_statement(&program.statements[3]),
             Statement::FileRename { .. }
         ));
     }
@@ -1103,14 +1103,14 @@ mod tests {
     fn parses_file_write_overwrite_and_append() {
         let program = parse("file.write(\"notes.txt\" \"hello\" overwrite); file.write(\"notes.txt\" \"!\" append);").unwrap();
         assert!(matches!(
-            &program.statements[0],
+            unwrap_statement(&program.statements[0]),
             Statement::FileWrite {
                 mode: WriteMode::Overwrite,
                 ..
             }
         ));
         assert!(matches!(
-            &program.statements[1],
+            unwrap_statement(&program.statements[1]),
             Statement::FileWrite {
                 mode: WriteMode::Append,
                 ..
@@ -1181,7 +1181,7 @@ mod tests {
             matches!(unwrap_statement(&program.statements[0]), Statement::Increment { amount, .. } if *amount == -1.0)
         );
         assert!(matches!(
-            &program.statements[1],
+            unwrap_statement(&program.statements[1]),
             Statement::CompoundAssign {
                 op: BinaryOp::Subtract,
                 ..
@@ -1205,7 +1205,7 @@ mod tests {
     fn parses_colons_and_hash_characters_inside_string_literals() {
         let program = parse("prompt = \"Enter text: # not a comment\"; print prompt;").unwrap();
         assert!(matches!(
-            &program.statements[0],
+            unwrap_statement(&program.statements[0]),
             Statement::Assign { value: Expression::String(value), .. }
                 if value == "Enter text: # not a comment"
         ));

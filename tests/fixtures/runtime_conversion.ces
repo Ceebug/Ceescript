@@ -1,0 +1,242 @@
+
+runtimeSource = args.get(0);
+runtimeDestination = args.get(1);
+runtimeMode = args.get(2);
+runtimeEnvironmentName = args.get(7);
+runtimePrompt = args.get(8);
+dynamicArgumentIndex = stringToNumber(args.get(46));
+dynamicArgument = args.get(dynamicArgumentIndex);
+hexNumber = hexStringToNumber(args.get(57));
+hexText = numberToHexString(hexNumber);
+print hexText;
+mathValue = sqrt(stringToNumber(args.get(58)));
+powerValue = pow(mathValue, 2);
+print powerValue;
+print dynamicArgument;
+runtimeDirectory = args.get(3);
+runtimeText = file.read(runtimeSource);
+textLength = runtimeText.length;
+textSlice = runtimeText.slice(0, stringToNumber(args.get(59)));
+textIndex = runtimeText.indexof(args.get(60));
+lowerText = runtimeText.tolowercase();
+upperText = runtimeText.touppercase();
+print textLength;
+print textSlice;
+print textIndex;
+predeclaredFunctionResult = greetingAliasTwo();
+print predeclaredFunctionResult;
+constantBooleanResult = alwaysTrue();
+print constantBooleanResult;
+file.write(runtimeDestination runtimeText overwrite);
+
+fn greeting {
+    return "runtime";
+    exit;
+}
+
+fn alwaysTrue {
+    return true;
+    exit;
+}
+
+fn alias greetingAlias = greeting;
+fn alias greetingAliasTwo = greetingAlias;
+
+fn decorate value {
+    pvar suffix = "!";
+    decorated = value + suffix;
+    return decorated;
+    exit;
+}
+
+fn arrayLength values {
+    return values.length;
+    exit;
+}
+
+fn makeArray first {
+    return [first, "fixed"];
+    exit;
+}
+
+fn isReady value {
+    return value = "ready";
+    exit;
+}
+
+fn choose value {
+    if value = "yes" {
+        return "one";
+    } else {
+        return "two";
+    }
+    exit;
+}
+
+fn sumTo n {
+    pvar total = 0;
+    while n > 0 {
+        total += n;
+        n--;
+    }
+    return total;
+    exit;
+}
+
+decoratedText = decorate(runtimeText);
+print decoratedText;
+warnResult = warn(runtimeText);
+infoResult = info(runtimeText);
+replacementResult = rpls(runtimeText);
+keyState = getKey();
+stdinText = stdin.read();
+clearResult = cls();
+cursor.hide();
+cursor.show();
+env.set(runtimeEnvironmentName runtimeText);
+inputResult = input(runtimePrompt);
+environmentResult = env.get(runtimeEnvironmentName);
+print environmentResult;
+env.remove(runtimeEnvironmentName);
+
+if runtimeMode = "append" {
+    file.write(runtimeDestination decoratedText append);
+} else {
+    file.write(runtimeDestination runtimeText overwrite);
+}
+
+if runtimeMode = "append" & runtimeMode != "skip" {
+    print "and";
+}
+
+if runtimeMode = "append" | runtimeMode = "skip" {
+    print "or";
+}
+
+runtimeSleep = stringToNumber(args.get(9));
+time.sleep(runtimeSleep);
+runtimeRandomCount = stringToNumber(args.get(10));
+randomBytes = random.secure(runtimeRandomCount);
+
+counter = stringToNumber(args.get(4));
+while counter > 0 {
+    print counter;
+    counter--;
+}
+
+outerCounter = stringToNumber(args.get(50));
+while outerCounter > 0 {
+    innerCounter = stringToNumber(args.get(51));
+    while innerCounter > 0 {
+        innerCounter--;
+        if innerCounter = 2 {
+            continue;
+        }
+        if innerCounter = 1 {
+            break;
+        }
+    }
+    outerCounter--;
+}
+
+emptyStringArray = [""];
+print emptyStringArray.length;
+print emptyStringArray[0];
+
+staticArray = ["first", "second"];
+print staticArray.length;
+staticArray.push("third");
+print staticArray.length;
+
+runtimeArray = [args.get(14), runtimeText, 42, true, null];
+print runtimeArray.length;
+choiceArray = [args.get(47), args.get(48)];
+listChoice = listInput(choiceArray);
+print runtimeArray.includes(42);
+print runtimeArray.indexof(true);
+slicedArray = runtimeArray.slice(1, 3);
+print slicedArray.length;
+tailArray = runtimeArray.slice(1);
+print tailArray.length;
+runtimeIndex = stringToNumber(args.get(15));
+print runtimeArray[runtimeIndex];
+runtimeArray.push(args.get(16));
+print runtimeArray.length;
+runtimeArray.push("");
+print runtimeArray.includes("");
+runtimeArray.push(runtimeMode = "append");
+print runtimeArray.includes(runtimeMode = "append");
+runtimeArray.unshift(args.get(25));
+print runtimeArray.length;
+print runtimeArray[0];
+poppedValue = runtimeArray.pop();
+print poppedValue;
+shiftedValue = runtimeArray.shift();
+print shiftedValue;
+removedValues = runtimeArray.splice(1, 1, args.get(26));
+print removedValues.length;
+print runtimeArray.length;
+arrayLengthResult = arrayLength(runtimeArray);
+print arrayLengthResult;
+madeArray = makeArray(runtimeText);
+print madeArray.length;
+readyResult = isReady(args.get(49));
+print readyResult;
+chosenValue = choose(args.get(52));
+print chosenValue;
+sumResult = sumTo(stringToNumber(args.get(53)));
+print sumResult;
+
+entries = file.list(runtimeDirectory);
+print entries.length;
+if entries.length > 0 {
+    print entries[0];
+} else {
+    print "empty";
+}
+
+isDirectory = file.isDir(runtimeDirectory);
+print isDirectory;
+
+file.create(args.get(5));
+file.rename(args.get(5), args.get(6));
+file.delete(args.get(6));
+file.delete(env.get("CSC_RUNTIME_GUARD_FILE"));
+
+systemInformation = system.info();
+terminalInformation = terminal.info();
+consoleAxis = args.get(56);
+consoleSize = getConsoleSize(consoleAxis);
+print consoleSize;
+watchResult = file.watch(args.get(33));
+serialReadResult = serial.read(args.get(34), stringToNumber(args.get(35)), stringToNumber(args.get(36)));
+serialWriteResult = serial.write(args.get(37), stringToNumber(args.get(38)), args.get(39));
+bluetoothScanResult = bluetooth.scan();
+signalResult = signal.wait(args.get(40));
+bluetoothPairResult = bluetooth.pair(args.get(41));
+processHandle = process.start(args.get(42), args.get(43));
+processResult = process.wait(processHandle);
+process.kill(processHandle);
+
+
+if args.get(17) = "network" {
+    udpSocket = net.udp.open(stringToNumber(args.get(18)));
+    net.udp.send(udpSocket, args.get(19), args.get(20), stringToNumber(args.get(21)));
+    udpReceived = net.udp.receive(udpSocket, stringToNumber(args.get(44)));
+    tcpSocket = net.tcp.connect(args.get(22), stringToNumber(args.get(23)));
+    net.send(tcpSocket, args.get(24));
+    tcpReceived = net.receive(tcpSocket, stringToNumber(args.get(45)));
+    net.close(tcpSocket);
+}
+
+if args.get(27) = "exit" {
+    exit stringToNumber(args.get(28));
+}
+
+if args.get(29) = "exitapp" {
+    exitapp stringToNumber(args.get(30));
+}
+
+if args.get(54) = "error" {
+    error(args.get(55));
+}

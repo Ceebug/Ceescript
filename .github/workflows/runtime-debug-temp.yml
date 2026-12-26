@@ -1,0 +1,50 @@
+name: Temporary runtime conversion diagnostics
+
+on:
+  push:
+    branches:
+      - feat/runtime-only-execution
+    paths:
+      - "src/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "tests/fixtures/**"
+      - ".github/workflows/runtime-debug-temp.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  runtime-diagnostics:
+    name: Runtime conversion compile check (Linux x86_64)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: runtime-diagnostics-linux-x86_64
+      - name: Build compiler without running tests
+        run: cargo build --bin csc
+      - name: Compile runtime conversion fixture without executing side effects
+        shell: bash
+        run: |
+          guard="$RUNNER_TEMP/runtime-compile-guard"
+          printf 'must survive compilation' > "$guard"
+          failed=0
+          for fixture in runtime_conversion runtime_recursion runtime_string_recursion runtime_nested_arrays; do
+            output="$RUNNER_TEMP/$fixture"
+            if ! CSC_RUNTIME_GUARD_FILE="$guard" ./target/debug/csc "tests/fixtures/$fixture.ces" -o "$output"; then
+              echo "Runtime fixture failed to compile: $fixture"
+              failed=1
+            fi
+            if [ "$fixture" = runtime_conversion ] && [ ! -f "$guard" ]; then
+              echo "Compiler executed a guarded file deletion"
+              failed=1
+            fi
+          done
+          exit "$failed"

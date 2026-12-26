@@ -55,11 +55,6 @@ dependencies = [
 name = "ceescript-compiler"
 version = "1.0.0"
 dependencies = [
- "cranelift-codegen",
- "cranelift-frontend",
- "cranelift-module",
- "cranelift-native",
- "cranelift-object",
  "rattles",
  "ureq",
  "url",

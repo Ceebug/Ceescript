@@ -56,6 +56,16 @@ fn compile(directory: &Path, source: &str) -> PathBuf {
 }
 
 #[test]
+fn declarations_conflicting_with_functions_are_rejected_without_executing_branches() {
+    let directory = temporary_directory("runtime-static-symbol-conflict");
+    let (_, output) = compile_with_flags(&directory, r#"
+if false { sharedName = 1; }
+fn sharedName { return 2; exit; }
+"#, &[]);
+    assert!(!output.status.success(), "variable/function name conflict was not detected statically");
+    fs::remove_dir_all(directory).unwrap();
+}
+#[test]
 fn private_variables_shadow_public_values_and_are_scoped_to_function_calls() {
     let directory = temporary_directory("private-variables");
     let executable = compile(&directory, r#"
@@ -126,6 +136,25 @@ print secondPublic();
 }
 
 #[test]
+fn runtime_dependent_branches_assign_values_that_are_used_after_the_branch() {
+    let directory = temporary_directory("runtime-branch-assignment");
+    let executable = compile(&directory, r#"
+if args.get(0) = "yes" {
+    selected = "yes";
+} else {
+    selected = "no";
+}
+print selected;
+"#);
+    for (argument, expected) in [("yes", "yes\n"), ("no", "no\n")] {
+        let output = Command::new(&executable).arg(argument).output().unwrap();
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        assert_eq!(stdout_text(&output), expected);
+    }
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
 fn private_variables_can_be_declared_inside_runtime_dependent_if_branches() {
     let directory = temporary_directory("private-runtime-if");
     let executable = compile(&directory, r#"
@@ -148,6 +177,52 @@ show(0);
     fs::remove_dir_all(directory).unwrap();
 }
 
+#[test]
+fn imported_private_variables_are_visible_only_to_their_own_module_code() {
+    let directory = temporary_directory("imported-private-variable-scope");
+    fs::create_dir_all(directory.join("modules")).unwrap();
+    fs::write(directory.join("modules/secrets.ces"), r#"
+pvar secret = "module secret";
+fn revealSecret { return secret; exit; }
+"#).unwrap();
+    let executable = compile(&directory, r#"
+from "modules/secrets.ces" import revealSecret;
+print revealSecret();
+"#);
+    let output = Command::new(&executable).current_dir(&directory).output().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(stdout_text(&output), "module secret\n");
+
+    let (_, denied) = compile_with_flags(&directory, r#"
+from "modules/secrets.ces" import revealSecret;
+print secret;
+"#, &[]);
+    assert!(!denied.status.success(), "imported pvar leaked into the importing file");
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn imported_private_functions_remain_module_scoped() {
+    let directory = temporary_directory("imported-private-function-scope");
+    fs::create_dir_all(directory.join("modules")).unwrap();
+    fs::write(directory.join("modules/private_functions.ces"), r#"
+pfn secretHelper { return "private helper"; exit; }
+fn publicFunction { return secretHelper(); exit; }
+"#).unwrap();
+    let executable = compile(&directory, r#"
+from "modules/private_functions.ces" import publicFunction;
+print publicFunction();
+"#);
+    let output = Command::new(&executable).current_dir(&directory).output().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(stdout_text(&output), "private helper\n");
+    let (_, denied) = compile_with_flags(&directory, r#"
+from "modules/private_functions.ces" import publicFunction;
+print secretHelper();
+"#, &[]);
+    assert!(!denied.status.success(), "imported private function leaked into the importing file");
+    fs::remove_dir_all(directory).unwrap();
+}
 #[test]
 fn static_string_slice_accepts_runtime_numeric_indices() {
     let directory = temporary_directory("static-string-runtime-slice");
@@ -743,6 +818,48 @@ fn documented_exit_and_exitapp_codes_are_honoured() {
 }
 
 #[test]
+fn functions_can_return_runtime_values_from_both_conditional_branches() {
+    let directory = temporary_directory("runtime-conditional-function-return");
+    let executable = compile(&directory, r#"
+fn choose value {
+    if value = "yes" {
+        return "YES";
+    } else {
+        return "NO";
+    }
+    exit;
+}
+print choose(args.get(0));
+"#);
+    for (argument, expected) in [("yes", "YES\n"), ("no", "NO\n")] {
+        let output = Command::new(&executable).arg(argument).output().unwrap();
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        assert_eq!(stdout_text(&output), expected);
+    }
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn recursive_user_functions_execute_with_runtime_arguments() {
+    let directory = temporary_directory("runtime-recursive-function-arguments");
+    let executable = compile(&directory, r#"
+fn factorial n {
+    if n <= 1 {
+        return 1;
+    } else {
+        return n * factorial(n - 1);
+    }
+    exit;
+}
+print factorial(stringToNumber(args.get(0)));
+"#);
+    let output = Command::new(&executable).arg("6").output().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(stdout_text(&output), "720\n");
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
 fn user_functions_can_call_themselves_recursively() {
     let directory = temporary_directory("runtime-function-recursion");
     let executable = compile(
@@ -756,6 +873,292 @@ fn user_functions_can_call_themselves_recursively() {
 }
 
 #[test]
+fn mutually_recursive_functions_execute_with_runtime_arguments() {
+    let directory = temporary_directory("runtime-mutual-recursion");
+    let executable = compile(&directory, r#"
+fn isEven n {
+    if n <= 0 { return true; } else { return isOdd(n - 1); }
+    exit;
+}
+fn isOdd n {
+    if n <= 0 { return false; } else { return isEven(n - 1); }
+    exit;
+}
+print isEven(10);
+print isOdd(10);
+print isEven(7);
+"#);
+    let result = Command::new(&executable).output().unwrap();
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    assert_eq!(stdout_text(&result), "true\nfalse\nfalse\n");
+    fs::remove_dir_all(directory).unwrap();
+}
+#[test]
+fn compound_assignments_snapshot_the_left_value_and_own_string_parameters() {
+    let directory = temporary_directory("runtime-compound-assignment-order");
+    let executable = compile(&directory, r#"
+counter = 10;
+fn updateCounter {
+    counter = 11;
+    return 2;
+    exit;
+}
+counter += updateCounter();
+print counter;
+
+message = "A";
+fn updateMessage {
+    message = "B";
+    return "C";
+    exit;
+}
+message += updateMessage();
+print message;
+
+fn append value {
+    value += "!";
+    return value;
+    exit;
+}
+original = "base";
+result = append(original);
+print original;
+print result;
+fn replace value {
+    value = "new";
+    return value;
+    exit;
+}
+replaced = replace(original);
+print original;
+print replaced;
+"#);
+    let output = Command::new(&executable).output().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(stdout_text(&output), "12\nAC\nbase\nbase!\nbase\nnew\n");
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn array_parameters_are_owned_mutable_runtime_values() {
+    let directory = temporary_directory("runtime-array-parameter-ownership");
+    let executable = compile(&directory, r#"
+fn appendItem values {
+    values.append(3);
+    return values;
+    exit;
+}
+original = [1, 2];
+updated = appendItem(original);
+print original;
+print updated;
+"#);
+    let output = Command::new(&executable).output().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(stdout_text(&output), "[1, 2]\n[1, 2, 3]\n");
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn global_null_values_keep_their_runtime_tag() {
+    let directory = temporary_directory("runtime-global-null-value");
+    let executable = compile(&directory, r#"
+value = null;
+print value;
+value = "text";
+print value;
+value = null;
+print value;
+"#);
+    let output = Command::new(&executable).output().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(stdout_text(&output), "null\ntext\nnull\n");
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn runtime_errors_restore_the_callers_source_location_after_function_returns() {
+    let directory = temporary_directory("runtime-caller-error-location");
+    let executable = compile(&directory, r#"
+fn returnOne {
+    return 1;
+    exit;
+}
+print returnOne() + args.get(0);
+"#);
+    let result = Command::new(&executable).output().unwrap();
+    assert_eq!(result.status.code(), Some(1));
+    assert!(
+        String::from_utf8_lossy(&result.stderr).contains("at line 6, column 1"),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn nested_array_elements_can_be_mutated_in_place() {
+    let directory = temporary_directory("runtime-nested-array-mutation");
+    let executable = compile(&directory, r#"
+nested = [[1, 2], [3, 4]];
+ignored = nested[0].append(9);
+ignored = nested[1].prepend(0);
+print nested;
+"#);
+    let output = Command::new(&executable).output().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(stdout_text(&output), "[[1, 2, 9], [0, 3, 4]]\n");
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn recursive_and_nested_array_runtime_fixtures_execute_correctly() {
+    let directory = temporary_directory("runtime-fixture-execution");
+
+    let recursion = compile(&directory, include_str!("fixtures/runtime_recursion.ces"));
+    let result = Command::new(&recursion)
+        .args(["0", "8", "5"])
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    assert_eq!(stdout_text(&result), "0\n120\ntrue\n");
+
+    let string_recursion = compile(&directory, include_str!("fixtures/runtime_string_recursion.ces"));
+    let result = Command::new(&string_recursion)
+        .args(["ha", "3"])
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    assert_eq!(stdout_text(&result), "hahaha\n");
+
+    let nested_arrays = compile(&directory, include_str!("fixtures/runtime_nested_arrays.ces"));
+    let result = Command::new(&nested_arrays).output().unwrap();
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    assert_eq!(stdout_text(&result), "[1, 2]\n2\n");
+
+    let deep_arrays = compile(&directory, r#"
+deep = [[[1, 2], [3, 4]], [[5, 6], [7, 8]]];
+fn makeNested {
+    return [[9, 10], [11, 12]];
+    exit;
+}
+returnedNested = makeNested();
+print returnedNested[1][0];
+print deep[1][0][1];
+print deep[1][0][1] + 1;
+print deep[0][1];
+"#);
+    let result = Command::new(&deep_arrays).output().unwrap();
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    assert_eq!(stdout_text(&result), "11\n6\n7\n[3, 4]\n");
+
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn compiling_programs_does_not_execute_runtime_statements() {
+    let directory = temporary_directory("runtime-only-no-compile-execution");
+    let executable = compile(&directory, r#"
+print "runtime output";
+file.write("compile-marker.txt" "written at runtime" overwrite);
+"#);
+    let marker = directory.join("compile-marker.txt");
+    assert!(!marker.exists(), "file.write ran while the program was being compiled");
+    let result = Command::new(&executable).current_dir(&directory).output().unwrap();
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    assert_eq!(stdout_text(&result), "runtime output\n");
+    assert_eq!(fs::read_to_string(&marker).unwrap(), "written at runtime");
+    fs::remove_dir_all(directory).unwrap();
+}
+#[test]
+fn input_process_network_and_filesystem_side_effects_wait_for_runtime() {
+    let directory = temporary_directory("runtime-side-effect-boundary");
+    let child_directory = directory.join("child");
+    let parent_directory = directory.join("parent");
+    fs::create_dir_all(&child_directory).unwrap();
+    fs::create_dir_all(&parent_directory).unwrap();
+
+    let process_marker = child_directory.join("process-started.txt");
+    let child_source = "print \"child started\"; file.write(\"process-started.txt\" \"started\" overwrite);";
+    let child = compile(&child_directory, &child_source);
+    assert!(!process_marker.exists(), "process child ran while its executable was compiled");
+    let direct_child = Command::new(&child).current_dir(&child_directory).output().unwrap();
+    assert!(direct_child.status.success(), "{}", String::from_utf8_lossy(&direct_child.stderr));
+    assert_eq!(stdout_text(&direct_child), "child started\n");
+    assert!(process_marker.exists(), "compiled child did not write its marker when run directly; stderr={}", String::from_utf8_lossy(&direct_child.stderr));
+    fs::remove_file(&process_marker).unwrap();
+
+    let reservation = UdpSocket::bind(("127.0.0.1", 0)).unwrap();
+    let port = reservation.local_addr().unwrap().port();
+    drop(reservation);
+
+    let answer_path = directory.join("answer.txt");
+    let parent_source = r#"
+answer = input("runtime prompt");
+print args.get(0);
+child = process.start(args.get(0));
+status = process.wait(child);
+print status;
+socket = net.udp.open(stringToNumber(args.get(3)));
+net.close(socket);
+file.write(args.get(2), answer, overwrite);
+"#;
+    let source_path = parent_directory.join("program.ces");
+    let executable = parent_directory.join(if cfg!(windows) { "program.exe" } else { "program" });
+    fs::write(&source_path, parent_source).unwrap();
+    let compile_result = Command::new(env!("CARGO_BIN_EXE_csc"))
+        .arg(&source_path)
+        .arg("-o")
+        .arg(&executable)
+        .output()
+        .unwrap();
+    assert!(compile_result.status.success(), "{}", String::from_utf8_lossy(&compile_result.stderr));
+    assert!(!process_marker.exists(), "process.start ran while the parent was compiled");
+    assert!(!answer_path.exists(), "file.write ran while the parent was compiled");
+    assert!(
+        !String::from_utf8_lossy(&compile_result.stdout).contains("runtime prompt"),
+        "input prompt was emitted during compilation"
+    );
+    let rebound = UdpSocket::bind(("127.0.0.1", port));
+    assert!(rebound.is_ok(), "net.udp.open bound its port during compilation");
+    drop(rebound);
+
+    let mut child_process = Command::new(&executable)
+        .current_dir(&child_directory)
+        .args([
+            child.to_string_lossy().as_ref(),
+            process_marker.to_string_lossy().as_ref(),
+            answer_path.to_string_lossy().as_ref(),
+            &port.to_string(),
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child_process.stdin.take().unwrap().write_all(b"runtime answer\n").unwrap();
+    let output = child_process.wait_with_output().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert!(String::from_utf8_lossy(&output.stdout).contains("runtime prompt"));
+    assert!(process_marker.exists(), "process child did not run; stdout={} stderr={}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+    assert_eq!(fs::read_to_string(&process_marker).unwrap(), "started");
+    assert_eq!(fs::read_to_string(&answer_path).unwrap(), "runtime answer");
+
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn user_functions_can_return_null_at_runtime() {
+    let directory = temporary_directory("runtime-function-null-return");
+    let executable = compile(&directory, r#"
+fn returnNull { return null; exit; }
+if returnNull() = null { print "null"; } else { print "not null"; }
+"#);
+    let result = Command::new(&executable).output().unwrap();
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    assert_eq!(stdout_text(&result), "null\n");
+    fs::remove_dir_all(directory).unwrap();
+}
+#[test]
 fn functions_receive_null_for_missing_parameters_and_can_check_them() {
     let directory = temporary_directory("runtime-function-missing-parameter");
     let executable = compile(
@@ -765,6 +1168,81 @@ fn functions_receive_null_for_missing_parameters_and_can_check_them() {
     let result = Command::new(&executable).output().unwrap();
     assert!(result.status.success());
     assert_eq!(stdout_text(&result), "missing name\nworld\n");
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn binary_operands_are_evaluated_left_to_right_and_logical_operators_short_circuit() {
+    let directory = temporary_directory("runtime-binary-evaluation-order");
+    let executable = compile(&directory, r#"
+counter = 0;
+fn next { counter += 1; return counter; exit; }
+fn mark value { print value; return value; exit; }
+print next() + next();
+print mark("left") + mark("right");
+counter = 0;
+if false & next() = 1 { print "unexpected"; } else { print counter; }
+"#);
+    let result = Command::new(&executable).output().unwrap();
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    assert_eq!(stdout_text(&result), "3\nleft\nright\nleftright\n0\n");
+    fs::remove_dir_all(directory).unwrap();
+}
+#[test]
+fn user_function_arguments_are_evaluated_left_to_right() {
+    let directory = temporary_directory("runtime-call-argument-order");
+    let executable = compile(&directory, r#"
+counter = 0;
+fn next { counter += 1; return counter; exit; }
+fn report first second { print first; print second; return first + second; exit; }
+print report(next(), next());
+"#);
+    let result = Command::new(&executable).output().unwrap();
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    assert_eq!(stdout_text(&result), "1\n2\n3\n");
+    fs::remove_dir_all(directory).unwrap();
+}
+#[test]
+fn builtin_arguments_are_evaluated_left_to_right() {
+    let directory = temporary_directory("runtime-builtin-argument-order");
+    let executable = compile(&directory, r#"
+counter = 0;
+fn next {
+    counter++;
+    return counter;
+    exit;
+}
+print pow(next(), next());
+print counter;
+counter = 0;
+print pow(next() + next(), next());
+print counter;
+counter = 0;
+print "abcdef".slice(next(), next());
+print counter;
+"#);
+    let result = Command::new(&executable).output().unwrap();
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    assert_eq!(stdout_text(&result), "1\n2\n27\n3\nb\n2\n");
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn environment_builtin_arguments_are_evaluated_left_to_right() {
+    let directory = temporary_directory("runtime-environment-argument-order");
+    let executable = compile(&directory, r#"
+counter = 0;
+fn nextText {
+    counter++;
+    return numberToString(counter);
+    exit;
+}
+env.set(nextText(), nextText());
+print env.get("1");
+"#);
+    let result = Command::new(&executable).output().unwrap();
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    assert_eq!(stdout_text(&result), "2\n");
     fs::remove_dir_all(directory).unwrap();
 }
 
@@ -848,13 +1326,53 @@ fn missing_runtime_file_and_argument_fail_when_program_runs() {
         .output()
         .unwrap();
     assert_eq!(result.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&result.stderr).contains("at line 1, column 1"));
 
     let missing_argument = compile(&directory, "print args.get(0);");
     let result = Command::new(&missing_argument).output().unwrap();
     assert_eq!(result.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&result.stderr).contains("at line 1, column 1"));
     fs::remove_dir_all(directory).unwrap();
 }
 
+#[test]
+fn runtime_errors_report_locations_inside_user_functions() {
+    let directory = temporary_directory("runtime-function-error-location");
+    let executable = compile(&directory, r#"
+fn fail {
+    print args.get(0);
+    exit;
+}
+fail();
+"#);
+    let result = Command::new(&executable).output().unwrap();
+    assert_eq!(result.status.code(), Some(1));
+    assert!(
+        String::from_utf8_lossy(&result.stderr).contains("at line 3, column 5"),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn network_operations_reject_non_integer_handles() {
+    let directory = temporary_directory("network-invalid-handles");
+    let executable = compile(&directory, "print net.close(1.5); print net.send(1.5, \"text\"); print net.udp.send(1.5, \"text\" \"localhost\" 1);");
+    let result = Command::new(&executable).output().unwrap();
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    assert_eq!(stdout_text(&result), "-1\n-1\n-1\n");
+    fs::remove_dir_all(directory).unwrap();
+}
+#[test]
+fn process_wait_and_kill_reject_non_integer_handles() {
+    let directory = temporary_directory("process-invalid-handles");
+    let executable = compile(&directory, "print process.wait(1.5); print process.kill(1.5); print process.wait(999999999999999999999999999999999999999999999999999999999999);");
+    let result = Command::new(&executable).output().unwrap();
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    assert_eq!(stdout_text(&result), "-1\n-1\n-1\n");
+    fs::remove_dir_all(directory).unwrap();
+}
 #[test]
 fn process_start_passes_arguments_without_shell_interpretation() {
     let directory = temporary_directory("runtime-process-arguments");
@@ -873,10 +1391,11 @@ print second;
 child = process.start(args.get(0), "argument with spaces", "unicode λ");
 status = process.wait(child);
 print status;
+print process.wait(child);
 "#);
     let result = Command::new(&parent).arg(&child).output().unwrap();
     assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
-    assert_eq!(stdout_text(&result), "argument with spaces\nunicode λ\n0\n");
+    assert_eq!(stdout_text(&result), "argument with spaces\nunicode λ\n0\n-1\n");
     fs::remove_dir_all(directory).unwrap();
 }
 
@@ -954,12 +1473,33 @@ fn tcp_connect_send_receive_and_close_work() {
 
     let directory = temporary_directory("runtime-tcp");
     let source = format!(
-        "connection = net.tcp.connect(\"127.0.0.1\" {port}); net.send(connection \"ping\"); response = net.receive(connection 4); print response; net.close(connection);"
+        "connection = net.tcp.connect(\"127.0.0.1\" {port}); net.send(connection \"ping\"); response = net.receive(connection 4); print response; print net.close(connection); print net.close(connection);"
     );
     let executable = compile(&directory, &source);
     let result = Command::new(&executable).output().unwrap();
     assert!(result.status.success());
-    assert_eq!(stdout_text(&result), "pong\n");
+    assert_eq!(stdout_text(&result), "pong\n0\n-1\n");
+    server.join().unwrap();
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn unclosed_tcp_handles_are_released_when_the_program_exits() {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let server = thread::spawn(move || {
+        let (mut connection, _) = listener.accept().unwrap();
+        let mut byte = [0u8; 1];
+        assert_eq!(connection.read(&mut byte).unwrap(), 0);
+    });
+
+    let directory = temporary_directory("runtime-tcp-exit-cleanup");
+    let executable = compile(&directory, &format!(
+        "connection = net.tcp.connect(\"127.0.0.1\" {port}); print \"connected\";"
+    ));
+    let result = Command::new(&executable).output().unwrap();
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    assert_eq!(stdout_text(&result), "connected\n");
     server.join().unwrap();
     fs::remove_dir_all(directory).unwrap();
 }
@@ -977,7 +1517,7 @@ fn udp_open_send_receive_and_close_work() {
 
     let directory = temporary_directory("runtime-udp");
     let source = format!(
-        "socket = net.udp.open(0); print \"opened\"; net.udp.send(socket \"ping\" \"127.0.0.1\" {port}); print \"sent\"; response = net.udp.receive(socket 4); print response; net.close(socket);"
+        "socket = net.udp.open(0); print \"opened\"; net.udp.send(socket \"ping\" \"127.0.0.1\" {port}); print \"sent\"; response = net.udp.receive(socket 4); print response; print net.close(socket); print net.close(socket);"
     );
     let executable = compile(&directory, &source);
     let result = Command::new(&executable).output().unwrap();
@@ -987,8 +1527,27 @@ fn udp_open_send_receive_and_close_work() {
         stdout_text(&result),
         String::from_utf8_lossy(&result.stderr)
     );
-    assert_eq!(stdout_text(&result), "opened\nsent\npong\n");
+    assert_eq!(stdout_text(&result), "opened\nsent\npong\n0\n-1\n");
     server_thread.join().unwrap();
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn unclosed_udp_handles_are_released_when_the_program_exits() {
+    let reservation = UdpSocket::bind(("127.0.0.1", 0)).unwrap();
+    let port = reservation.local_addr().unwrap().port();
+    drop(reservation);
+
+    let directory = temporary_directory("runtime-udp-exit-cleanup");
+    let executable = compile(&directory, &format!(
+        "socket = net.udp.open({port}); print \"opened\";"
+    ));
+    let result = Command::new(&executable).output().unwrap();
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    assert_eq!(stdout_text(&result), "opened\n");
+
+    let rebound = UdpSocket::bind(("127.0.0.1", port));
+    assert!(rebound.is_ok(), "runtime did not release its unclosed UDP socket");
     fs::remove_dir_all(directory).unwrap();
 }
 
@@ -1239,6 +1798,46 @@ print items[0];
 }
 
 #[test]
+fn variadic_array_mutation_arguments_are_evaluated_left_to_right() {
+    let directory = temporary_directory("runtime-array-mutation-argument-order");
+    let executable = compile(&directory, r#"
+counter = 0;
+fn next {
+    counter++;
+    return counter;
+    exit;
+}
+items = [0];
+items.append(next(), next());
+print items;
+items.splice(1, 1, next(), next());
+print items;
+counter = 0;
+ordered = [next(), next()];
+print ordered;
+"#);
+    let result = Command::new(&executable).output().unwrap();
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    assert_eq!(stdout_text(&result), "[0, 1, 2]\n[0, 3, 4, 2]\n[1, 2]\n");
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn numeric_array_elements_participate_in_runtime_arithmetic() {
+    let directory = temporary_directory("runtime-numeric-array-indexing");
+    let executable = compile(&directory, r#"
+numbers = [10, 20, 30];
+print numbers[1] + 2;
+print numbers[0] * numbers[2];
+labels = ["hello", "world"];
+print labels[0] + "!";
+"#);
+    let result = Command::new(&executable).output().unwrap();
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    assert_eq!(stdout_text(&result), "22\n300\nhello!\n");
+    fs::remove_dir_all(directory).unwrap();
+}
+#[test]
 fn arrays_support_variadic_mutations_and_negative_slice_positions() {
     let directory = temporary_directory("array-extended");
     let executable = compile(&directory, r#"
@@ -1277,6 +1876,38 @@ rpls "Screen replaced";
     let output = child.wait_with_output().unwrap();
     assert!(output.status.success());
     assert_eq!(stdout_text(&output), "1) 16\n2) 24\n3) 32\n4) 48\n5) 64\nChoose an option (1-5): 64\nScreen replaced\n");
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn list_input_choices_are_evaluated_left_to_right() {
+    let directory = temporary_directory("runtime-list-input-argument-order");
+    let executable = compile(&directory, r#"
+counter = 0;
+fn nextChoice {
+    counter++;
+    if counter = 1 {
+        return "first";
+    } else {
+        return "second";
+    }
+    exit;
+}
+choice = listInput(nextChoice(), nextChoice());
+print "counter";
+print counter;
+print "choice";
+print choice;
+"#);
+    let mut child = Command::new(&executable)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(b"2\n").unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(stdout_text(&output), "1) first\n2) second\nChoose an option (1-2): counter\n2\nchoice\nsecond\n");
     fs::remove_dir_all(directory).unwrap();
 }
 
@@ -1387,5 +2018,115 @@ fn udp_sockets_support_ipv6_loopback() {
     );
     assert_eq!(stdout_text(&output), "ipv6 pong\n");
     server_thread.join().unwrap();
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn mutually_recursive_user_functions_execute_with_runtime_arguments() {
+    let directory = temporary_directory("runtime-mutually-recursive-functions");
+    let executable = compile(&directory, r#"
+fn isEven n {
+    if n <= 0 {
+        return true;
+    } else {
+        return isOdd(n - 1);
+    }
+    exit;
+}
+fn isOdd n {
+    if n <= 0 {
+        return false;
+    } else {
+        return isEven(n - 1);
+    }
+    exit;
+}
+print isEven(stringToNumber(args.get(0)));
+"#);
+    let output = Command::new(&executable).arg("8").output().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(stdout_text(&output), "true\n");
+    fs::remove_dir_all(directory).unwrap();
+}
+
+
+#[test]
+fn user_functions_execute_inside_runtime_branches() {
+    let directory = temporary_directory("runtime-function-branch");
+    let executable = compile(&directory, r#"
+fn report value {
+    print value;
+    return value;
+    exit;
+}
+if args.get(0) = "yes" {
+    print report("selected");
+} else {
+    print "skipped";
+}
+"#);
+    let skipped = Command::new(&executable).arg("no").output().unwrap();
+    assert!(skipped.status.success(), "{}", String::from_utf8_lossy(&skipped.stderr));
+    assert_eq!(stdout_text(&skipped), "skipped\n");
+
+    let selected = Command::new(&executable).arg("yes").output().unwrap();
+    assert!(selected.status.success(), "{}", String::from_utf8_lossy(&selected.stderr));
+    assert_eq!(stdout_text(&selected), "selected\nselected\n");
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn user_functions_execute_for_each_runtime_loop_iteration() {
+    let directory = temporary_directory("runtime-function-loop");
+    let executable = compile(&directory, r#"
+fn report value {
+    print value;
+    return value;
+    exit;
+}
+count = stringToNumber(args.get(0));
+while count > 0 {
+    print report(count);
+    count--;
+}
+"#);
+    let output = Command::new(&executable).arg("3").output().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(stdout_text(&output), "3\n3\n2\n2\n1\n1\n");
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn nested_loop_control_targets_the_innermost_loop_and_function_exit_stays_local() {
+    let directory = temporary_directory("runtime-nested-loop-control");
+    let executable = compile(&directory, r#"
+fn worker {
+    pvar outer = 0;
+    while outer < 2 {
+        outer++;
+        pvar inner = 0;
+        while inner < 4 {
+            inner++;
+            if inner = 2 {
+                continue;
+            }
+            if inner = 4 {
+                break;
+            }
+            print "loop (outer):(inner)";
+        }
+    }
+    print "worker finished";
+    exit;
+}
+worker();
+print "caller continued";
+"#);
+    let output = Command::new(&executable).output().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(
+        stdout_text(&output),
+        "loop 1:1\nloop 1:3\nloop 2:1\nloop 2:3\nworker finished\ncaller continued\n"
+    );
     fs::remove_dir_all(directory).unwrap();
 }

@@ -1576,6 +1576,22 @@ fn collect_runtime_string_private_names(
     }
     let mut forced_strings = HashSet::new();
     visit_forced_string_comparisons(statements, &private_names, &mut forced_strings);
+    fn propagate_string_sources(statements: &[parser::Statement], forced_strings: &mut HashSet<String>) {
+        for statement in statements {
+            match statement {
+                parser::Statement::Assign { name, value, .. } | parser::Statement::PrivateAssign { name, value } if forced_strings.contains(name) => {
+                    if let parser::Expression::Variable(source) = value { forced_strings.insert(source.clone()); }
+                }
+                parser::Statement::If { then_branch, else_branch, .. } => {
+                    propagate_string_sources(then_branch, forced_strings);
+                    propagate_string_sources(else_branch, forced_strings);
+                }
+                parser::Statement::While { body, .. } => propagate_string_sources(body, forced_strings),
+                _ => {}
+            }
+        }
+    }
+    propagate_string_sources(statements, &mut forced_strings);
     for name in forced_strings { string_names.insert(name.clone()); other_names.remove(&name); }
     string_names.retain(|name| !other_names.contains(name));
     string_names

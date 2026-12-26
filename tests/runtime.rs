@@ -975,8 +975,10 @@ fn input_process_network_and_filesystem_side_effects_wait_for_runtime() {
     let answer_path = directory.join("answer.txt");
     let parent_source = r#"
 answer = input("runtime prompt");
+print args.get(0);
 child = process.start(args.get(0));
 status = process.wait(child);
+print status;
 socket = net.udp.open(stringToNumber(args.get(3)));
 net.close(socket);
 file.write(args.get(2), answer, overwrite);
@@ -1016,6 +1018,7 @@ file.write(args.get(2), answer, overwrite);
     let output = child_process.wait_with_output().unwrap();
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     assert!(String::from_utf8_lossy(&output.stdout).contains("runtime prompt"));
+    assert!(process_marker.exists(), "process child did not run; stdout={} stderr={}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
     assert_eq!(fs::read_to_string(&process_marker).unwrap(), "started");
     assert_eq!(fs::read_to_string(&answer_path).unwrap(), "runtime answer");
 

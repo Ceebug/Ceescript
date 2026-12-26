@@ -1395,6 +1395,29 @@ fn invalid_list_input_choices_fail_at_runtime_with_a_source_location() {
 }
 
 #[test]
+fn invalid_number_to_hex_values_fail_at_runtime() {
+    let directory = temporary_directory("invalid-number-to-hex");
+    for (label, source_text) in [
+        ("negative", "numberToHexString(-1);"),
+        ("fractional", "numberToHexString(1.5);"),
+    ] {
+        let case_directory = directory.join(label);
+        fs::create_dir_all(&case_directory).unwrap();
+        let source = case_directory.join("program.ces");
+        fs::write(&source, source_text).unwrap();
+        let executable = compile(&case_directory, source_text);
+        let result = Command::new(&executable).output().unwrap();
+        assert_eq!(result.status.code(), Some(1), "{label}");
+        assert!(
+            String::from_utf8_lossy(&result.stderr).contains("numberToHexString expects a non-negative whole number"),
+            "{label}: {}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+    }
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
 fn invalid_string_random_byte_counts_fail_at_runtime() {
     let directory = temporary_directory("invalid-random-string-count");
     let executable = compile(&directory, "random.secure(\"not-a-count\"); print \"continued\";");

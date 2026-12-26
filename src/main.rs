@@ -9813,6 +9813,26 @@ fn first_unsupported_runtime_statement_shape(
                         return Some(shape);
                     }
                 }
+                parser::Statement::Return(expression) => {
+                    return Some(format!(
+                        "return[value_shape={}, supported={}, inferred_type={:?}]",
+                        expression_kind(expression),
+                        runtime_function_body_supported(
+                            &[parser::Statement::Return(expression.clone())],
+                            &function.parameters,
+                            locals,
+                            &function.runtime_string_parameters,
+                            known_functions,
+                        ),
+                        infer_function_return_kind(
+                            &[parser::Statement::Return(expression.clone())],
+                            &function.parameters,
+                            locals,
+                            &function.runtime_string_parameters,
+                            known_functions,
+                        ),
+                    ));
+                }
                 parser::Statement::Print(expression) => {
                     return Some(format!(
                         "print[value_shape={}, supported={}]",

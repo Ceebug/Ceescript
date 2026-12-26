@@ -924,10 +924,18 @@ original = "base";
 result = append(original);
 print original;
 print result;
+fn replace(value) {
+    value = "new";
+    return value;
+    exit;
+}
+replaced = replace(original);
+print original;
+print replaced;
 "#);
     let output = Command::new(&executable).output().unwrap();
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    assert_eq!(stdout_text(&output), "12\nAC\nbase\nbase!\n");
+    assert_eq!(stdout_text(&output), "12\nAC\nbase\nbase!\nbase\nnew\n");
     fs::remove_dir_all(directory).unwrap();
 }
 

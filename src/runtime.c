@@ -2650,32 +2650,36 @@ char *cs_random_secure_checked(double byte_count) {
 }
 
 char *cs_native_file_list_owned(char *path) {
-    if (path == NULL) return NULL;
+    if (path == NULL) cs_runtime_fail("file.list path is null");
     char *result = cs_native_call(17, path, "", "");
     free(path);
+    if (result == NULL) cs_runtime_fail("file.list failed");
     return result;
 }
 
 char *cs_native_call_owned1(uint32_t operation, char *argument1) {
-    if (argument1 == NULL) return NULL;
+    if (argument1 == NULL) cs_runtime_fail("native operation argument is null");
     char *result = cs_native_call(operation, argument1, "", "");
     free(argument1);
+    if (result == NULL) cs_runtime_fail("native operation failed");
     return result;
 }
 
 char *cs_native_call_owned2(uint32_t operation, char *argument1, char *argument2) {
-    if (argument1 == NULL || argument2 == NULL) { free(argument1); free(argument2); return NULL; }
+    if (argument1 == NULL || argument2 == NULL) { free(argument1); free(argument2); cs_runtime_fail("native operation argument is null"); }
     char *result = cs_native_call(operation, argument1, argument2, "");
     free(argument1); free(argument2);
+    if (result == NULL) cs_runtime_fail("native operation failed");
     return result;
 }
 
 char *cs_native_call_owned3(uint32_t operation, char *argument1, char *argument2, char *argument3) {
     if (argument1 == NULL || argument2 == NULL || argument3 == NULL) {
-        free(argument1); free(argument2); free(argument3); return NULL;
+        free(argument1); free(argument2); free(argument3); cs_runtime_fail("native operation argument is null");
     }
     char *result = cs_native_call(operation, argument1, argument2, argument3);
     free(argument1); free(argument2); free(argument3);
+    if (result == NULL) cs_runtime_fail("native operation failed");
     return result;
 }
 
@@ -2734,11 +2738,12 @@ intptr_t cs_process_start_with_args_owned(char *path, char **arguments, uint32_t
         if (arguments != NULL) {
             for (uint32_t index = 0; index < argument_count; index++) free(arguments[index]);
         }
-        return (intptr_t)-1;
+        cs_runtime_fail("process.start received invalid arguments");
     }
     intptr_t handle = cs_process_start_with_args(path, (const char *const *)arguments, argument_count);
     free(path);
     for (uint32_t index = 0; index < argument_count; index++) free(arguments[index]);
+    if (handle == (intptr_t)-1) cs_runtime_fail("process.start could not launch the executable");
     return handle;
 }
 

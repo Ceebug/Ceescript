@@ -10170,12 +10170,7 @@ fn c_runtime_statements(
             parser::Statement::Expression(expression @ parser::Expression::Call { name, .. })
                 if matches!(name.as_str(), "rpls" | "replacescreen" | "rplacescreen" | "signal.wait") => {
                 let value = c_runtime_expression(expression, parameters, locals, string_parameters, functions)?;
-                output.push_str(&format!("{pad}{{ char *result_text = {value}; if (result_text != NULL) {{ (void)cs_print(result_text); free(result_text); }} }}\\n"));
-            }
-            parser::Statement::Expression(expression @ parser::Expression::Call { name, .. })
-                if matches!(name.as_str(), "rpls" | "replacescreen" | "rplacescreen" | "signal.wait") => {
-                let value = c_runtime_expression(expression, parameters, locals, string_parameters, functions)?;
-                output.push_str(&format!("{pad}{{ char *result_text = {value}; if (result_text != NULL) {{ (void)cs_print(result_text); free(result_text); }} }}\\n"));
+                output.push_str(&format!("{pad}{{ char *result_text = {value}; if (result_text != NULL) {{ (void)cs_print(result_text); free(result_text); }} }}\n"));
             }
             parser::Statement::Expression(expression) => {
                 let value = c_runtime_expression(expression, parameters, locals, string_parameters, functions)?;

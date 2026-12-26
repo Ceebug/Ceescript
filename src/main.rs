@@ -893,6 +893,7 @@ struct UserFunction {
     runtime_array_parameters: Vec<bool>,
     runtime_array_parameter_depths: Vec<usize>,
     runtime_array_return: bool,
+    runtime_array_return_depth: usize,
     runtime_alias_target: Option<String>,
     runtime_global_types: HashMap<String, FunctionReturnKind>,
     runtime_global_arrays: HashSet<String>,
@@ -1261,6 +1262,7 @@ fn collect_functions(
                             runtime_array_parameters: Vec::new(),
                             runtime_array_parameter_depths: Vec::new(),
                             runtime_array_return: false,
+                            runtime_array_return_depth: 0,
                             runtime_alias_target: None,
                             runtime_global_types: HashMap::new(),
                             runtime_global_arrays: HashSet::new(),
@@ -1547,7 +1549,7 @@ fn collect_runtime_array_private_names(
                                     _ => false,
                                 }
                             } else {
-                                matches!(name.as_str(), "file.list" | "getkey") || known_arrays.contains(name)
+                                matches!(name.as_str(), "file.list" | "getkey") || known_array_depths.contains_key(name)
                             }
                         },
                         parser::Expression::Variable(variable) => arrays.contains(variable),
@@ -1576,7 +1578,7 @@ fn collect_runtime_array_depth_private_names(
     statements: &[parser::Statement],
     parameters: &[String],
     array_parameter_depths: &[usize],
-    known_arrays: &HashSet<String>,
+    known_array_depths: &HashMap<String, usize>,
 ) -> HashMap<String, usize> {
     let private_names = collect_runtime_private_names(statements);
     let mut depths = HashMap::new();
@@ -1587,12 +1589,12 @@ fn collect_runtime_array_depth_private_names(
     fn expression_depth(
         expression: &parser::Expression,
         depths: &HashMap<String, usize>,
-        known_arrays: &HashSet<String>,
+        known_array_depths: &HashMap<String, usize>,
     ) -> usize {
         match expression {
             parser::Expression::Array(items) => {
                 if items.is_empty() { return 1; }
-                let child_depths = items.iter().map(|item| expression_depth(item, depths, known_arrays)).collect::<Vec<_>>();
+                let child_depths = items.iter().map(|item| expression_depth(item, depths, known_array_depths)).collect::<Vec<_>>();
                 if child_depths.iter().all(|depth| *depth > 0) {
                     1 + child_depths.into_iter().min().unwrap_or(0)
                 } else {
@@ -1600,13 +1602,13 @@ fn collect_runtime_array_depth_private_names(
                 }
             }
             parser::Expression::Variable(name) =>
-                depths.get(name).copied().or_else(|| known_arrays.contains(name).then_some(1)).unwrap_or(0),
-            parser::Expression::Index(receiver, _) => expression_depth(receiver, depths, known_arrays).saturating_sub(1),
+                depths.get(name).copied().or_else(|| known_array_depths.get(name).copied()).unwrap_or(0),
+            parser::Expression::Index(receiver, _) => expression_depth(receiver, depths, known_array_depths).saturating_sub(1),
             parser::Expression::MethodCall { receiver, name, .. } if matches!(name.as_str(), "slice" | "splice") =>
                 expression_depth(receiver, depths, known_arrays),
             parser::Expression::Call { name, arguments } => {
                 if let Some(method) = runtime_dotted_method_expression(name, arguments) {
-                    expression_depth(&method, depths, known_arrays)
+                    expression_depth(&method, depths, known_array_depths)
                 } else if matches!(name.as_str(), "file.list" | "getkey") || known_arrays.contains(name) {
                     1
                 } else {
@@ -1630,16 +1632,16 @@ fn collect_runtime_array_depth_private_names(
                     if depth == 0 { depths.remove(name); } else { depths.insert(name.clone(), depth); }
                 }
                 parser::Statement::If { then_branch, else_branch, .. } => {
-                    visit(then_branch, private_names, known_arrays, depths);
-                    visit(else_branch, private_names, known_arrays, depths);
+                    visit(then_branch, private_names, known_array_depths, depths);
+                    visit(else_branch, private_names, known_array_depths, depths);
                 }
                 parser::Statement::While { body, .. } =>
-                    visit(body, private_names, known_arrays, depths),
+                    visit(body, private_names, known_array_depths, depths),
                 _ => {}
             }
         }
     }
-    visit(statements, &private_names, known_arrays, &mut depths);
+    visit(statements, &private_names, known_array_depths, &mut depths);
     depths
 }
 
@@ -1679,7 +1681,7 @@ fn c_runtime_array_depth(
             if let Some(method) = runtime_dotted_method_expression(name, arguments) {
                 c_runtime_array_depth(&method, locals, functions)
             } else if matches!(name.as_str(), "file.list" | "getkey")
-                || functions.get(name).is_some_and(|function| function.runtime_array_return) {
+                || functions.get(name).is_some_and(|function| function.runtime_array_return_depth > 0) {
                 1
             } else {
                 0
@@ -2130,7 +2132,7 @@ fn infer_callsite_array_parameter_depths(
                 if let Some(method) = runtime_dotted_method_expression(name, arguments) {
                     expression_depth(&method, arrays, functions)
                 } else if matches!(name.as_str(), "file.list" | "getkey")
-                    || functions.get(name).is_some_and(|function| function.runtime_array_return) {
+                    || functions.get(name).is_some_and(|function| function.runtime_array_return_depth > 0) {
                     1
                 } else {
                     0
@@ -2458,6 +2460,73 @@ fn collect_runtime_global_arrays(statements: &[parser::Statement]) -> HashSet<St
         if !changed { break; }
     }
     arrays
+}
+
+fn infer_function_array_return_depth(
+    function: &UserFunction,
+    known_array_depths: &HashMap<String, usize>,
+) -> usize {
+    let locals = collect_runtime_array_depth_private_names(
+        &function.body,
+        &function.parameters,
+        &function.runtime_array_parameter_depths,
+        known_array_depths,
+    );
+    fn expression_depth(
+        expression: &parser::Expression,
+        locals: &HashMap<String, usize>,
+        known_array_depths: &HashMap<String, usize>,
+    ) -> usize {
+        match expression {
+            parser::Expression::Array(items) => {
+                if items.is_empty() { return 1; }
+                let depths = items.iter().map(|item| expression_depth(item, locals, known_array_depths)).collect::<Vec<_>>();
+                if depths.iter().all(|depth| *depth > 0) { 1 + depths.into_iter().min().unwrap_or(0) } else { 1 }
+            }
+            parser::Expression::Variable(name) =>
+                locals.get(name).copied().or_else(|| known_array_depths.get(name).copied()).unwrap_or(0),
+            parser::Expression::Index(receiver, _) => expression_depth(receiver, locals, known_array_depths).saturating_sub(1),
+            parser::Expression::MethodCall { receiver, name, .. } if matches!(name.as_str(), "slice" | "splice") =>
+                expression_depth(receiver, locals, known_array_depths),
+            parser::Expression::Call { name, arguments } => {
+                if let Some(method) = runtime_dotted_method_expression(name, arguments) {
+                    expression_depth(&method, locals, known_array_depths)
+                } else if matches!(name.as_str(), "file.list" | "getkey") {
+                    1
+                } else {
+                    known_array_depths.get(name).copied().unwrap_or(0)
+                }
+            }
+            _ => 0,
+        }
+    }
+    fn collect_returns(
+        statements: &[parser::Statement],
+        locals: &HashMap<String, usize>,
+        known_array_depths: &HashMap<String, usize>,
+        returns: &mut Vec<usize>,
+    ) {
+        for statement in statements {
+            match statement {
+                parser::Statement::Return(expression) =>
+                    returns.push(expression_depth(expression, locals, known_array_depths)),
+                parser::Statement::If { then_branch, else_branch, .. } => {
+                    collect_returns(then_branch, locals, known_array_depths, returns);
+                    collect_returns(else_branch, locals, known_array_depths, returns);
+                }
+                parser::Statement::While { body, .. } =>
+                    collect_returns(body, locals, known_array_depths, returns),
+                _ => {}
+            }
+        }
+    }
+    let mut returns = Vec::new();
+    collect_returns(&function.body, &locals, known_array_depths, &mut returns);
+    if returns.is_empty() || returns.iter().any(|depth| *depth == 0) {
+        0
+    } else {
+        returns.into_iter().min().unwrap_or(0)
+    }
 }
 
 fn infer_runtime_function_kinds(functions: &mut HashMap<String, UserFunction>, statements: &[parser::Statement]) {
@@ -9910,11 +9979,15 @@ fn generate_runtime_function_source(program: &parser::Program) -> Result<String,
             .filter_map(|(function_name, function)| function.runtime_array_return.then_some(function_name.clone()))
             .collect::<HashSet<_>>();
         array_return_names.extend(function.runtime_global_arrays.iter().cloned());
+        let mut array_return_depths = functions.iter()
+            .filter_map(|(function_name, function)| (function.runtime_array_return_depth > 0).then_some((function_name.clone(), function.runtime_array_return_depth)))
+            .collect::<HashMap<_, _>>();
+        for global in &function.runtime_global_arrays { array_return_depths.entry(global.clone()).or_insert(1); }
         let mut array_local_names = collect_runtime_array_private_names(
             &function.body, &function.parameters, &function.runtime_string_parameters, &known, &array_return_names,
         );
         let array_depths = collect_runtime_array_depth_private_names(
-            &function.body, &function.parameters, &function.runtime_array_parameter_depths, &array_return_names,
+            &function.body, &function.parameters, &function.runtime_array_parameter_depths, &array_return_depths,
         );
         array_local_names.extend(array_depths.keys().cloned());
         let mut locals = local_names.iter().enumerate()

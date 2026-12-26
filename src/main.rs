@@ -4051,6 +4051,19 @@ fn c_runtime_expression(
         }
         parser::Expression::Call { name, arguments } if name == "serial.read" || name == "serial.write" => {
             if arguments.len() != 3 { return Err(format!("{name} expects exactly three arguments")); }
+            if !c_runtime_expression_is_plain_string(&arguments[0], parameters, locals, string_parameters, functions) {
+                return Err("serial port must be a string".into());
+            }
+            if !c_runtime_expression_is_numeric(&arguments[1], parameters, locals, string_parameters, functions) {
+                return Err("serial baud rate must be a number".into());
+            }
+            if name == "serial.read" {
+                if !c_runtime_expression_is_numeric(&arguments[2], parameters, locals, string_parameters, functions) {
+                    return Err("serial.read byte count must be a number".into());
+                }
+            } else if !c_runtime_expression_is_plain_string(&arguments[2], parameters, locals, string_parameters, functions) {
+                return Err("serial.write data must be a string".into());
+            }
             let path = c_runtime_expression(&arguments[0], parameters, locals, string_parameters, functions)?;
             let path = if !matches!(arguments[0], parser::Expression::String(_)) && c_runtime_expression_is_owned_string(&arguments[0], parameters, locals, string_parameters, functions) { path } else { format!("cs_duplicate_text({path})") };
             let baud = format!("cs_number_to_string({})", c_runtime_expression(&arguments[1], parameters, locals, string_parameters, functions)?);
@@ -4068,7 +4081,7 @@ fn c_runtime_expression(
         parser::Expression::Call { name, arguments } if name == "process.start" => {
             if arguments.is_empty() { return Err("process.start expects an executable path".into()); }
             let (path, path_owned) = c_runtime_string_coercion(&arguments[0], parameters, locals, string_parameters, functions)?;
-            if !c_runtime_expression_is_string(&arguments[0], parameters, locals, string_parameters, functions) {
+            if !c_runtime_expression_is_plain_string(&arguments[0], parameters, locals, string_parameters, functions) {
                 return Err("process.start executable path must be a string".into());
             }
             let mut declarations = vec![format!(
@@ -4077,7 +4090,7 @@ fn c_runtime_expression(
             )];
             let mut argument_values = Vec::new();
             for (index, argument) in arguments.iter().skip(1).enumerate() {
-                if !c_runtime_expression_is_string(argument, parameters, locals, string_parameters, functions) {
+                if !c_runtime_expression_is_plain_string(argument, parameters, locals, string_parameters, functions) {
                     return Err("process.start arguments must be strings".into());
                 }
                 let (value, owned) = c_runtime_string_coercion(argument, parameters, locals, string_parameters, functions)?;
@@ -4098,6 +4111,9 @@ fn c_runtime_expression(
         }
         parser::Expression::Call { name, arguments } if name == "process.wait" || name == "process.kill" => {
             if arguments.len() != 1 { return Err(format!("{name} expects exactly one process handle")); }
+            if !c_runtime_expression_is_numeric(&arguments[0], parameters, locals, string_parameters, functions) {
+                return Err(format!("{name} expects a numeric process handle"));
+            }
             let handle = c_runtime_expression(&arguments[0], parameters, locals, string_parameters, functions)?;
             let helper = if name == "process.wait" { "cs_process_wait_dynamic" } else { "cs_process_kill_dynamic" };
             Ok(format!("((double){helper}({handle}))"))
@@ -4343,8 +4359,11 @@ fn c_runtime_expression(
         parser::Expression::Call { name, arguments } if name == "net.tcp.connect" => {
             if arguments.len() != 2 { return Err("net.tcp.connect expects a host and port".into()); }
             let (host, owned) = c_runtime_string_coercion(&arguments[0], parameters, locals, string_parameters, functions)?;
-            if !c_runtime_expression_is_string(&arguments[0], parameters, locals, string_parameters, functions) {
+            if !c_runtime_expression_is_plain_string(&arguments[0], parameters, locals, string_parameters, functions) {
                 return Err("net.tcp.connect host must be a string".into());
+            }
+            if !c_runtime_expression_is_numeric(&arguments[1], parameters, locals, string_parameters, functions) {
+                return Err("net.tcp.connect port must be a number".into());
             }
             let port = c_runtime_expression(&arguments[1], parameters, locals, string_parameters, functions)?;
             let host_value = if owned { host } else { format!("cs_duplicate_text({host})") };
@@ -4354,11 +4373,20 @@ fn c_runtime_expression(
         }
         parser::Expression::Call { name, arguments } if name == "net.udp.open" => {
             if arguments.len() != 1 { return Err("net.udp.open expects one local port".into()); }
+            if !c_runtime_expression_is_numeric(&arguments[0], parameters, locals, string_parameters, functions) {
+                return Err("net.udp.open port must be a number".into());
+            }
             let port = c_runtime_expression(&arguments[0], parameters, locals, string_parameters, functions)?;
             Ok(format!("((double)cs_udp_open_dynamic({port}))"))
         }
         parser::Expression::Call { name, arguments } if name == "net.send" => {
             if arguments.len() != 2 { return Err("net.send expects a handle and text".into()); }
+            if !c_runtime_expression_is_numeric(&arguments[0], parameters, locals, string_parameters, functions) {
+                return Err("net.send handle must be a number".into());
+            }
+            if !c_runtime_expression_is_plain_string(&arguments[1], parameters, locals, string_parameters, functions) {
+                return Err("net.send text must be a string".into());
+            }
             let handle = c_runtime_expression(&arguments[0], parameters, locals, string_parameters, functions)?;
             let (text_value, owned) = c_runtime_string_coercion(&arguments[1], parameters, locals, string_parameters, functions)?;
             let text_value = if owned { text_value } else { format!("cs_duplicate_text({text_value})") };
@@ -4368,6 +4396,11 @@ fn c_runtime_expression(
         }
         parser::Expression::Call { name, arguments } if name == "net.receive" => {
             if arguments.len() != 2 { return Err("net.receive expects a handle and maximum byte count".into()); }
+            if !c_runtime_expression_is_numeric(&arguments[0], parameters, locals, string_parameters, functions)
+                || !c_runtime_expression_is_numeric(&arguments[1], parameters, locals, string_parameters, functions)
+            {
+                return Err("net.receive expects numeric handle and byte count arguments".into());
+            }
             let handle = c_runtime_expression(&arguments[0], parameters, locals, string_parameters, functions)?;
             let maximum = c_runtime_expression(&arguments[1], parameters, locals, string_parameters, functions)?;
             Ok(format!(
@@ -4376,11 +4409,21 @@ fn c_runtime_expression(
         }
         parser::Expression::Call { name, arguments } if name == "net.close" => {
             if arguments.len() != 1 { return Err("net.close expects exactly one handle".into()); }
+            if !c_runtime_expression_is_numeric(&arguments[0], parameters, locals, string_parameters, functions) {
+                return Err("net.close handle must be a number".into());
+            }
             let handle = c_runtime_expression(&arguments[0], parameters, locals, string_parameters, functions)?;
             Ok(format!("((double)cs_tcp_close_dynamic({handle}))"))
         }
         parser::Expression::Call { name, arguments } if name == "net.udp.send" => {
             if arguments.len() != 4 { return Err("net.udp.send expects a handle, text, host and port".into()); }
+            if !c_runtime_expression_is_numeric(&arguments[0], parameters, locals, string_parameters, functions)
+                || !c_runtime_expression_is_plain_string(&arguments[1], parameters, locals, string_parameters, functions)
+                || !c_runtime_expression_is_plain_string(&arguments[2], parameters, locals, string_parameters, functions)
+                || !c_runtime_expression_is_numeric(&arguments[3], parameters, locals, string_parameters, functions)
+            {
+                return Err("net.udp.send expects a numeric handle, string text and host, and numeric port".into());
+            }
             let handle = c_runtime_expression(&arguments[0], parameters, locals, string_parameters, functions)?;
             let (text_value, text_owned) = c_runtime_string_coercion(&arguments[1], parameters, locals, string_parameters, functions)?;
             let (host_value, host_owned) = c_runtime_string_coercion(&arguments[2], parameters, locals, string_parameters, functions)?;
@@ -4393,6 +4436,11 @@ fn c_runtime_expression(
         }
         parser::Expression::Call { name, arguments } if name == "net.udp.receive" => {
             if arguments.len() != 2 { return Err("net.udp.receive expects a handle and maximum byte count".into()); }
+            if !c_runtime_expression_is_numeric(&arguments[0], parameters, locals, string_parameters, functions)
+                || !c_runtime_expression_is_numeric(&arguments[1], parameters, locals, string_parameters, functions)
+            {
+                return Err("net.udp.receive expects numeric handle and byte count arguments".into());
+            }
             let handle = c_runtime_expression(&arguments[0], parameters, locals, string_parameters, functions)?;
             let maximum = c_runtime_expression(&arguments[1], parameters, locals, string_parameters, functions)?;
             Ok(format!(

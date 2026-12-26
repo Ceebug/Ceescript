@@ -4595,7 +4595,7 @@ fn c_runtime_statements(
                 let (contents_value, contents_owned) = c_runtime_string_coercion(contents, parameters, locals, string_parameters, functions)?;
                 let contents_value = if contents_owned { contents_value } else { format!("cs_duplicate_text({contents_value})") };
                 let append = if *mode == parser::WriteMode::Append { 1 } else { 0 };
-                output.push_str(&format!("{pad}cs_file_write_owned({path_value}, {contents_value}, {append});\n"));
+                output.push_str(&format!("{pad}{{ char *runtime_path = {path_value}; char *runtime_contents = {contents_value}; cs_file_write_owned(runtime_path, runtime_contents, {append}); }}\n"));
             }
             parser::Statement::FileCreate(path) => {
                 if !c_runtime_expression_is_string(path, parameters, locals, string_parameters, functions) {

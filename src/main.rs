@@ -3022,6 +3022,7 @@ fn infer_runtime_function_kinds(functions: &mut HashMap<String, UserFunction>, s
         let mut rejected = Vec::new();
         for (name, function) in functions.iter() {
             let mut locals = collect_runtime_private_names(&function.body);
+            locals.extend(recursive_numeric_assignments(name, &function.body));
             for (index, parameter) in function.parameters.iter().enumerate() {
                 if function.runtime_array_parameters.get(index).copied().unwrap_or(false) {
                     locals.insert(format!("@array:{parameter}"));
@@ -10453,6 +10454,7 @@ fn generate_runtime_function_source(program: &parser::Program) -> Result<String,
             .map(|(index, parameter)| (parameter.clone(), index))
             .collect::<HashMap<_, _>>();
         let mut local_names = collect_runtime_private_names(&function.body).into_iter().collect::<Vec<_>>();
+    local_names.extend(recursive_numeric_assignments(name, &function.body));
         if name == "__csc_internal_program_entry" {
             local_names.retain(|local| !function.runtime_global_types.contains_key(local));
         }

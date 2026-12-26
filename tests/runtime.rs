@@ -962,11 +962,15 @@ fn input_process_network_and_filesystem_side_effects_wait_for_runtime() {
 
     let process_marker = directory.join("process-started.txt");
     let child_source = format!(
-        "file.write({:?} \"started\" overwrite);",
+        "print \"child started\"; file.write({:?} \"started\" overwrite);",
         process_marker.to_string_lossy()
     );
     let child = compile(&child_directory, &child_source);
     assert!(!process_marker.exists(), "process child ran while its executable was compiled");
+    let direct_child = Command::new(&child).output().unwrap();
+    assert!(direct_child.status.success(), "{}", String::from_utf8_lossy(&direct_child.stderr));
+    assert!(process_marker.exists(), "compiled child did not write its marker when run directly");
+    fs::remove_file(&process_marker).unwrap();
 
     let reservation = UdpSocket::bind(("127.0.0.1", 0)).unwrap();
     let port = reservation.local_addr().unwrap().port();

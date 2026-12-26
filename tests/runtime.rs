@@ -1209,12 +1209,12 @@ fn tcp_connect_send_receive_and_close_work() {
 
     let directory = temporary_directory("runtime-tcp");
     let source = format!(
-        "connection = net.tcp.connect(\"127.0.0.1\" {port}); net.send(connection \"ping\"); response = net.receive(connection 4); print response; net.close(connection);"
+        "connection = net.tcp.connect(\"127.0.0.1\" {port}); net.send(connection \"ping\"); response = net.receive(connection 4); print response; print net.close(connection); print net.close(connection);"
     );
     let executable = compile(&directory, &source);
     let result = Command::new(&executable).output().unwrap();
     assert!(result.status.success());
-    assert_eq!(stdout_text(&result), "pong\n");
+    assert_eq!(stdout_text(&result), "pong\n0\n-1\n");
     server.join().unwrap();
     fs::remove_dir_all(directory).unwrap();
 }
@@ -1232,7 +1232,7 @@ fn udp_open_send_receive_and_close_work() {
 
     let directory = temporary_directory("runtime-udp");
     let source = format!(
-        "socket = net.udp.open(0); print \"opened\"; net.udp.send(socket \"ping\" \"127.0.0.1\" {port}); print \"sent\"; response = net.udp.receive(socket 4); print response; net.close(socket);"
+        "socket = net.udp.open(0); print \"opened\"; net.udp.send(socket \"ping\" \"127.0.0.1\" {port}); print \"sent\"; response = net.udp.receive(socket 4); print response; print net.close(socket); print net.close(socket);"
     );
     let executable = compile(&directory, &source);
     let result = Command::new(&executable).output().unwrap();
@@ -1242,7 +1242,7 @@ fn udp_open_send_receive_and_close_work() {
         stdout_text(&result),
         String::from_utf8_lossy(&result.stderr)
     );
-    assert_eq!(stdout_text(&result), "opened\nsent\npong\n");
+    assert_eq!(stdout_text(&result), "opened\nsent\npong\n0\n-1\n");
     server_thread.join().unwrap();
     fs::remove_dir_all(directory).unwrap();
 }

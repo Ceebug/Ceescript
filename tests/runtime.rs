@@ -1306,10 +1306,32 @@ fn missing_runtime_file_and_argument_fail_when_program_runs() {
         .output()
         .unwrap();
     assert_eq!(result.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&result.stderr).contains("at line 1, column 1"));
 
     let missing_argument = compile(&directory, "print args.get(0);");
     let result = Command::new(&missing_argument).output().unwrap();
     assert_eq!(result.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&result.stderr).contains("at line 1, column 1"));
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn runtime_errors_report_locations_inside_user_functions() {
+    let directory = temporary_directory("runtime-function-error-location");
+    let executable = compile(&directory, r#"
+fn fail {
+    print args.get(0);
+    exit;
+}
+fail();
+"#);
+    let result = Command::new(&executable).output().unwrap();
+    assert_eq!(result.status.code(), Some(1));
+    assert!(
+        String::from_utf8_lossy(&result.stderr).contains("at line 3, column 5"),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
     fs::remove_dir_all(directory).unwrap();
 }
 

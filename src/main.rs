@@ -2225,55 +2225,14 @@ fn collect_runtime_global_types(
 }
 
 
-fn collect_runtime_global_arrays(statements: &[parser::Statement]) -> HashSet<String> {
-    fn collect(
-        statements: &[parser::Statement],
-        in_function: bool,
-        assignments: &mut Vec<(String, parser::Expression)>,
-    ) {
-        for statement in statements {
-            match statement {
-                parser::Statement::Assign { name, value, .. } => assignments.push((name.clone(), value.clone())),
-                parser::Statement::PrivateAssign { name, value } if !in_function => assignments.push((name.clone(), value.clone())),
-                parser::Statement::Function { body, .. } => collect(body, true, assignments),
-                parser::Statement::If { then_branch, else_branch, .. } => {
-                    collect(then_branch, in_function, assignments);
-                    collect(else_branch, in_function, assignments);
-                }
-                parser::Statement::While { body, .. } => collect(body, in_function, assignments),
-                _ => {}
-            }
-        }
-    }
-    fn is_array(expression: &parser::Expression, known: &HashSet<String>) -> bool {
-        match expression {
-            parser::Expression::Array(_) => true,
-                        parser::Expression::Call { name, arguments } => {
-                if let Some(method) = runtime_dotted_method_expression(name, arguments) { is_array(&method, known) }
-                else { matches!(name.as_str(), "file.list" | "getkey") || known.contains(name) }
-            }
-            parser::Expression::Variable(name) => known.contains(name),
-            parser::Expression::MethodCall { receiver, name, .. } if matches!(name.as_str(), "slice" | "splice") =>
-                is_array(receiver, known),
-            _ => false,
-        }
-    }
-    let mut assignments = Vec::new();
-    collect(statements, false, &mut assignments);
-    let mut arrays = HashSet::new();
-    for _ in 0..assignments.len().max(1) {
-        let mut changed = false;
-        for (name, expression) in &assignments {
-            if !arrays.contains(name) && is_array(expression, &arrays) {
-                arrays.insert(name.clone());
-                changed = true;
-            }
-        }
-        if !changed { break; }
-    }
-    arrays
+fn collect_runtime_global_arrays(
+    statements: &[parser::Statement],
+    functions: &HashMap<String, UserFunction>,
+) -> HashSet<String> {
+    collect_runtime_global_array_depths(statements, functions)
+        .into_keys()
+        .collect()
 }
-
 fn collect_runtime_global_array_depths(
     statements: &[parser::Statement],
     functions: &HashMap<String, UserFunction>,
@@ -2641,7 +2600,7 @@ fn infer_runtime_function_kinds(functions: &mut HashMap<String, UserFunction>, s
         names
     }
     let mut global_types = collect_runtime_global_types(statements, functions);
-    let global_arrays = collect_runtime_global_arrays(statements);
+    let global_arrays = collect_runtime_global_arrays(statements, functions);
     for name in &global_arrays {
         global_types.entry(name.clone()).or_insert(FunctionReturnKind::String);
     }
@@ -2880,7 +2839,7 @@ fn infer_runtime_function_kinds(functions: &mut HashMap<String, UserFunction>, s
     // This is required for globals initialized from a runtime function call; the
     // first pass cannot classify those calls before function inference completes.
     let refined_global_types = collect_runtime_global_types(statements, functions);
-    let refined_global_arrays = collect_runtime_global_arrays(statements);
+    let refined_global_arrays = collect_runtime_global_arrays(statements, functions);
     for function in functions.values_mut() {
         function.runtime_global_types = refined_global_types.clone();
         function.runtime_global_arrays = refined_global_arrays.clone();

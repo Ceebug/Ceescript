@@ -4211,6 +4211,9 @@ fn c_runtime_expression(
         }
         parser::Expression::Call { name, arguments } if name == "numbertostring" || name == "numbertohexstring" => {
             if arguments.len() != 1 { return Err(format!("{name} expects exactly one number argument")); }
+            if !c_runtime_expression_is_numeric(&arguments[0], parameters, locals, string_parameters, functions) {
+                return Err(format!("{name} expects a number argument"));
+            }
             let value = c_runtime_numeric_expression(&arguments[0], parameters, locals, string_parameters, functions)?;
             let function = if name == "numbertostring" { "cs_number_to_string" } else { "cs_number_to_hex" };
             Ok(format!("{function}({value})"))

@@ -9238,6 +9238,7 @@ fn c_runtime_expression(
             }
         }
 
+        parser::Expression::Call { name, arguments } if matches!(name.as_str(), "system.info" | "terminal.info" | "cursor.hide" | "cursor.show" | "cls" | "clear") => {
             if !arguments.is_empty() { return Err(format!("{name} expects no arguments")); }
             let operation = match name.as_str() {
                 "system.info" => 1,

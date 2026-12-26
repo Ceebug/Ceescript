@@ -888,7 +888,7 @@ fn compiling_programs_does_not_execute_runtime_statements() {
     let directory = temporary_directory("runtime-only-no-compile-execution");
     let executable = compile(&directory, r#"
 print "runtime output";
-file.write("compile-marker.txt" "written at runtime");
+file.write("compile-marker.txt" "written at runtime" overwrite);
 "#);
     let marker = directory.join("compile-marker.txt");
     assert!(!marker.exists(), "file.write ran while the program was being compiled");

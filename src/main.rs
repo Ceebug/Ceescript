@@ -9803,8 +9803,12 @@ fn first_unsupported_runtime_statement_shape(
                     return Some(format!(
                         "if-condition[shape={}, expression_supported={}, boolean_shape={}]",
                         expression_kind(condition),
-                        expression_supported(
-                            condition,
+                        runtime_function_body_supported(
+                            &[parser::Statement::If {
+                                condition: condition.clone(),
+                                then_branch: Vec::new(),
+                                else_branch: Vec::new(),
+                            }],
                             &function.parameters,
                             locals,
                             &function.runtime_string_parameters,

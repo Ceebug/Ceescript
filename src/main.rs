@@ -1054,13 +1054,15 @@ fn add_runtime_global_locals(
     locals: &mut HashSet<String>,
     global_types: &HashMap<String, FunctionReturnKind>,
     global_arrays: &HashSet<String>,
+    global_array_depths: &HashMap<String, usize>,
     parameters: &[String],
 ) {
     for (name, kind) in global_types {
         if parameters.contains(name) { continue; }
         locals.insert(name.clone());
         if global_arrays.contains(name) {
-            locals.insert(format!("@globalarray:{name}"));
+            let depth = global_array_depths.get(name).copied().unwrap_or(1);
+            locals.insert(if depth > 1 { format!("@globalarray{depth}:{name}") } else { format!("@globalarray:{name}") });
         } else {
             match kind {
                 FunctionReturnKind::String => { locals.insert(format!("@globalstring:{name}")); }
@@ -2736,7 +2738,7 @@ fn infer_runtime_function_kinds(functions: &mut HashMap<String, UserFunction>, s
             for local in collect_runtime_array_private_names(&function.body, &function.parameters, &function.runtime_string_parameters, &snapshot, &known_arrays) {
                 locals.insert(format!("@array:{local}"));
             }
-            add_runtime_global_locals(&mut locals, &function.runtime_global_types, &function.runtime_global_arrays, &function.parameters);
+            add_runtime_global_locals(&mut locals, &function.runtime_global_types, &function.runtime_global_arrays, &function.runtime_global_array_depths, &function.parameters);
             let kind = infer_function_return_kind(&function.body, &function.parameters, &locals, &function.runtime_string_parameters, &snapshot)
                 .or_else(|| infer_base_return_kind(&function.body, functions))
                 .or_else(|| (has_numeric_base_return(&function.body) && has_numeric_operation_return(&function.body)).then_some(FunctionReturnKind::Number))
@@ -2786,7 +2788,7 @@ fn infer_runtime_function_kinds(functions: &mut HashMap<String, UserFunction>, s
             for local in collect_runtime_array_private_names(&function.body, &function.parameters, &function.runtime_string_parameters, &snapshot, &known_arrays) {
                 locals.insert(format!("@array:{local}"));
             }
-            add_runtime_global_locals(&mut locals, &function.runtime_global_types, &function.runtime_global_arrays, &function.parameters);
+            add_runtime_global_locals(&mut locals, &function.runtime_global_types, &function.runtime_global_arrays, &function.runtime_global_array_depths, &function.parameters);
             let kind = infer_function_return_kind(&function.body, &function.parameters, &locals, &function.runtime_string_parameters, &snapshot)
                 .or_else(|| infer_base_return_kind(&function.body, functions))
                 .or_else(|| (has_numeric_base_return(&function.body) && has_numeric_operation_return(&function.body)).then_some(FunctionReturnKind::Number))
@@ -2819,7 +2821,7 @@ fn infer_runtime_function_kinds(functions: &mut HashMap<String, UserFunction>, s
             for local in collect_runtime_array_private_names(&function.body, &function.parameters, &function.runtime_string_parameters, &inferred, &known_arrays) {
                 locals.insert(format!("@array:{local}"));
             }
-            add_runtime_global_locals(&mut locals, &function.runtime_global_types, &function.runtime_global_arrays, &function.parameters);
+            add_runtime_global_locals(&mut locals, &function.runtime_global_types, &function.runtime_global_arrays, &function.runtime_global_array_depths, &function.parameters);
             let shadows_parameter = locals.iter().any(|local| function.parameters.contains(local));
             let mut function_known = inferred.clone();
             if let Some(kind) = inferred.get(name).copied() { function_known.insert(name.clone(), kind); }
@@ -2964,7 +2966,7 @@ fn runtime_function_rejection_reason(
     for local in collect_runtime_array_private_names(&function.body, &function.parameters, &function.runtime_string_parameters, &known, &array_returns) {
         locals.insert(format!("@array:{local}"));
     }
-    add_runtime_global_locals(&mut locals, &function.runtime_global_types, &function.runtime_global_arrays, &function.parameters);
+    add_runtime_global_locals(&mut locals, &function.runtime_global_types, &function.runtime_global_arrays, &function.runtime_global_array_depths, &function.parameters);
     if locals.iter().any(|local| function.parameters.contains(local)) {
         return "a private local shadows a function parameter".into();
     }
@@ -5077,7 +5079,7 @@ fn first_unsupported_runtime_statement_shape(
     ) {
         locals.insert(format!("@array:{local}"));
     }
-    add_runtime_global_locals(&mut locals, &function.runtime_global_types, &function.runtime_global_arrays, &function.parameters);
+    add_runtime_global_locals(&mut locals, &function.runtime_global_types, &function.runtime_global_arrays, &function.runtime_global_array_depths, &function.parameters);
     fn expression_kind(expression: &parser::Expression) -> String {
         match expression {
             parser::Expression::Number(_) => "number".into(),

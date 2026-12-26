@@ -4126,6 +4126,9 @@ fn c_runtime_expression(
                     return Ok(format!("cs_native_call_owned1(14, cs_duplicate_text({axis:?}))"));
                 }
             }
+            if !c_runtime_expression_is_plain_string(&arguments[0], parameters, locals, string_parameters, functions) {
+                return Err("getConsoleSize axis must be a string".into());
+            }
             let (axis, owned) = c_runtime_string_coercion(&arguments[0], parameters, locals, string_parameters, functions)?;
             let axis = if owned { axis } else { format!("cs_duplicate_text({axis})") };
             Ok(format!("cs_native_call_owned1(14, {axis})"))
@@ -4298,6 +4301,9 @@ fn c_runtime_expression(
                     format!("cs_duplicate_text({value})")
                 };
                 return Ok(format!("cs_native_env_get_owned({value})"));
+            }
+            if !c_runtime_expression_is_plain_string(argument, parameters, locals, string_parameters, functions) {
+                return Err("input expects exactly one string prompt".into());
             }
             let (value, owned) = match argument {
                 parser::Expression::String(value) => (format!("{value:?}"), false),

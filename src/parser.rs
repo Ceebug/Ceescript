@@ -168,7 +168,7 @@ pub fn parse(source: &str) -> Result<Program, String> {
 }
 
 pub fn parse_with_line_offset(source: &str, line_offset: usize) -> Result<Program, String> {
-    let tokens = lex(source).map_err(|(error, offset)| locate_lex_error(source, error, offset))?;
+    let tokens = lex(source).map_err(|(error, offset)| locate_lex_error(source, error, offset, line_offset))?;
     let positions = token_positions(source);
     let mut parser = Parser {
         tokens,
@@ -712,10 +712,11 @@ impl Parser {
     }
 }
 
-fn locate_lex_error(source: &str, error: String, offset: usize) -> String {
-    let (line, column) = source.chars().take(offset).fold((1usize, 1usize), |(line, column), ch| {
+fn locate_lex_error(source: &str, error: String, offset: usize, line_offset: usize) -> String {
+    let (raw_line, column) = source.chars().take(offset).fold((1usize, 1usize), |(line, column), ch| {
         if ch == '\n' { (line + 1, 1) } else { (line, column + 1) }
     });
+    let line = if raw_line > line_offset { raw_line - line_offset } else { raw_line };
     format!("Line {line}, column {column}: {error}")
 }
 

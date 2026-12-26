@@ -1662,7 +1662,9 @@ fn nextChoice {
     exit;
 }
 choice = listInput(nextChoice(), nextChoice());
+print "counter";
 print counter;
+print "choice";
 print choice;
 "#);
     let mut child = Command::new(&executable)

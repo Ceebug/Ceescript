@@ -482,8 +482,7 @@ char *cs_random_secure_from_text_owned(char *count_text) {
     char *result = cs_random_secure_from_text(count_text);
     free(count_text);
     if (result == NULL) {
-        (void)cs_stderr_write("Ceescript runtime error: random.secure expects a whole byte count from 1 to 1048576\n");
-        exit(1);
+        cs_runtime_fail("random.secure expects a whole byte count from 1 to 1048576");
     }
     return result;
 }
@@ -2418,25 +2417,23 @@ char *cs_number_to_hex(double value) {
 }
 
 char *cs_file_read_text(const char *path) {
-    if (path == NULL) { (void)cs_stderr_write("Ceescript runtime error: file.read path is null\n"); return NULL; }
+    if (path == NULL) { return NULL; }
     FILE *stream = fopen(path, "rb");
-    if (stream == NULL) { (void)cs_stderr_write("Ceescript runtime error: file.read failed\n"); return NULL; }
-    if (fseek(stream, 0, SEEK_END) != 0) { fclose(stream); (void)cs_stderr_write("Ceescript runtime error: file.read failed\n"); return NULL; }
+    if (stream == NULL) { return NULL; }
+    if (fseek(stream, 0, SEEK_END) != 0) { fclose(stream); return NULL; }
     long length = ftell(stream);
     if (length < 0 || (unsigned long long)length >= (unsigned long long)SIZE_MAX) {
         fclose(stream);
-        (void)cs_stderr_write("Ceescript runtime error: file.read failed\n");
         return NULL;
     }
-    if (fseek(stream, 0, SEEK_SET) != 0) { fclose(stream); (void)cs_stderr_write("Ceescript runtime error: file.read failed\n"); return NULL; }
+    if (fseek(stream, 0, SEEK_SET) != 0) { fclose(stream); return NULL; }
     char *contents = (char *)malloc((size_t)length + 1);
-    if (contents == NULL) { fclose(stream); (void)cs_stderr_write("Ceescript runtime error: file.read failed\n"); return NULL; }
+    if (contents == NULL) { fclose(stream); return NULL; }
     size_t received = fread(contents, 1, (size_t)length, stream);
     int failed = ferror(stream);
     int close_failed = fclose(stream) != 0;
     if (failed || close_failed || received != (size_t)length) {
         free(contents);
-        (void)cs_stderr_write("Ceescript runtime error: file.read failed\n");
         return NULL;
     }
     contents[received] = '\0';
@@ -2831,8 +2828,7 @@ char *cs_native_call(uint32_t operation, const char *argument1, const char *argu
 char *cs_input_prompt(const char *prompt) {
     if (prompt == NULL || cs_write_styled(stdout, prompt) != 0 ||
         fputs(" ", stdout) == EOF || fflush(stdout) != 0) {
-        (void)cs_stderr_write("Ceescript runtime error: input prompt failed\n");
-        return NULL;
+        cs_runtime_fail("input prompt failed");
     }
     return cs_stdin_read();
 }
@@ -2878,8 +2874,7 @@ char *cs_native_message_owned(uint32_t operation, char *message) {
 
 char *cs_random_secure_checked(double byte_count) {
     if (!isfinite(byte_count) || byte_count < 1.0 || byte_count > 1048576.0 || trunc(byte_count) != byte_count) {
-        (void)cs_stderr_write("Ceescript runtime error: random.secure expects a whole byte count from 1 to 1048576\n");
-        return NULL;
+        cs_runtime_fail("random.secure expects a whole byte count from 1 to 1048576");
     }
     return cs_random_secure((uint32_t)byte_count);
 }
@@ -2984,13 +2979,8 @@ intptr_t cs_process_start_with_args_owned(char *path, char **arguments, uint32_t
 }
 
 void cs_native_error_owned(char *message) {
-    (void)fputs("Ceescript runtime error: ", stderr);
-    if (message != NULL) {
-        (void)cs_write_styled(stderr, message);
-        free(message);
-    }
-    (void)fputc('\n', stderr);
-    (void)fflush(stderr);
-    cs_reset_terminal();
-    exit(EXIT_FAILURE);
+    char detail[4096];
+    (void)snprintf(detail, sizeof(detail), "%s", message == NULL ? "native operation failed" : message);
+    free(message);
+    cs_runtime_fail(detail);
 }

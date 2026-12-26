@@ -1515,6 +1515,68 @@ fn collect_runtime_string_private_names(
         }
     }
     visit(statements, &private_names, parameters, parameter_types, known, &mut string_names, &mut other_names);
+    fn mark_string_slice_comparisons(
+        expression: &parser::Expression,
+        private_names: &HashSet<String>,
+        forced_strings: &mut HashSet<String>,
+    ) {
+        match expression {
+            parser::Expression::Binary { left, op, right } => {
+                if matches!(op, parser::BinaryOp::Equal | parser::BinaryOp::NotEqual | parser::BinaryOp::Greater | parser::BinaryOp::Less | parser::BinaryOp::GreaterEqual | parser::BinaryOp::LessEqual) {
+                    let is_string_slice = |candidate: &parser::Expression| match candidate {
+                        parser::Expression::MethodCall { receiver, name, .. } if name == "slice" => matches!(receiver.as_ref(), parser::Expression::Variable(variable) if private_names.contains(variable)),
+                        parser::Expression::Call { name, arguments } => runtime_dotted_method_expression(name, arguments).is_some_and(|method| matches!(method, parser::Expression::MethodCall { receiver, name, .. } if name == "slice" && matches!(*receiver, parser::Expression::Variable(ref variable) if private_names.contains(variable)))),
+                        _ => false,
+                    };
+                    if (is_string_slice(left) && matches!(right.as_ref(), parser::Expression::String(_)))
+                        || (is_string_slice(right) && matches!(left.as_ref(), parser::Expression::String(_))) {
+                        let receiver_name = match if is_string_slice(left) { left.as_ref() } else { right.as_ref() } {
+                            parser::Expression::MethodCall { receiver, .. } => match receiver.as_ref() { parser::Expression::Variable(name) => Some(name.clone()), _ => None },
+                            parser::Expression::Call { name, arguments } => runtime_dotted_method_expression(name, arguments).and_then(|method| match method { parser::Expression::MethodCall { receiver, .. } => match *receiver { parser::Expression::Variable(name) => Some(name), _ => None }, _ => None }),
+                            _ => None,
+                        };
+                        if let Some(name) = receiver_name { forced_strings.insert(name); }
+                    }
+                }
+                mark_string_slice_comparisons(left, private_names, forced_strings);
+                mark_string_slice_comparisons(right, private_names, forced_strings);
+            }
+            parser::Expression::MethodCall { receiver, arguments, .. } => {
+                mark_string_slice_comparisons(receiver, private_names, forced_strings);
+                for argument in arguments { mark_string_slice_comparisons(argument, private_names, forced_strings); }
+            }
+            parser::Expression::Call { name, arguments } => {
+                if let Some(method) = runtime_dotted_method_expression(name, arguments) { mark_string_slice_comparisons(&method, private_names, forced_strings); }
+                else { for argument in arguments { mark_string_slice_comparisons(argument, private_names, forced_strings); } }
+            }
+            _ => {}
+        }
+    }
+    fn visit_forced_string_comparisons(
+        statements: &[parser::Statement],
+        private_names: &HashSet<String>,
+        forced_strings: &mut HashSet<String>,
+    ) {
+        for statement in statements {
+            match statement {
+                parser::Statement::If { condition, then_branch, else_branch } => {
+                    mark_string_slice_comparisons(condition, private_names, forced_strings);
+                    visit_forced_string_comparisons(then_branch, private_names, forced_strings);
+                    visit_forced_string_comparisons(else_branch, private_names, forced_strings);
+                }
+                parser::Statement::While { condition, body } => {
+                    mark_string_slice_comparisons(condition, private_names, forced_strings);
+                    visit_forced_string_comparisons(body, private_names, forced_strings);
+                }
+                parser::Statement::Print(expression) | parser::Statement::Expression(expression) | parser::Statement::Return(expression) | parser::Statement::Exit(expression) | parser::Statement::ExitApp(expression) => mark_string_slice_comparisons(expression, private_names, forced_strings),
+                parser::Statement::Assign { value, .. } | parser::Statement::PrivateAssign { value, .. } | parser::Statement::CompoundAssign { value, .. } => mark_string_slice_comparisons(value, private_names, forced_strings),
+                _ => {}
+            }
+        }
+    }
+    let mut forced_strings = HashSet::new();
+    visit_forced_string_comparisons(statements, &private_names, &mut forced_strings);
+    for name in forced_strings { string_names.insert(name.clone()); other_names.remove(&name); }
     string_names.retain(|name| !other_names.contains(name));
     string_names
 }

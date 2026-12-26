@@ -1263,7 +1263,7 @@ fn unclosed_udp_handles_are_released_when_the_program_exits() {
     ));
     let result = Command::new(&executable).output().unwrap();
     assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
-    assert_eq!(stdout_text(&result), "opened\\n");
+    assert_eq!(stdout_text(&result), "opened\n");
 
     let rebound = UdpSocket::bind(("127.0.0.1", port));
     assert!(rebound.is_ok(), "runtime did not release its unclosed UDP socket");

@@ -3122,6 +3122,8 @@ fn runtime_function_body_supported(
             }
             parser::Expression::Call { name, arguments } if name == "stringtonumber" || name == "hexstringtonumber" =>
                 arguments.len() == 1 && printable_string_expression(&arguments[0], parameters, locals, string_parameters, known),
+                parser::Expression::Call { name, arguments } if name == "listinput" =>
+                    !arguments.is_empty() && arguments.iter().all(|argument| printable_string_expression(argument, parameters, locals, string_parameters, known)),
             parser::Expression::Call { name, arguments } if name == "process.start" =>
                 !arguments.is_empty()
                     && printable_string_expression(&arguments[0], parameters, locals, string_parameters, known)
@@ -3170,10 +3172,14 @@ fn runtime_function_body_supported(
                     || printable_string_expression(right, parameters, locals, string_parameters, known))
                     && expression_supported(left, parameters, locals, string_parameters, known)
                     && expression_supported(right, parameters, locals, string_parameters, known),
-            parser::Expression::Call { name, arguments } if name == "input" || name == "env.get" || name == "warn" || name == "info" || name == "listinput" =>
+            parser::Expression::Call { name, arguments } if name == "input" || name == "env.get" || name == "warn" || name == "info" =>
                 arguments.len() == 1 && printable_string_expression(&arguments[0], parameters, locals, string_parameters, known),
+                parser::Expression::Call { name, arguments } if name == "listinput" =>
+                    !arguments.is_empty() && arguments.iter().all(|argument| printable_string_expression(argument, parameters, locals, string_parameters, known)),
             parser::Expression::Call { name, arguments } if matches!(name.as_str(), "rpls" | "replacescreen" | "rplacescreen") =>
                 arguments.len() == 1 && printable_string_expression(&arguments[0], parameters, locals, string_parameters, known),
+                parser::Expression::Call { name, arguments } if name == "listinput" =>
+                    !arguments.is_empty() && arguments.iter().all(|argument| printable_string_expression(argument, parameters, locals, string_parameters, known)),
             parser::Expression::Call { name, arguments } if name == "getconsolesize" =>
                 arguments.is_empty() || (arguments.len() == 1 && (
                     matches!(&arguments[0], parser::Expression::Variable(axis) if axis == "x" || axis == "y")
@@ -3184,18 +3190,26 @@ fn runtime_function_body_supported(
 
             parser::Expression::Call { name, arguments } if name == "error" =>
                 arguments.len() == 1 && printable_string_expression(&arguments[0], parameters, locals, string_parameters, known),
+                parser::Expression::Call { name, arguments } if name == "listinput" =>
+                    !arguments.is_empty() && arguments.iter().all(|argument| printable_string_expression(argument, parameters, locals, string_parameters, known)),
             parser::Expression::Call { name, arguments } if name == "args.get" =>
                 arguments.len() == 1 && numeric_expression_supported(&arguments[0], parameters, locals, string_parameters, known),
             parser::Expression::Call { name, arguments } if name == "net.receive" || name == "net.udp.receive" =>
                 arguments.len() == 2 && arguments.iter().all(|argument| numeric_expression_supported(argument, parameters, locals, string_parameters, known)),
             parser::Expression::Call { name, arguments } if name == "file.list" =>
                 arguments.len() == 1 && printable_string_expression(&arguments[0], parameters, locals, string_parameters, known),
+                parser::Expression::Call { name, arguments } if name == "listinput" =>
+                    !arguments.is_empty() && arguments.iter().all(|argument| printable_string_expression(argument, parameters, locals, string_parameters, known)),
             parser::Expression::Call { name, arguments } if name == "env.set" =>
                 arguments.len() == 2 && arguments.iter().all(|argument| printable_string_expression(argument, parameters, locals, string_parameters, known)),
             parser::Expression::Call { name, arguments } if name == "env.remove" =>
                 arguments.len() == 1 && printable_string_expression(&arguments[0], parameters, locals, string_parameters, known),
+                parser::Expression::Call { name, arguments } if name == "listinput" =>
+                    !arguments.is_empty() && arguments.iter().all(|argument| printable_string_expression(argument, parameters, locals, string_parameters, known)),
             parser::Expression::Call { name, arguments } if matches!(name.as_str(), "file.watch" | "bluetooth.pair" | "signal.wait") =>
                 arguments.len() == 1 && printable_string_expression(&arguments[0], parameters, locals, string_parameters, known),
+                parser::Expression::Call { name, arguments } if name == "listinput" =>
+                    !arguments.is_empty() && arguments.iter().all(|argument| printable_string_expression(argument, parameters, locals, string_parameters, known)),
             parser::Expression::Call { name, arguments } if name == "serial.read" =>
                 arguments.len() == 3 && printable_string_expression(&arguments[0], parameters, locals, string_parameters, known)
                     && numeric_expression_supported(&arguments[1], parameters, locals, string_parameters, known)
@@ -3209,6 +3223,8 @@ fn runtime_function_body_supported(
             parser::Expression::Call { name, arguments } if name == "getkey" => arguments.is_empty(),
             parser::Expression::Call { name, arguments } if name == "stringtonumber" || name == "hexstringtonumber" =>
                 arguments.len() == 1 && printable_string_expression(&arguments[0], parameters, locals, string_parameters, known),
+                parser::Expression::Call { name, arguments } if name == "listinput" =>
+                    !arguments.is_empty() && arguments.iter().all(|argument| printable_string_expression(argument, parameters, locals, string_parameters, known)),
 parser::Expression::Call { name, arguments } if name == "time.sleep" =>
                 arguments.len() == 1 && numeric_expression_supported(&arguments[0], parameters, locals, string_parameters, known),
 
@@ -3216,10 +3232,16 @@ parser::Expression::Call { name, arguments } if name == "time.sleep" =>
                 arguments.len() == 2 && arguments.iter().all(|argument| printable_string_expression(argument, parameters, locals, string_parameters, known)),
             parser::Expression::Call { name, arguments } if name == "env.remove" =>
                 arguments.len() == 1 && printable_string_expression(&arguments[0], parameters, locals, string_parameters, known),
+                parser::Expression::Call { name, arguments } if name == "listinput" =>
+                    !arguments.is_empty() && arguments.iter().all(|argument| printable_string_expression(argument, parameters, locals, string_parameters, known)),
             parser::Expression::Call { name, arguments } if name == "file.list" =>
                 arguments.len() == 1 && printable_string_expression(&arguments[0], parameters, locals, string_parameters, known),
+                parser::Expression::Call { name, arguments } if name == "listinput" =>
+                    !arguments.is_empty() && arguments.iter().all(|argument| printable_string_expression(argument, parameters, locals, string_parameters, known)),
             parser::Expression::Call { name, arguments } if matches!(name.as_str(), "file.watch" | "bluetooth.pair" | "signal.wait") =>
                 arguments.len() == 1 && printable_string_expression(&arguments[0], parameters, locals, string_parameters, known),
+                parser::Expression::Call { name, arguments } if name == "listinput" =>
+                    !arguments.is_empty() && arguments.iter().all(|argument| printable_string_expression(argument, parameters, locals, string_parameters, known)),
             parser::Expression::Call { name, arguments } if name == "serial.read" =>
                 arguments.len() == 3 && printable_string_expression(&arguments[0], parameters, locals, string_parameters, known)
                     && numeric_expression_supported(&arguments[1], parameters, locals, string_parameters, known)
@@ -3231,6 +3253,8 @@ parser::Expression::Call { name, arguments } if name == "time.sleep" =>
             parser::Expression::Call { name, arguments } if name == "bluetooth.scan" => arguments.is_empty(),
             parser::Expression::Call { name, arguments } if name == "stringtonumber" || name == "hexstringtonumber" =>
                 arguments.len() == 1 && printable_string_expression(&arguments[0], parameters, locals, string_parameters, known),
+                parser::Expression::Call { name, arguments } if name == "listinput" =>
+                    !arguments.is_empty() && arguments.iter().all(|argument| printable_string_expression(argument, parameters, locals, string_parameters, known)),
 parser::Expression::Call { name, arguments } if name == "numbertostring" || name == "numbertohexstring" || name == "random.secure" =>
                 arguments.len() == 1 && numeric_expression_supported(&arguments[0], parameters, locals, string_parameters, known),
             parser::Expression::MethodCall { receiver, name, arguments } if matches!(name.as_str(), "pop" | "shift") =>
@@ -3361,6 +3385,8 @@ parser::Expression::Call { name, arguments } if name == "numbertostring" || name
                     && numeric_expression_supported(&arguments[3], parameters, locals, string_parameters, known),
             parser::Expression::Call { name, arguments } if matches!(name.as_str(), "rpls" | "replacescreen" | "rplacescreen") =>
                 arguments.len() == 1 && printable_string_expression(&arguments[0], parameters, locals, string_parameters, known),
+                parser::Expression::Call { name, arguments } if name == "listinput" =>
+                    !arguments.is_empty() && arguments.iter().all(|argument| printable_string_expression(argument, parameters, locals, string_parameters, known)),
             parser::Expression::Call { name, arguments } if matches!(name.as_str(), "stdin.read" | "system.info" | "terminal.info" | "cursor.hide" | "cursor.show" | "cls" | "clear" | "getkey") =>
                 arguments.is_empty(),
             parser::Expression::Call { name, arguments } if name == "getconsolesize" =>
@@ -3370,6 +3396,8 @@ parser::Expression::Call { name, arguments } if name == "numbertostring" || name
                 )),
             parser::Expression::Call { name, arguments } if name == "error" =>
                 arguments.len() == 1 && printable_string_expression(&arguments[0], parameters, locals, string_parameters, known),
+                parser::Expression::Call { name, arguments } if name == "listinput" =>
+                    !arguments.is_empty() && arguments.iter().all(|argument| printable_string_expression(argument, parameters, locals, string_parameters, known)),
             parser::Expression::Call { name, arguments } if name == "args.get" =>
                 arguments.len() == 1 && numeric_expression_supported(&arguments[0], parameters, locals, string_parameters, known),
             parser::Expression::Call { name, arguments } if name == "process.start" =>
@@ -3378,8 +3406,10 @@ parser::Expression::Call { name, arguments } if name == "numbertostring" || name
                     && arguments[1..].iter().all(|argument| printable_string_expression(argument, parameters, locals, string_parameters, known)),
             parser::Expression::Call { name, arguments } if name == "process.wait" || name == "process.kill" =>
                 arguments.len() == 1 && numeric_expression_supported(&arguments[0], parameters, locals, string_parameters, known),
-            parser::Expression::Call { name, arguments } if name == "file.isdir" || name == "input" || name == "env.get" || name == "warn" || name == "info" || name == "listinput" =>
+            parser::Expression::Call { name, arguments } if name == "file.isdir" || name == "input" || name == "env.get" || name == "warn" || name == "info" =>
                 arguments.len() == 1 && printable_string_expression(&arguments[0], parameters, locals, string_parameters, known),
+                parser::Expression::Call { name, arguments } if name == "listinput" =>
+                    !arguments.is_empty() && arguments.iter().all(|argument| printable_string_expression(argument, parameters, locals, string_parameters, known)),
             parser::Expression::Call { name, arguments } if runtime_dotted_method_expression(name, arguments).is_some() => {
                 let method = runtime_dotted_method_expression(name, arguments).unwrap();
                 expression_supported(&method, parameters, locals, string_parameters, known)
@@ -3388,6 +3418,8 @@ parser::Expression::Call { name, arguments } if name == "numbertostring" || name
                 arguments.iter().all(|argument| expression_supported(argument, parameters, locals, string_parameters, known)),
             parser::Expression::Call { name, arguments } if name == "stringtonumber" || name == "hexstringtonumber" =>
                 arguments.len() == 1 && printable_string_expression(&arguments[0], parameters, locals, string_parameters, known),
+                parser::Expression::Call { name, arguments } if name == "listinput" =>
+                    !arguments.is_empty() && arguments.iter().all(|argument| printable_string_expression(argument, parameters, locals, string_parameters, known)),
             parser::Expression::Call { name, arguments } if name == "numbertostring" || name == "numbertohexstring" || name == "random.secure" =>
                 arguments.len() == 1 && numeric_expression_supported(&arguments[0], parameters, locals, string_parameters, known),
             parser::Expression::Call { name, arguments } if known.get(name).is_some_and(|kind| *kind != FunctionReturnKind::String) =>
@@ -3468,9 +3500,13 @@ parser::Expression::Call { name, arguments } if name == "numbertostring" || name
                 && runtime_function_body_supported(body, parameters, locals, string_parameters, known),
         parser::Statement::Expression(parser::Expression::Call { name, arguments }) if name == "error" =>
             arguments.len() == 1 && printable_string_expression(&arguments[0], parameters, locals, string_parameters, known),
+                parser::Expression::Call { name, arguments } if name == "listinput" =>
+                    !arguments.is_empty() && arguments.iter().all(|argument| printable_string_expression(argument, parameters, locals, string_parameters, known)),
         parser::Statement::Expression(parser::Expression::Call { name, arguments })
             if name == "stdout.write" || name == "stderr.write" =>
             arguments.len() == 1 && printable_string_expression(&arguments[0], parameters, locals, string_parameters, known),
+                parser::Expression::Call { name, arguments } if name == "listinput" =>
+                    !arguments.is_empty() && arguments.iter().all(|argument| printable_string_expression(argument, parameters, locals, string_parameters, known)),
         parser::Statement::Expression(expression) =>
             expression_supported(expression, parameters, locals, string_parameters, known)
                 || printable_string_expression(expression, parameters, locals, string_parameters, known),
@@ -9635,13 +9671,22 @@ fn c_runtime_expression(
             }
         }
         parser::Expression::Call { name, arguments } if name == "listinput" => {
-            if arguments.len() != 1 { return Err("listInput expects exactly one array argument".into()); }
-            let argument = &arguments[0];
-            match argument {
-                parser::Expression::String(value) => Ok(format!("cs_list_input({value:?})")),
-                parser::Expression::Variable(variable) if runtime_c_parameter_is_string(parameters, string_parameters, variable) =>
-                    Ok(format!("cs_list_input(arg{})", parameters[variable])),
-                expression => Ok(format!("cs_list_input_owned({})", c_runtime_expression(expression, parameters, locals, string_parameters, functions)?)),
+            if arguments.len() == 1 {
+                let argument = &arguments[0];
+                match argument {
+                    parser::Expression::String(value) => Ok(format!("cs_list_input({value:?})")),
+                    parser::Expression::Variable(variable) if runtime_c_parameter_is_string(parameters, string_parameters, variable) =>
+                        Ok(format!("cs_list_input(arg{})", parameters[variable])),
+                    expression => Ok(format!("cs_list_input_owned({})", c_runtime_expression(expression, parameters, locals, string_parameters, functions)?)),
+                }
+            } else if !arguments.is_empty() {
+                let values = arguments.iter().map(|argument| c_runtime_string_coercion(argument, parameters, locals, string_parameters, functions))
+                    .collect::<Result<Vec<_>, _>>()?;
+                let value_list = values.iter().map(|(value, _)| value.as_str()).collect::<Vec<_>>().join(", ");
+                let ownership_list = values.iter().map(|(_, owned)| if *owned { "1" } else { "0" }).collect::<Vec<_>>().join(", ");
+                Ok(format!("cs_list_input_values_owned({}, (const char *const[]){{ {} }}, (const uint8_t[]){{ {} }})", values.len(), value_list, ownership_list))
+            } else {
+                Err("listInput expects at least one choice".into())
             }
         }
         parser::Expression::Call { name, arguments } if name == "stringtonumber" || name == "hexstringtonumber" => {

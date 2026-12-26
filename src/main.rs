@@ -9813,6 +9813,19 @@ fn first_unsupported_runtime_statement_shape(
                         return Some(shape);
                     }
                 }
+                parser::Statement::Print(expression) => {
+                    return Some(format!(
+                        "print[value_shape={}, supported={}]",
+                        expression_kind(expression),
+                        runtime_function_body_supported(
+                            &[parser::Statement::Print(expression.clone())],
+                            &function.parameters,
+                            locals,
+                            &function.runtime_string_parameters,
+                            known_functions,
+                        ),
+                    ));
+                }
                 parser::Statement::Expression(expression) => {
                     if let parser::Expression::Call { name, arguments } = expression {
                         if let Some(method) = runtime_dotted_method_expression(name, arguments) {

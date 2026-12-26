@@ -924,6 +924,21 @@ fn functions_receive_null_for_missing_parameters_and_can_check_them() {
 }
 
 #[test]
+fn binary_operands_are_evaluated_left_to_right_and_logical_operators_short_circuit() {
+    let directory = temporary_directory("runtime-binary-evaluation-order");
+    let executable = compile(&directory, r#"
+counter = 0;
+fn next { counter += 1; return counter; exit; }
+print next() + next();
+counter = 0;
+if false & next() = 1 { print "unexpected"; } else { print counter; }
+"#);
+    let result = Command::new(&executable).output().unwrap();
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    assert_eq!(stdout_text(&result), "3\n0\n");
+    fs::remove_dir_all(directory).unwrap();
+}
+#[test]
 fn user_function_arguments_are_evaluated_left_to_right() {
     let directory = temporary_directory("runtime-call-argument-order");
     let executable = compile(&directory, r#"

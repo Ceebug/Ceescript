@@ -1973,6 +1973,19 @@ fn conversion_builtins_reject_wrong_argument_types() {
 }
 
 #[test]
+fn error_builtin_preserves_styled_runtime_messages() {
+    let directory = temporary_directory("styled-runtime-error");
+    let executable = compile(&directory, "error(\"<bold>boom</bold>\");");
+    let result = Command::new(&executable).output().unwrap();
+    assert_eq!(result.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&result.stderr);
+    assert!(stderr.contains("boom"), "{stderr}");
+    assert!(stderr.contains("\\x1b[1m"), "{stderr}");
+    assert!(stderr.contains("\\x1b[22m"), "{stderr}");
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
 fn error_builtin_rejects_non_string_messages() {
     let directory = temporary_directory("error-message-type");
     let source = directory.join("program.ces");

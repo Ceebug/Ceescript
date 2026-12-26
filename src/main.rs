@@ -1575,14 +1575,14 @@ fn collect_runtime_array_private_names(
 fn collect_runtime_array_depth_private_names(
     statements: &[parser::Statement],
     parameters: &[String],
-    array_parameters: &[bool],
+    array_parameter_depths: &[usize],
     known_arrays: &HashSet<String>,
 ) -> HashMap<String, usize> {
     let private_names = collect_runtime_private_names(statements);
     let mut depths = HashMap::new();
     for (index, parameter) in parameters.iter().enumerate() {
-        let depth = array_parameters.get(index).copied().unwrap_or(false);
-        if depth { depths.insert(parameter.clone(), 1); }
+        let depth = array_parameter_depths.get(index).copied().unwrap_or(0);
+        if depth > 0 { depths.insert(parameter.clone(), depth); }
     }
     fn expression_depth(
         expression: &parser::Expression,
@@ -9914,7 +9914,7 @@ fn generate_runtime_function_source(program: &parser::Program) -> Result<String,
             &function.body, &function.parameters, &function.runtime_string_parameters, &known, &array_return_names,
         );
         let array_depths = collect_runtime_array_depth_private_names(
-            &function.body, &function.parameters, &function.runtime_array_parameters, &array_return_names,
+            &function.body, &function.parameters, &function.runtime_array_parameter_depths, &array_return_names,
         );
         array_local_names.extend(array_depths.keys().cloned());
         let mut locals = local_names.iter().enumerate()
@@ -9941,7 +9941,9 @@ fn generate_runtime_function_source(program: &parser::Program) -> Result<String,
         }
         for (index, parameter) in function.parameters.iter().enumerate() {
             if function.runtime_array_parameters.get(index).copied().unwrap_or(false) {
-                locals.insert(parameter.clone(), format!("@array:arg{index}"));
+                let depth = function.runtime_array_parameter_depths.get(index).copied().unwrap_or(1).max(1);
+                let marker = if depth > 1 { format!("@array{depth}:arg{index}") } else { format!("@array:arg{index}") };
+                locals.insert(parameter.clone(), marker);
             }
         }
         let parameter_list = (0..function.parameters.len())

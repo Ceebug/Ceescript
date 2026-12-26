@@ -977,12 +977,15 @@ fn next {
 print pow(next(), next());
 print counter;
 counter = 0;
+print pow(next() + next(), next());
+print counter;
+counter = 0;
 print "abcdef".slice(next(), next());
 print counter;
 "#);
     let result = Command::new(&executable).output().unwrap();
     assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
-    assert_eq!(stdout_text(&result), "1\n2\nb\n2\n");
+    assert_eq!(stdout_text(&result), "1\n2\n27\n3\nb\n2\n");
     fs::remove_dir_all(directory).unwrap();
 }
 

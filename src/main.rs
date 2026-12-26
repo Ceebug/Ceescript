@@ -4047,7 +4047,7 @@ fn c_runtime_expression(
         }
         parser::Expression::Call { name, arguments } if name == "bluetooth.scan" => {
             if !arguments.is_empty() { return Err("bluetooth.scan expects no arguments".into()); }
-            Ok("cs_native_call(6, \"\", \"\", \"\")".into())
+            Ok("cs_native_call_checked0(6)".into())
         }
         parser::Expression::Call { name, arguments } if name == "serial.read" || name == "serial.write" => {
             if arguments.len() != 3 { return Err(format!("{name} expects exactly three arguments")); }
@@ -4114,19 +4114,16 @@ fn c_runtime_expression(
         parser::Expression::Call { name, arguments } if name == "getconsolesize" => {
             if arguments.len() > 1 { return Err("getConsoleSize expects zero or one argument".into()); }
             if arguments.is_empty() {
-                return Ok("cs_native_call(14, \"\", NULL, NULL)".into());
+                return Ok("cs_native_call_checked0(14)".into());
             }
             if let parser::Expression::Variable(axis) = &arguments[0] {
                 if axis == "x" || axis == "y" {
-                    return Ok(format!("cs_native_call(14, {axis:?}, NULL, NULL)"));
+                    return Ok(format!("cs_native_call_owned1(14, cs_duplicate_text({axis:?}))"));
                 }
             }
             let (axis, owned) = c_runtime_string_coercion(&arguments[0], parameters, locals, string_parameters, functions)?;
-            if owned {
-                Ok(format!("cs_native_call_owned1(14, {axis})"))
-            } else {
-                Ok(format!("cs_native_call(14, {axis}, NULL, NULL)"))
-            }
+            let axis = if owned { axis } else { format!("cs_duplicate_text({axis})") };
+            Ok(format!("cs_native_call_owned1(14, {axis})"))
         }
         parser::Expression::Call { name, arguments } if name == "args.get" => {
             if arguments.len() != 1 { return Err("args.get expects exactly one numeric index".into()); }
@@ -4135,19 +4132,21 @@ fn c_runtime_expression(
         }
         parser::Expression::Call { name, arguments } if name == "getkey" => {
             if !arguments.is_empty() { return Err("getKey expects no arguments".into()); }
-            Ok("cs_native_call(18, \"\", \"\", \"\")".into())
+            Ok("cs_native_call_checked0(18)".into())
         }
         parser::Expression::Call { name, arguments } if name == "file.list" => {
             if arguments.len() != 1 { return Err("file.list expects exactly one path".into()); }
             if !c_runtime_expression_is_plain_string(&arguments[0], parameters, locals, string_parameters, functions) {
                 return Err("file.list path must be a string".into());
             }
-            match &arguments[0] {
-                parser::Expression::String(value) => Ok(format!("cs_native_call(17, {value:?}, \"\", \"\")")),
-                parser::Expression::Variable(variable) if runtime_c_parameter_is_string(parameters, string_parameters, variable) =>
-                    Ok(format!("cs_native_call(17, arg{}, \"\", \"\")", parameters[variable])),
-                expression => Ok(format!("cs_native_file_list_owned({})", c_runtime_expression(expression, parameters, locals, string_parameters, functions)?)),
-            }
+            let path = &arguments[0];
+            let value = c_runtime_expression(path, parameters, locals, string_parameters, functions)?;
+            let value = if c_runtime_expression_is_owned_string(path, parameters, locals, string_parameters, functions) {
+                value
+            } else {
+                format!("cs_duplicate_text({value})")
+            };
+            Ok(format!("cs_native_file_list_owned({value})"))
         }
         parser::Expression::Call { name, arguments } if name == "listinput" => {
             if arguments.len() == 1 {
@@ -4222,13 +4221,16 @@ fn c_runtime_expression(
             if arguments.len() != 1 { return Err(format!("{name} expects exactly one string argument")); }
             let operation = if name == "warn" { 15 } else { 16 };
             let argument = &arguments[0];
-            match argument {
-                parser::Expression::String(value) => Ok(format!("cs_native_call({operation}, {value:?}, \"\", \"\")")),
-                parser::Expression::Variable(variable) if runtime_c_parameter_is_string(parameters, string_parameters, variable) => {
-                    Ok(format!("cs_native_call({operation}, arg{}, \"\", \"\")", parameters[variable]))
-                }
-                expression => Ok(format!("cs_native_message_owned({operation}, {})", c_runtime_expression(expression, parameters, locals, string_parameters, functions)?)),
+            if !c_runtime_expression_is_plain_string(argument, parameters, locals, string_parameters, functions) {
+                return Err(format!("{name} expects exactly one string argument"));
             }
+            let value = c_runtime_expression(argument, parameters, locals, string_parameters, functions)?;
+            let value = if c_runtime_expression_is_owned_string(argument, parameters, locals, string_parameters, functions) {
+                value
+            } else {
+                format!("cs_duplicate_text({value})")
+            };
+            Ok(format!("cs_native_call_owned1({operation}, {value})"))
         }
 
         parser::Expression::Call { name, arguments } if matches!(name.as_str(), "system.info" | "terminal.info" | "cursor.hide" | "cursor.show" | "cls" | "clearscreen" | "clear") => {
@@ -4241,7 +4243,7 @@ fn c_runtime_expression(
                 "cls" | "clearscreen" | "clear" => 13,
                 _ => unreachable!(),
             };
-            Ok(format!("cs_native_call({operation}, \"\", \"\", \"\")"))
+            Ok(format!("cs_native_call_checked0({operation})"))
         }
         parser::Expression::Call { name, arguments } if name == "random.secure" => {
             if arguments.len() != 1 { return Err("random.secure expects exactly one byte count".into()); }
@@ -4280,23 +4282,25 @@ fn c_runtime_expression(
         parser::Expression::Call { name, arguments } if name == "input" || name == "env.get" => {
             if arguments.len() != 1 { return Err(format!("{name} expects exactly one string argument")); }
             let argument = &arguments[0];
+            if name == "env.get" {
+                if !c_runtime_expression_is_plain_string(argument, parameters, locals, string_parameters, functions) {
+                    return Err("env.get expects exactly one string argument".into());
+                }
+                let value = c_runtime_expression(argument, parameters, locals, string_parameters, functions)?;
+                let value = if c_runtime_expression_is_owned_string(argument, parameters, locals, string_parameters, functions) {
+                    value
+                } else {
+                    format!("cs_duplicate_text({value})")
+                };
+                return Ok(format!("cs_native_env_get_owned({value})"));
+            }
             let (value, owned) = match argument {
                 parser::Expression::String(value) => (format!("{value:?}"), false),
                 parser::Expression::Variable(variable) if runtime_c_parameter_is_string(parameters, string_parameters, variable) => (format!("arg{}", parameters[variable]), false),
                 expression => (c_runtime_expression(expression, parameters, locals, string_parameters, functions)?, true),
             };
-            let helper = match (name.as_str(), owned) {
-                ("input", false) => "cs_input_prompt",
-                ("input", true) => "cs_input_prompt_owned",
-                ("env.get", false) => "cs_native_call(19, ",
-                ("env.get", true) => "cs_native_env_get_owned",
-                _ => unreachable!(),
-            };
-            if name == "env.get" && !owned {
-                Ok(format!("cs_native_call(19, {value}, \"\", \"\")"))
-            } else {
-                Ok(format!("{helper}({value})"))
-            }
+            if owned { Ok(format!("cs_input_prompt_owned({value})")) }
+            else { Ok(format!("cs_input_prompt({value})")) }
         }
         parser::Expression::Call { name, arguments } if name == "file.isdir" => {
             if arguments.len() != 1 { return Err("file.isDir expects exactly one path".into()); }

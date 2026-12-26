@@ -2270,6 +2270,151 @@ fn infer_function_array_return(
     infer_function_array_return_depth(function, &known_array_depths) > 0
 }
 
+fn collect_runtime_global_types(
+    statements: &[parser::Statement],
+    functions: &HashMap<String, UserFunction>,
+) -> HashMap<String, FunctionReturnKind> {
+    fn collect(
+        statements: &[parser::Statement],
+        current_function: Option<&str>,
+        assignments: &mut Vec<(String, parser::Expression, Option<String>)>,
+    ) {
+        for statement in statements {
+            match statement {
+                parser::Statement::Assign { name, value, .. } => {
+                    assignments.push((name.clone(), value.clone(), current_function.map(str::to_owned)));
+                }
+                parser::Statement::PrivateAssign { name, value } if current_function.is_none() => {
+                    assignments.push((name.clone(), value.clone(), None));
+                }
+                parser::Statement::Function { name, body, .. } => collect(body, Some(name), assignments),
+                parser::Statement::If { then_branch, else_branch, .. } => {
+                    collect(then_branch, current_function, assignments);
+                    collect(else_branch, current_function, assignments);
+                }
+                parser::Statement::While { body, .. } => collect(body, current_function, assignments),
+                _ => {}
+            }
+        }
+    }
+    let mut assignments = Vec::new();
+    collect(statements, None, &mut assignments);
+    let known_functions = functions.iter()
+        .filter_map(|(name, function)| function.runtime_kind.map(|kind| (name.clone(), kind)))
+        .collect::<HashMap<_, _>>();
+    let mut types = HashMap::<String, FunctionReturnKind>::new();
+    for _ in 0..assignments.len().max(1) {
+        let mut changed = false;
+        for (name, expression, function_name) in &assignments {
+            if types.contains_key(name) { continue; }
+            let (parameters, string_parameters, mut locals) = if let Some(function_name) = function_name {
+                if let Some(function) = functions.get(function_name) {
+                    let mut locals = collect_runtime_private_names(&function.body);
+                    for (index, parameter) in function.parameters.iter().enumerate() {
+                        if function.runtime_array_parameters.get(index).copied().unwrap_or(false) {
+                            locals.insert(format!("@array:{parameter}"));
+                        }
+                    }
+                    for local in collect_runtime_string_private_names(
+                        &function.body,
+                        &function.parameters,
+                        &function.runtime_string_parameters,
+                        &known_functions,
+                    ) {
+                        locals.insert(format!("@string:{local}"));
+                    }
+                    for local in collect_runtime_boolean_private_names(&function.body, &known_functions) {
+                        locals.insert(format!("@boolean:{local}"));
+                    }
+                    for local in collect_runtime_array_private_names(
+                        &function.body,
+                        &function.parameters,
+                        &function.runtime_string_parameters,
+                        &known_functions,
+                        &HashSet::new(),
+                    ) {
+                        locals.insert(format!("@array:{local}"));
+                    }
+                    (function.parameters.as_slice(), function.runtime_string_parameters.as_slice(), locals)
+                } else {
+                    (&[][..], &[][..], HashSet::new())
+                }
+            } else {
+                (&[][..], &[][..], HashSet::new())
+            };
+            for (global, kind) in &types {
+                locals.insert(global.clone());
+                match kind {
+                    FunctionReturnKind::String => { locals.insert(format!("@string:{global}")); }
+                    FunctionReturnKind::Boolean => { locals.insert(format!("@globalboolean:{global}")); }
+                    FunctionReturnKind::Number => {}
+                }
+            }
+            let candidate = infer_function_return_kind(
+                &[parser::Statement::Return(expression.clone())],
+                parameters,
+                &locals,
+                string_parameters,
+                &known_functions,
+            );
+            if let Some(kind) = candidate {
+                types.insert(name.clone(), kind);
+                changed = true;
+            }
+        }
+        if !changed { break; }
+    }
+    types
+}
+
+
+fn collect_runtime_global_arrays(statements: &[parser::Statement]) -> HashSet<String> {
+    fn collect(
+        statements: &[parser::Statement],
+        in_function: bool,
+        assignments: &mut Vec<(String, parser::Expression)>,
+    ) {
+        for statement in statements {
+            match statement {
+                parser::Statement::Assign { name, value, .. } => assignments.push((name.clone(), value.clone())),
+                parser::Statement::PrivateAssign { name, value } if !in_function => assignments.push((name.clone(), value.clone())),
+                parser::Statement::Function { body, .. } => collect(body, true, assignments),
+                parser::Statement::If { then_branch, else_branch, .. } => {
+                    collect(then_branch, in_function, assignments);
+                    collect(else_branch, in_function, assignments);
+                }
+                parser::Statement::While { body, .. } => collect(body, in_function, assignments),
+                _ => {}
+            }
+        }
+    }
+    fn is_array(expression: &parser::Expression, known: &HashSet<String>) -> bool {
+        match expression {
+            parser::Expression::Array(_) => true,
+            parser::Expression::Call { name, .. } => matches!(name.as_str(), "file.list" | "getkey") || known.contains(name),
+            parser::Expression::Variable(name) => known.contains(name),
+            parser::Expression::MethodCall { receiver, name, .. } if matches!(name.as_str(), "slice" | "splice") =>
+                is_array(receiver, known),
+            _ => false,
+        }
+    }
+    let mut assignments = Vec::new();
+    collect(statements, false, &mut assignments);
+    let mut arrays = HashSet::new();
+    for _ in 0..assignments.len().max(1) {
+        let mut changed = false;
+        for (name, expression) in &assignments {
+            if !arrays.contains(name) && is_array(expression, &arrays) {
+                arrays.insert(name.clone());
+                changed = true;
+            }
+        }
+        if !changed { break; }
+    }
+    arrays
+}
+
+
 fn infer_function_array_return_depth(
     function: &UserFunction,
     known_array_depths: &HashMap<String, usize>,

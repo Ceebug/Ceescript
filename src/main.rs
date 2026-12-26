@@ -2733,9 +2733,10 @@ fn runtime_function_body_supported(
                     && printable_string_expression(&arguments[1], parameters, locals, string_parameters, known)
                     && printable_string_expression(&arguments[2], parameters, locals, string_parameters, known)
                     && numeric_expression_supported(&arguments[3], parameters, locals, string_parameters, known),
+            parser::Expression::Call { name, arguments } if known.get(name) == Some(&FunctionReturnKind::Number) =>
+                arguments.iter().all(|argument| expression_supported(argument, parameters, locals, string_parameters, known)),
             parser::Expression::Call { name, arguments } => {
-                (known.get(name) == Some(&FunctionReturnKind::Number)
-                    || matches!(name.as_str(), "abs" | "round" | "floor" | "ceil" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "sqrt" | "pow" | "stringtonumber" | "hexstringtonumber" | "time.sleep" | "process.start" | "process.wait" | "process.kill" | "net.tcp.connect" | "net.udp.open" | "net.send" | "net.close" | "net.udp.send"))
+                matches!(name.as_str(), "abs" | "round" | "floor" | "ceil" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "sqrt" | "pow" | "stringtonumber" | "hexstringtonumber" | "time.sleep" | "process.start" | "process.wait" | "process.kill" | "net.tcp.connect" | "net.udp.open" | "net.send" | "net.close" | "net.udp.send")
                     && arguments.iter().all(|argument| numeric_expression_supported(argument, parameters, locals, string_parameters, known))
             }
             _ => false,
@@ -2960,8 +2961,10 @@ fn runtime_function_body_supported(
                 arguments.len() == 1 && printable_string_expression(&arguments[0], parameters, locals, string_parameters, known),
             parser::Expression::Call { name, arguments } if name == "numbertostring" || name == "numbertohexstring" || name == "random.secure" =>
                 arguments.len() == 1 && numeric_expression_supported(&arguments[0], parameters, locals, string_parameters, known),
+            parser::Expression::Call { name, arguments } if known.get(name).is_some_and(|kind| *kind != FunctionReturnKind::String) =>
+                arguments.iter().all(|argument| expression_supported(argument, parameters, locals, string_parameters, known)),
             parser::Expression::Call { name, arguments } => {
-                (known.get(name).is_some_and(|kind| *kind != FunctionReturnKind::String) || (!known.contains_key(name) && matches!(name.as_str(), "abs" | "round" | "floor" | "ceil" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "sqrt" | "pow" | "stringtonumber" | "hexstringtonumber" | "time.sleep" | "process.start" | "process.wait" | "process.kill" | "net.tcp.connect" | "net.udp.open" | "net.send" | "net.close" | "net.udp.send")))
+                matches!(name.as_str(), "abs" | "round" | "floor" | "ceil" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "sqrt" | "pow" | "stringtonumber" | "hexstringtonumber" | "time.sleep" | "process.start" | "process.wait" | "process.kill" | "net.tcp.connect" | "net.udp.open" | "net.send" | "net.close" | "net.udp.send")
                     && arguments.iter().all(|argument| !contains_string_expression(argument, known) && expression_supported(argument, parameters, locals, string_parameters, known))
             }
             _ => false,

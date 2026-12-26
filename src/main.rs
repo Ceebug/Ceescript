@@ -2873,9 +2873,9 @@ fn runtime_function_body_supported(
                 arguments.len() == 1
                     && printable_string_expression(receiver, parameters, locals, string_parameters, known)
                     && expression_supported(&arguments[0], parameters, locals, string_parameters, known),
-            parser::Expression::MethodCall { receiver, name, arguments } if matches!(name.as_str(), "append" | "prepend") =>
+            parser::Expression::MethodCall { receiver, name, arguments } if matches!(name.as_str(), "append" | "prepend" | "push" | "unshift") =>
                 !arguments.is_empty()
-                    && printable_string_expression(receiver, parameters, locals, string_parameters, known)
+                    && c_runtime_expression_is_array(receiver, &HashMap::new(), &HashMap::new())
                     && arguments.iter().all(|argument| expression_supported(argument, parameters, locals, string_parameters, known)),
             parser::Expression::MethodCall { receiver, name, arguments } if name == "splice" =>
                 arguments.len() >= 2 && printable_string_expression(receiver, parameters, locals, string_parameters, known)

@@ -4229,7 +4229,10 @@ fn c_runtime_expression(
         parser::Expression::Call { name, arguments } if name == "stdout.write" || name == "stderr.write" => {
             if arguments.len() != 1 { return Err(format!("{name} expects exactly one string argument")); }
             let argument = &arguments[0];
-            if !c_runtime_expression_is_string(argument, parameters, locals, string_parameters, functions) {
+            if matches!(argument, parser::Expression::Null)
+                || c_runtime_expression_is_array(argument, locals, functions)
+                || !c_runtime_expression_is_string(argument, parameters, locals, string_parameters, functions)
+            {
                 return Err(format!("{name} argument must be a string"));
             }
             let value = c_runtime_expression(argument, parameters, locals, string_parameters, functions)?;
@@ -4583,7 +4586,10 @@ fn c_runtime_statements(
                 }
             }
             parser::Statement::FileWrite { path, contents, mode } => {
-                if !c_runtime_expression_is_string(path, parameters, locals, string_parameters, functions) {
+                if matches!(path, parser::Expression::Null)
+                    || c_runtime_expression_is_array(path, locals, functions)
+                    || !c_runtime_expression_is_string(path, parameters, locals, string_parameters, functions)
+                {
                     return Err("file.write path must be a string".into());
                 }
                 let path_value = c_runtime_expression(path, parameters, locals, string_parameters, functions)?;
@@ -4598,7 +4604,10 @@ fn c_runtime_statements(
                 output.push_str(&format!("{pad}{{ char *runtime_path = {path_value}; char *runtime_contents = {contents_value}; cs_file_write_owned(runtime_path, runtime_contents, {append}); }}\n"));
             }
             parser::Statement::FileCreate(path) => {
-                if !c_runtime_expression_is_string(path, parameters, locals, string_parameters, functions) {
+                if matches!(path, parser::Expression::Null)
+                    || c_runtime_expression_is_array(path, locals, functions)
+                    || !c_runtime_expression_is_string(path, parameters, locals, string_parameters, functions)
+                {
                     return Err("file.create path must be a string".into());
                 }
                 let value = c_runtime_expression(path, parameters, locals, string_parameters, functions)?;
@@ -4610,7 +4619,10 @@ fn c_runtime_statements(
                 output.push_str(&format!("{pad}cs_file_create_owned({value});\n"));
             }
             parser::Statement::FileDelete(path) => {
-                if !c_runtime_expression_is_string(path, parameters, locals, string_parameters, functions) {
+                if matches!(path, parser::Expression::Null)
+                    || c_runtime_expression_is_array(path, locals, functions)
+                    || !c_runtime_expression_is_string(path, parameters, locals, string_parameters, functions)
+                {
                     return Err("file.delete path must be a string".into());
                 }
                 let value = c_runtime_expression(path, parameters, locals, string_parameters, functions)?;
@@ -4622,7 +4634,11 @@ fn c_runtime_statements(
                 output.push_str(&format!("{pad}cs_file_delete_owned({value});\n"));
             }
             parser::Statement::FileRename { source, destination } => {
-                if !c_runtime_expression_is_string(source, parameters, locals, string_parameters, functions)
+                if matches!(source, parser::Expression::Null)
+                    || matches!(destination, parser::Expression::Null)
+                    || c_runtime_expression_is_array(source, locals, functions)
+                    || c_runtime_expression_is_array(destination, locals, functions)
+                    || !c_runtime_expression_is_string(source, parameters, locals, string_parameters, functions)
                     || !c_runtime_expression_is_string(destination, parameters, locals, string_parameters, functions)
                 {
                     return Err("file.rename paths must be strings".into());

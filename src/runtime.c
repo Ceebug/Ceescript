@@ -1841,16 +1841,24 @@ char *cs_global_array_splice_owned_ref(const char *name, double start, double re
     return removed;
 }
 
+static size_t cs_array_normalize_position(double value, size_t count) {
+    if (value < 0.0) {
+        double distance = -value;
+        if (distance >= (double)count) return 0;
+        return count - (size_t)distance;
+    }
+    if (value >= (double)count) return count;
+    return (size_t)value;
+}
+
 char *cs_array_slice(const char *encoded, double start_value, double end_value) {
     if (encoded == NULL || !isfinite(start_value) || trunc(start_value) != start_value ||
-        start_value < 0.0 || start_value >= (double)SIZE_MAX) return NULL;
+        fabs(start_value) >= (double)SIZE_MAX) return NULL;
     if (!isnan(end_value) && (!isfinite(end_value) || trunc(end_value) != end_value ||
-        end_value < 0.0 || end_value >= (double)SIZE_MAX)) return NULL;
+        fabs(end_value) >= (double)SIZE_MAX)) return NULL;
     size_t count = cs_array_count(encoded);
-    size_t start = (size_t)start_value;
-    size_t end = isnan(end_value) ? count : (size_t)end_value;
-    if (start > count) start = count;
-    if (end > count) end = count;
+    size_t start = cs_array_normalize_position(start_value, count);
+    size_t end = isnan(end_value) ? count : cs_array_normalize_position(end_value, count);
     if (end < start) end = start;
     size_t length = end - start;
     char **items = length == 0 ? NULL : (char **)calloc(length, sizeof(char *));
@@ -1937,12 +1945,10 @@ char *cs_array_splice(const char *encoded, double start_value, double delete_val
                       const char *const *inserted, size_t insert_count, char **updated) {
     if (encoded == NULL || updated == NULL || !isfinite(start_value) || !isfinite(delete_value) ||
         trunc(start_value) != start_value || trunc(delete_value) != delete_value ||
-        start_value < 0.0 || delete_value < 0.0 ||
-        start_value >= (double)SIZE_MAX || delete_value >= (double)SIZE_MAX) return NULL;
+        fabs(start_value) >= (double)SIZE_MAX || delete_value < 0.0 || delete_value >= (double)SIZE_MAX) return NULL;
     size_t count = cs_array_count(encoded);
-    size_t start = (size_t)start_value;
+    size_t start = cs_array_normalize_position(start_value, count);
     size_t remove_count = (size_t)delete_value;
-    if (start > count) start = count;
     if (remove_count > count - start) remove_count = count - start;
     if (insert_count > SIZE_MAX - (count - remove_count)) return NULL;
     size_t removed_count = remove_count;

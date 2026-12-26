@@ -894,6 +894,34 @@ print isEven(7);
     fs::remove_dir_all(directory).unwrap();
 }
 #[test]
+fn recursive_and_nested_array_runtime_fixtures_execute_correctly() {
+    let directory = temporary_directory("runtime-fixture-execution");
+
+    let recursion = compile(&directory, include_str!("fixtures/runtime_recursion.ces"));
+    let result = Command::new(&recursion)
+        .args(["0", "8", "5"])
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    assert_eq!(stdout_text(&result), "0\\n120\\ntrue\\n");
+
+    let string_recursion = compile(&directory, include_str!("fixtures/runtime_string_recursion.ces"));
+    let result = Command::new(&string_recursion)
+        .args(["ha", "3"])
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    assert_eq!(stdout_text(&result), "hahaha\\n");
+
+    let nested_arrays = compile(&directory, include_str!("fixtures/runtime_nested_arrays.ces"));
+    let result = Command::new(&nested_arrays).output().unwrap();
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    assert_eq!(stdout_text(&result), "[1, 2]\\n2\\n");
+
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
 fn compiling_programs_does_not_execute_runtime_statements() {
     let directory = temporary_directory("runtime-only-no-compile-execution");
     let executable = compile(&directory, r#"

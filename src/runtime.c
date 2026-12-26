@@ -867,6 +867,17 @@ int32_t cs_process_kill_dynamic(double value) {
     intptr_t handle = 0;
     return cs_process_handle_from_number(value, &handle) == 0 ? cs_process_kill(handle) : -1;
 }
+static int cs_network_handle_from_number(double value, intptr_t *handle) {
+    if (handle == NULL || !isfinite(value) || trunc(value) != value || value < 0.0 ||
+        (long double)value > (long double)INTPTR_MAX) return -1;
+    *handle = (intptr_t)value;
+    return 0;
+}
+
+int32_t cs_tcp_close_dynamic(double value) {
+    intptr_t handle = 0;
+    return cs_network_handle_from_number(value, &handle) == 0 ? cs_tcp_close(handle) : -1;
+}
 intptr_t cs_tcp_connect_dynamic(const char *host, double port) {
     if (host == NULL || host[0] == '\0' || !isfinite(port) || trunc(port) != port || port < 1.0 || port > 65535.0) return (intptr_t)-1;
     return cs_tcp_connect(host, (uint32_t)port);
@@ -877,19 +888,22 @@ intptr_t cs_udp_open_dynamic(double port) {
     return cs_udp_open((uint32_t)port);
 }
 
-int32_t cs_udp_send_dynamic(intptr_t handle, const char *text, const char *host, double port) {
-    if (text == NULL || host == NULL || host[0] == '\0' || !isfinite(port) ||
+int32_t cs_udp_send_dynamic(double value, const char *text, const char *host, double port) {
+    intptr_t handle = 0;
+    if (cs_network_handle_from_number(value, &handle) != 0 || text == NULL || host == NULL || host[0] == '\0' || !isfinite(port) ||
         trunc(port) != port || port < 1.0 || port > 65535.0) return -1;
     return cs_udp_send(handle, text, host, (uint32_t)port);
 }
 
-char *cs_udp_receive_dynamic(intptr_t handle, double maximum) {
-    if (!isfinite(maximum) || trunc(maximum) != maximum || maximum < 1.0 || maximum > 65507.0) return NULL;
+char *cs_udp_receive_dynamic(double value, double maximum) {
+    intptr_t handle = 0;
+    if (cs_network_handle_from_number(value, &handle) != 0 || !isfinite(maximum) || trunc(maximum) != maximum || maximum < 1.0 || maximum > 65507.0) return NULL;
     return cs_udp_receive(handle, (uint32_t)maximum);
 }
 
-char *cs_tcp_receive_dynamic(intptr_t handle, double maximum) {
-    if (!isfinite(maximum) || trunc(maximum) != maximum || maximum < 1.0 || maximum > 16777216.0) return NULL;
+char *cs_tcp_receive_dynamic(double value, double maximum) {
+    intptr_t handle = 0;
+    if (cs_network_handle_from_number(value, &handle) != 0 || !isfinite(maximum) || trunc(maximum) != maximum || maximum < 1.0 || maximum > 16777216.0) return NULL;
     return cs_tcp_receive(handle, (uint32_t)maximum);
 }
 
@@ -2758,15 +2772,16 @@ intptr_t cs_tcp_connect_owned_host(char *host, double port) {
     free(host);
     return handle;
 }
-int32_t cs_tcp_send_owned_text(intptr_t handle, char *text) {
+int32_t cs_tcp_send_owned_text(double value, char *text) {
+    intptr_t handle = 0;
     if (text == NULL) return -1;
-    int32_t result = cs_tcp_send(handle, text);
+    int32_t result = cs_network_handle_from_number(value, &handle) == 0 ? cs_tcp_send(handle, text) : -1;
     free(text);
     return result;
 }
-int32_t cs_udp_send_owned_text_host(intptr_t handle, char *text, char *host, double port) {
+int32_t cs_udp_send_owned_text_host(double value, char *text, char *host, double port) {
     if (text == NULL || host == NULL) { free(text); free(host); return -1; }
-    int32_t result = cs_udp_send_dynamic(handle, text, host, port);
+    int32_t result = cs_udp_send_dynamic(value, text, host, port);
     free(text);
     free(host);
     return result;

@@ -1508,7 +1508,7 @@ print items;
 "#);
     let result = Command::new(&executable).output().unwrap();
     assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
-    assert_eq!(stdout_text(&result), "[0, 1, 2]\\n[0, 3, 4, 2]\\n");
+    assert_eq!(stdout_text(&result), "[0, 1, 2]\n[0, 3, 4, 2]\n");
     fs::remove_dir_all(directory).unwrap();
 }
 

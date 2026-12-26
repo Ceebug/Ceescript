@@ -4603,20 +4603,16 @@ fn c_runtime_expression(
                     call_arguments.push(temporary);
                 }
                 let call = format!("{}({})", runtime_function_symbol(name), call_arguments.join(", "));
-                if prelude.is_empty() {
-                    Ok(call)
-                } else {
-                    let return_type = match function.runtime_kind.unwrap() {
-                        FunctionReturnKind::Number => "double",
-                        FunctionReturnKind::Boolean => "int32_t",
-                        FunctionReturnKind::String => "char *",
-                    };
-                    Ok(format!(
-                        "({{ {} {return_type} csc_call_result = {call}; {} csc_call_result; }})",
-                        prelude.join(" "),
-                        cleanup.join(" "),
-                    ))
-                }
+                let return_type = match function.runtime_kind.unwrap() {
+                    FunctionReturnKind::Number => "double",
+                    FunctionReturnKind::Boolean => "int32_t",
+                    FunctionReturnKind::String => "char *",
+                };
+                Ok(format!(
+                    "({{ int csc_call_line = 0; int csc_call_column = 0; cs_runtime_get_location(&csc_call_line, &csc_call_column); {} {return_type} csc_call_result = {call}; cs_runtime_set_location(csc_call_line, csc_call_column); {} csc_call_result; }})",
+                    prelude.join(" "),
+                    cleanup.join(" "),
+                ))
             } else {
                 let builtin = match name.as_str() {
                     "abs" => "fabs", "round" => "round", "floor" => "floor", "ceil" => "ceil",

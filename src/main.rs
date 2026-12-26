@@ -3701,8 +3701,7 @@ parser::Expression::Call { name, arguments } if name == "numbertostring" || name
                         && !contains_string_expression(value, known)
                         && expression_supported(value, parameters, locals, string_parameters, known)
                 },
-        parser::Statement::Exit(_) | parser::Statement::Break | parser::Statement::Continue => true,
-        parser::Statement::ExitApp(expression) => numeric_expression_supported(expression, parameters, locals, string_parameters, known),
+        parser::Statement::Break | parser::Statement::Continue => true,
         parser::Statement::If { condition, then_branch, else_branch } =>
             expression_supported(condition, parameters, locals, string_parameters, known)
                 && expression_returns_boolean(condition, locals, known)

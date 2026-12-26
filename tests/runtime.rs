@@ -1541,6 +1541,49 @@ print "must not execute";
 }
 
 #[test]
+fn filesystem_create_write_append_rename_and_delete_run_at_runtime() {
+    let directory = temporary_directory("filesystem-statement-success");
+    let executable = compile(
+        &directory,
+        r#"
+file.create("created.txt");
+file.write("created.txt" "first" overwrite);
+file.write("created.txt" "-second" append);
+file.rename("created.txt" "renamed.txt");
+file.delete("renamed.txt");
+"#,
+    );
+    let result = Command::new(&executable).current_dir(&directory).output().unwrap();
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    assert!(!directory.join("created.txt").exists());
+    assert!(!directory.join("renamed.txt").exists());
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn filesystem_statement_failures_exit_with_located_runtime_errors() {
+    let directory = temporary_directory("filesystem-statement-failures");
+    let cases = [
+        ("write", "file.write(\"missing/file.txt\" \"text\" overwrite);", "file.write failed"),
+        ("create", "file.create(\"missing/file.txt\");", "file.create failed"),
+        ("delete", "file.delete(\"missing/file.txt\");", "file.delete failed"),
+        ("rename", "file.rename(\"missing/file.txt\" \"renamed.txt\");", "file.rename failed"),
+    ];
+    for (label, source, expected_error) in cases {
+        let case_directory = directory.join(label);
+        fs::create_dir_all(&case_directory).unwrap();
+        let executable = compile(&case_directory, source);
+        let result = Command::new(&executable).current_dir(&case_directory).output().unwrap();
+        assert_eq!(result.status.code(), Some(1), "{label}: {}", String::from_utf8_lossy(&result.stderr));
+        assert_eq!(stdout_text(&result), "", "{label} continued after failure");
+        let stderr = String::from_utf8_lossy(&result.stderr);
+        assert!(stderr.contains("at line 1, column 1"), "{label}: {stderr}");
+        assert!(stderr.contains(expected_error), "{label}: {stderr}");
+    }
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
 fn stdout_and_stderr_write_emit_text_without_adding_newlines() {
     let directory = temporary_directory("stream-write");
     let executable = compile(

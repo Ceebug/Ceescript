@@ -1766,6 +1766,7 @@ fn process_network_and_serial_builtins_validate_argument_types() {
     let directory = temporary_directory("native-handle-argument-types");
     for (label, source_text, expected) in [
         ("process-handle", "process.wait(\"bad\");", "process.wait expects a numeric process handle"),
+        ("process-path", "process.start(42);", "process.start executable path must be a string"),
         ("tcp-host", "net.tcp.connect(42, 80);", "net.tcp.connect host must be a string"),
         ("tcp-port", "net.tcp.connect(\"localhost\", \"80\");", "net.tcp.connect port must be a number"),
         ("network-text", "net.send(1, 42);", "net.send text must be a string"),

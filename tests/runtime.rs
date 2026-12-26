@@ -1252,6 +1252,25 @@ fn udp_open_send_receive_and_close_work() {
 }
 
 #[test]
+fn unclosed_udp_handles_are_released_when_the_program_exits() {
+    let reservation = UdpSocket::bind(("127.0.0.1", 0)).unwrap();
+    let port = reservation.local_addr().unwrap().port();
+    drop(reservation);
+
+    let directory = temporary_directory("runtime-udp-exit-cleanup");
+    let executable = compile(&directory, &format!(
+        "socket = net.udp.open({port}); print \"opened\";"
+    ));
+    let result = Command::new(&executable).output().unwrap();
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    assert_eq!(stdout_text(&result), "opened\\n");
+
+    let rebound = UdpSocket::bind(("127.0.0.1", port));
+    assert!(rebound.is_ok(), "runtime did not release its unclosed UDP socket");
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
 fn secure_random_returns_the_requested_number_of_hex_encoded_bytes() {
     let directory = temporary_directory("runtime-random");
     let executable = compile(&directory, "secret = random.secure(32); print secret;");

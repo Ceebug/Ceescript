@@ -3839,8 +3839,10 @@ fn c_runtime_expression(
         parser::Expression::Variable(name) => parameters.get(name)
             .map(|index| format!("arg{index}"))
             .or_else(|| locals.get(name).map(|local| {
-                if local.starts_with("@globalstring:") || local.starts_with("@globalarray") {
+                if local.starts_with("@globalstring:") {
                     format!("cs_global_get_string_owned({name:?})")
+                } else if local.starts_with("@globalarray") {
+                    format!("cs_global_get_array_owned({name:?})")
                 } else if local.starts_with("@globalboolean:") {
                     format!("cs_global_get_boolean({name:?})")
                 } else if local.starts_with("@globalnumber:") {
@@ -4791,10 +4793,16 @@ fn c_runtime_statements(
                 }
                 if let Some(global_type) = locals.get(name).filter(|local| local.starts_with("@globalstring:") || local.starts_with("@globalarray") || local.starts_with("@globalnumber:") || local.starts_with("@globalboolean:")) {
                     if global_type.starts_with("@globalstring:") || global_type.starts_with("@globalarray") {
-                        let (value_code, owned) = c_runtime_string_coercion(value, parameters, locals, string_parameters, functions)?;
-                        let mark_constant = if matches!(statement, parser::Statement::Assign { constant: true, .. }) { format!(" cs_global_mark_constant({name:?});") } else { String::new() };
-                        output.push_str(&format!("{pad}{{ char *next_global = {value_code}; cs_global_set_string({name:?}, next_global);{mark_constant} {} }}\n",
-                            if owned { "free(next_global);" } else { "" }));
+                        if global_type.starts_with("@globalstring:") && matches!(value, parser::Expression::Null) {
+                            let mark_constant = if matches!(statement, parser::Statement::Assign { constant: true, .. }) { format!(" cs_global_mark_constant({name:?});") } else { String::new() };
+                            output.push_str(&format!("{pad}cs_global_set_null({name:?});{mark_constant}\n"));
+                        } else {
+                            let (value_code, owned) = c_runtime_string_coercion(value, parameters, locals, string_parameters, functions)?;
+                            let setter = if global_type.starts_with("@globalarray") { "cs_global_set_array" } else { "cs_global_set_string" };
+                            let mark_constant = if matches!(statement, parser::Statement::Assign { constant: true, .. }) { format!(" cs_global_mark_constant({name:?});") } else { String::new() };
+                            output.push_str(&format!("{pad}{{ char *next_global = {value_code}; {setter}({name:?}, next_global);{mark_constant} {} }}\n",
+                                if owned { "free(next_global);" } else { "" }));
+                        }
                     } else {
                         let value_code = if global_type.starts_with("@globalboolean:") { c_runtime_expression(value, parameters, locals, string_parameters, functions)? } else { c_runtime_numeric_expression(value, parameters, locals, string_parameters, functions)? };
                         if global_type.starts_with("@globalboolean:") {

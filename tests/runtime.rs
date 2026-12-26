@@ -960,6 +960,23 @@ print updated;
 }
 
 #[test]
+fn global_null_values_keep_their_runtime_tag() {
+    let directory = temporary_directory("runtime-global-null-value");
+    let executable = compile(&directory, r#"
+value = null;
+print value;
+value = "text";
+print value;
+value = null;
+print value;
+"#);
+    let output = Command::new(&executable).output().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(stdout_text(&output), "null\ntext\nnull\n");
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
 fn nested_array_elements_can_be_mutated_in_place() {
     let directory = temporary_directory("runtime-nested-array-mutation");
     let executable = compile(&directory, r#"

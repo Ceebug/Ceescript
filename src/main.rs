@@ -4178,7 +4178,7 @@ fn c_runtime_expression(
                 match argument {
                     parser::Expression::String(value) => Ok(format!("cs_list_input_checked({value:?})")),
                     parser::Expression::Variable(variable) if runtime_c_parameter_is_string(parameters, string_parameters, variable) =>
-                        Ok(format!("cs_list_input(arg{})", parameters[variable])),
+                        Ok(format!("cs_list_input_checked(arg{})", parameters[variable])),
                     expression => Ok(format!("cs_list_input_owned({})", c_runtime_expression(expression, parameters, locals, string_parameters, functions)?)),
                 }
             } else if !arguments.is_empty() {

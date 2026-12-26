@@ -837,6 +837,7 @@ struct UserFunction {
     runtime_alias_target: Option<String>,
     runtime_global_types: HashMap<String, FunctionReturnKind>,
     runtime_global_arrays: HashSet<String>,
+    runtime_global_array_depths: HashMap<String, usize>,
     runtime_parameters_known: bool,
 }
 
@@ -969,6 +970,7 @@ fn collect_functions(statements: &[parser::Statement]) -> Result<HashMap<String,
                             runtime_alias_target: None,
                             runtime_global_types: HashMap::new(),
                             runtime_global_arrays: HashSet::new(),
+                            runtime_global_array_depths: HashMap::new(),
                             runtime_parameters_known: false,
                         },
                     )

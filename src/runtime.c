@@ -2887,6 +2887,57 @@ double cs_native_stream_write_owned(int use_stderr, char *text) {
     return 0.0;
 }
 
+void cs_file_write_owned(char *path, char *contents, int append) {
+    if (path == NULL || contents == NULL) {
+        free(path);
+        free(contents);
+        cs_runtime_fail("file.write received a null path or contents");
+    }
+    FILE *file = fopen(path, append ? "ab" : "wb");
+    if (file == NULL) {
+        free(path);
+        free(contents);
+        cs_runtime_fail("file.write failed to open the file");
+    }
+    size_t length = strlen(contents);
+    int failed = fwrite(contents, 1, length, file) != length;
+    if (fclose(file) != 0) failed = 1;
+    free(path);
+    free(contents);
+    if (failed) cs_runtime_fail("file.write failed");
+}
+
+void cs_file_create_owned(char *path) {
+    if (path == NULL) cs_runtime_fail("file.create received a null path");
+    FILE *file = fopen(path, "ab");
+    if (file == NULL) {
+        free(path);
+        cs_runtime_fail("file.create failed");
+    }
+    int failed = fclose(file) != 0;
+    free(path);
+    if (failed) cs_runtime_fail("file.create failed");
+}
+
+void cs_file_delete_owned(char *path) {
+    if (path == NULL) cs_runtime_fail("file.delete received a null path");
+    int failed = remove(path) != 0;
+    free(path);
+    if (failed) cs_runtime_fail("file.delete failed");
+}
+
+void cs_file_rename_owned(char *source, char *destination) {
+    if (source == NULL || destination == NULL) {
+        free(source);
+        free(destination);
+        cs_runtime_fail("file.rename received a null path");
+    }
+    int failed = rename(source, destination) != 0;
+    free(source);
+    free(destination);
+    if (failed) cs_runtime_fail("file.rename failed");
+}
+
 
 char *cs_random_secure_checked(double byte_count) {
     if (!isfinite(byte_count) || byte_count < 1.0 || byte_count > 1048576.0 || trunc(byte_count) != byte_count) {

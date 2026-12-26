@@ -1025,8 +1025,8 @@ mod tests {
     #[test]
     fn parses_private_variable_declarations() {
         let program = parse("pvar first = 1; privatevar second = 2;").unwrap();
-        assert!(matches!(&program.statements[0], Statement::PrivateAssign { name, value: Expression::Number(1.0) } if name == "first"));
-        assert!(matches!(&program.statements[1], Statement::PrivateAssign { name, value: Expression::Number(2.0) } if name == "second"));
+        assert!(matches!(unwrap_statement(&program.statements[0]), Statement::PrivateAssign { name, value: Expression::Number(1.0) } if name == "first"));
+        assert!(matches!(unwrap_statement(&program.statements[1]), Statement::PrivateAssign { name, value: Expression::Number(2.0) } if name == "second"));
     }
 
     #[test]
@@ -1034,7 +1034,7 @@ mod tests {
         let program = parse("PRINT \"Hello\"; ExIt 3;").unwrap();
         assert_eq!(program.statements.len(), 2);
         assert!(
-            matches!(&program.statements[0], Statement::Print(Expression::String(value)) if value == "Hello")
+            matches!(unwrap_statement(&program.statements[0]), Statement::Print(Expression::String(value)) if value == "Hello")
         );
         assert!(matches!(
             &program.statements[1],
@@ -1045,7 +1045,7 @@ mod tests {
     fn parses_multiline_string_escape() {
         let program = parse("print \"one/n//ntwo\";").unwrap();
         assert!(
-            matches!(&program.statements[0], Statement::Print(Expression::String(value)) if value == "one\n/ntwo")
+            matches!(unwrap_statement(&program.statements[0]), Statement::Print(Expression::String(value)) if value == "one\n/ntwo")
         );
     }
     #[test]
@@ -1055,7 +1055,7 @@ mod tests {
                 .unwrap();
         assert_eq!(program.statements.len(), 1);
         assert!(
-            matches!(&program.statements[0], Statement::Print(Expression::String(value)) if value == "ok")
+            matches!(unwrap_statement(&program.statements[0]), Statement::Print(Expression::String(value)) if value == "ok")
         );
     }
     #[test]
@@ -1075,7 +1075,7 @@ mod tests {
     fn parses_assignments_and_precedence() {
         let program = parse("amount = 2 + 3 * 4; limit == 20;").unwrap();
         assert!(
-            matches!(&program.statements[0], Statement::Assign { name, constant: false, value: Expression::Binary { op: BinaryOp::Add, .. } } if name == "amount")
+            matches!(unwrap_statement(&program.statements[0]), Statement::Assign { name, constant: false, value: Expression::Binary { op: BinaryOp::Add, .. } } if name == "amount")
         );
         assert!(matches!(
             &program.statements[1],
@@ -1092,8 +1092,8 @@ mod tests {
                 ..
             }
         ));
-        assert!(matches!(&program.statements[1], Statement::FileCreate(_)));
-        assert!(matches!(&program.statements[2], Statement::FileDelete(_)));
+        assert!(matches!(unwrap_statement(&program.statements[1]), Statement::FileCreate(_)));
+        assert!(matches!(unwrap_statement(&program.statements[2]), Statement::FileDelete(_)));
         assert!(matches!(
             &program.statements[3],
             Statement::FileRename { .. }
@@ -1121,41 +1121,41 @@ mod tests {
     fn parses_namespaced_runtime_calls_and_space_separated_arguments() {
         let program = parse("socket = net.tcp.connect(\"127.0.0.1\" 8080); delay = time.sleep(1000); argument = args.get(0); process.start(\"tool\");").unwrap();
         assert!(
-            matches!(&program.statements[0], Statement::Assign { value: Expression::Call { name, arguments }, .. } if name == "net.tcp.connect" && arguments.len() == 2)
+            matches!(unwrap_statement(&program.statements[0]), Statement::Assign { value: Expression::Call { name, arguments }, .. } if name == "net.tcp.connect" && arguments.len() == 2)
         );
         assert!(
-            matches!(&program.statements[1], Statement::Assign { value: Expression::Call { name, arguments }, .. } if name == "time.sleep" && arguments.len() == 1)
+            matches!(unwrap_statement(&program.statements[1]), Statement::Assign { value: Expression::Call { name, arguments }, .. } if name == "time.sleep" && arguments.len() == 1)
         );
         assert!(
-            matches!(&program.statements[2], Statement::Assign { value: Expression::Call { name, arguments }, .. } if name == "args.get" && arguments.len() == 1)
+            matches!(unwrap_statement(&program.statements[2]), Statement::Assign { value: Expression::Call { name, arguments }, .. } if name == "args.get" && arguments.len() == 1)
         );
         assert!(
-            matches!(&program.statements[3], Statement::Expression(Expression::Call { name, arguments }) if name == "process.start" && arguments.len() == 1)
+            matches!(unwrap_statement(&program.statements[3]), Statement::Expression(Expression::Call { name, arguments }) if name == "process.start" && arguments.len() == 1)
         );
     }
     #[test]
     fn parses_function_declarations_aliases_returns_and_calls() {
         let program = parse("fn add a b { result = a + b; return result; exit; } func second { exit; } function third { exit; } function alias sum = add; answer = sum(5 10); greet \"Ceebug\"; sayHello;").unwrap();
         assert!(
-            matches!(&program.statements[0], Statement::Function { name, parameters, body, .. } if name == "add" && parameters == &["a", "b"] && matches!(body.get(1), Some(Statement::Return(_))))
+            matches!(unwrap_statement(&program.statements[0]), Statement::Function { name, parameters, body, .. } if name == "add" && parameters == &["a", "b"] && matches!(body.get(1).map(unwrap_statement), Some(Statement::Return(_))))
         );
         assert!(
-            matches!(&program.statements[1], Statement::Function { name, .. } if name == "second")
+            matches!(unwrap_statement(&program.statements[1]), Statement::Function { name, .. } if name == "second")
         );
         assert!(
-            matches!(&program.statements[2], Statement::Function { name, .. } if name == "third")
+            matches!(unwrap_statement(&program.statements[2]), Statement::Function { name, .. } if name == "third")
         );
         assert!(
-            matches!(&program.statements[3], Statement::FunctionAlias { alias, target } if alias == "sum" && target == "add")
+            matches!(unwrap_statement(&program.statements[3]), Statement::FunctionAlias { alias, target } if alias == "sum" && target == "add")
         );
         assert!(
-            matches!(&program.statements[4], Statement::Assign { value: Expression::Call { name, arguments }, .. } if name == "sum" && arguments.len() == 2)
+            matches!(unwrap_statement(&program.statements[4]), Statement::Assign { value: Expression::Call { name, arguments }, .. } if name == "sum" && arguments.len() == 2)
         );
         assert!(
-            matches!(&program.statements[5], Statement::Expression(Expression::Call { name, arguments }) if name == "greet" && arguments.len() == 1)
+            matches!(unwrap_statement(&program.statements[5]), Statement::Expression(Expression::Call { name, arguments }) if name == "greet" && arguments.len() == 1)
         );
         assert!(
-            matches!(&program.statements[6], Statement::Expression(Expression::Call { name, arguments }) if name == "sayhello" && arguments.is_empty())
+            matches!(unwrap_statement(&program.statements[6]), Statement::Expression(Expression::Call { name, arguments }) if name == "sayhello" && arguments.is_empty())
         );
     }
 
@@ -1166,11 +1166,11 @@ mod tests {
         )
         .unwrap();
         assert!(
-            matches!(&program.statements[1], Statement::While { body, .. }
-            if matches!(body.first(), Some(Statement::Increment { name, amount }) if name == "count" && *amount == 1.0)
-            && matches!(body.get(1), Some(Statement::CompoundAssign { name, op: BinaryOp::Add, .. }) if name == "count")
-            && matches!(body.get(2), Some(Statement::If { then_branch, .. }) if matches!(then_branch.first(), Some(Statement::Continue)))
-            && matches!(body.get(3), Some(Statement::Break)))
+            matches!(unwrap_statement(&program.statements[1]), Statement::While { body, .. }
+            if matches!(body.first().map(unwrap_statement), Some(Statement::Increment { name, amount }) if name == "count" && *amount == 1.0)
+            && matches!(body.get(1).map(unwrap_statement), Some(Statement::CompoundAssign { name, op: BinaryOp::Add, .. }) if name == "count")
+            && matches!(body.get(2).map(unwrap_statement), Some(Statement::If { then_branch, .. }) if matches!(then_branch.first().map(unwrap_statement), Some(Statement::Continue)))
+            && matches!(body.get(3).map(unwrap_statement), Some(Statement::Break)))
         );
     }
 
@@ -1178,7 +1178,7 @@ mod tests {
     fn parses_decrement_and_compound_subtraction() {
         let program = parse("count--; count -= 2;").unwrap();
         assert!(
-            matches!(&program.statements[0], Statement::Increment { amount, .. } if *amount == -1.0)
+            matches!(unwrap_statement(&program.statements[0]), Statement::Increment { amount, .. } if *amount == -1.0)
         );
         assert!(matches!(
             &program.statements[1],
@@ -1215,7 +1215,7 @@ mod tests {
     fn parses_decimal_literals() {
         let program = parse("radius = 2.5;").unwrap();
         assert!(
-            matches!(&program.statements[0], Statement::Assign { value: Expression::Number(value), .. } if *value == 2.5)
+            matches!(unwrap_statement(&program.statements[0]), Statement::Assign { value: Expression::Number(value), .. } if *value == 2.5)
         );
     }
 }

@@ -2936,7 +2936,9 @@ char *cs_random_secure_checked(double byte_count) {
     if (!isfinite(byte_count) || byte_count < 1.0 || byte_count > 1048576.0 || trunc(byte_count) != byte_count) {
         cs_runtime_fail("random.secure expects a whole byte count from 1 to 1048576");
     }
-    return cs_random_secure((uint32_t)byte_count);
+    char *result = cs_random_secure((uint32_t)byte_count);
+    if (result == NULL) cs_runtime_fail("random.secure failed");
+    return result;
 }
 
 char *cs_native_file_list_owned(char *path) {

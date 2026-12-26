@@ -1815,11 +1815,19 @@ print "1" == 1;
 print true == 1;
 print null == "null";
 print [1] == "[1]";
+counter = 0;
+fn next {
+    counter++;
+    return counter;
+    exit;
+}
+print next() == "x";
+print counter;
 "#,
     );
     let result = Command::new(&executable).output().unwrap();
     assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
-    assert_eq!(stdout_text(&result), "false\nfalse\nfalse\nfalse\n");
+    assert_eq!(stdout_text(&result), "false\nfalse\nfalse\nfalse\nfalse\n1\n");
     fs::remove_dir_all(directory).unwrap();
 }
 

@@ -3723,7 +3723,10 @@ fn c_runtime_expression(
             } else {
                 "cs_utf8_character_at_dynamic"
             };
-            Ok(format!("{helper}({array_value}, {index_value})"))
+            let receiver_type = if owned { "char *" } else { "const char *" };
+            Ok(format!(
+                "({{ {receiver_type} csc_index_receiver = {array_value}; double csc_index_value = {index_value}; {helper}(csc_index_receiver, csc_index_value); }})"
+            ))
         }
         parser::Expression::FileRead(path) => match &**path {
             parser::Expression::String(value) => Ok(format!("cs_file_read_text_checked({value:?})")),
@@ -3908,7 +3911,11 @@ fn c_runtime_expression(
                         (false, true) => "cs_array_index_of_needle_owned",
                         (false, false) => "cs_array_index_of",
                     };
-                    Ok(format!("((double){helper}({receiver_value}, {needle}))"))
+                    let receiver_type = if receiver_owned { "char *" } else { "const char *" };
+                    let needle_type = if needle_owned { "char *" } else { "const char *" };
+                    Ok(format!(
+                        "({{ {receiver_type} csc_method_receiver = {receiver_value}; {needle_type} csc_method_needle = {needle}; (double){helper}(csc_method_receiver, csc_method_needle); }})"
+                    ))
                 }
                 "contains" | "includes" if c_runtime_expression_is_array(receiver, locals, functions) && arguments.len() == 1 => {
                     let argument = &arguments[0];
@@ -3927,7 +3934,11 @@ fn c_runtime_expression(
                         (false, true) => "cs_array_contains_needle_owned",
                         (false, false) => "cs_array_contains",
                     };
-                    Ok(format!("{helper}({receiver_value}, {needle})"))
+                    let receiver_type = if receiver_owned { "char *" } else { "const char *" };
+                    let needle_type = if needle_owned { "char *" } else { "const char *" };
+                    Ok(format!(
+                        "({{ {receiver_type} csc_method_receiver = {receiver_value}; {needle_type} csc_method_needle = {needle}; {helper}(csc_method_receiver, csc_method_needle); }})"
+                    ))
                 }
                 "indexof" if arguments.len() == 1 && c_runtime_expression_is_string(&arguments[0], parameters, locals, string_parameters, functions) => {
                     let needle = c_runtime_expression(&arguments[0], parameters, locals, string_parameters, functions)?;
@@ -3938,7 +3949,11 @@ fn c_runtime_expression(
                         (false, true) => "cs_utf8_index_of_needle_owned",
                         (false, false) => "cs_utf8_index_of",
                     };
-                    Ok(format!("((double){helper}({receiver_value}, {needle}))"))
+                    let receiver_type = if receiver_owned { "char *" } else { "const char *" };
+                    let needle_type = if needle_owned { "char *" } else { "const char *" };
+                    Ok(format!(
+                        "({{ {receiver_type} csc_method_receiver = {receiver_value}; {needle_type} csc_method_needle = {needle}; (double){helper}(csc_method_receiver, csc_method_needle); }})"
+                    ))
                 }
                 _ => Err(format!("Unsupported runtime-native string method '{name}'")),
             }

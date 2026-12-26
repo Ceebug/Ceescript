@@ -213,8 +213,7 @@ fn run() -> Result<(), String> {
     let (output_path, executable_path) = (requested_output.clone(), requested_output);
 
     let object_path = executable_path.with_extension(if cfg!(windows) { "obj" } else { "o" });
-    emit_object(&program, &object_path, &opt_level)?;
-    let (runtime_source_path, runtime_object_path) = compile_runtime_support(&object_path, &program)?;
+    let (runtime_source_path, runtime_object_path) = compile_runtime_support(&object_path, &program, &opt_level)?;
 
     #[cfg(target_os = "windows")]
     let resource_path = if metadata.has_values() {
@@ -226,10 +225,10 @@ fn run() -> Result<(), String> {
     let resource_path: Option<PathBuf> = None;
 
     link_object(
-        &object_path,
+        &runtime_object_path,
         &executable_path,
         resource_path.as_deref(),
-        Some(&runtime_object_path),
+        None,
     )?;
     let _ = fs::remove_file(&object_path);
     let _ = fs::remove_file(&runtime_source_path);
@@ -10007,7 +10006,7 @@ fn runtime_program_with_entry(program: &parser::Program) -> Result<parser::Progr
     Ok(runtime_program)
 }
 
-fn compile_runtime_support(object: &Path, program: &parser::Program) -> Result<(PathBuf, PathBuf), String> {
+fn compile_runtime_support(object: &Path, program: &parser::Program, opt_level: &str) -> Result<(PathBuf, PathBuf), String> {
     let source_path = object.with_extension("csc-runtime.c");
     let runtime_object = object.with_extension("csc-runtime.o");
     let mut runtime_source = include_str!("runtime.c").to_owned();
@@ -10027,10 +10026,15 @@ fn compile_runtime_support(object: &Path, program: &parser::Program) -> Result<(
     }
     let runtime_function_source = generate_runtime_function_source(&runtime_program)?;
     runtime_source.push_str(&runtime_function_source);
+    let entry_symbol = runtime_function_symbol("__csc_internal_program_entry");
+    runtime_source.push_str(&format!(
+        "\nint main(int argc, char **argv) {{\\n    cs_runtime_set_arguments(argc, argv);\\n    cs_runtime_initialize();\\n    double exit_code = {entry_symbol}();\\n    if (!isfinite(exit_code) || exit_code < (double)INT_MIN || exit_code > (double)INT_MAX) return EXIT_FAILURE;\\n    return (int)exit_code;\\n}}\\n"
+    ));
     fs::write(&source_path, &runtime_source)
         .map_err(|e| format!("Could not write native runtime support source: {e}"))?;
     let compiler = "clang";
     let result = Command::new(compiler)
+        .arg(format!("-O{opt_level}"))
         .arg("-c")
         .arg(&source_path)
         .arg("-o")

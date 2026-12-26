@@ -10175,16 +10175,20 @@ fn c_runtime_expression(
                     } else {
                         c_runtime_numeric_expression(argument, parameters, locals, string_parameters, functions)?
                     };
-                    let takes_string = function.runtime_string_parameters.get(index).copied().unwrap_or(false)
-                        || function.runtime_array_parameters.get(index).copied().unwrap_or(false);
-                    if takes_string && c_runtime_expression_is_owned_string(argument, parameters, locals, string_parameters, functions) {
-                        let temporary = format!("csc_call_arg_{index}");
+                    let takes_array = function.runtime_array_parameters.get(index).copied().unwrap_or(false);
+                    let takes_string = function.runtime_string_parameters.get(index).copied().unwrap_or(false);
+                    let owned = (takes_array || takes_string)
+                        && c_runtime_expression_is_owned_string(argument, parameters, locals, string_parameters, functions);
+                    let temporary = format!("csc_call_arg_{index}");
+                    if takes_array || (takes_string && owned) {
                         prelude.push(format!("char *{temporary} = {value};"));
-                        call_arguments.push(temporary.clone());
-                        cleanup.push(format!("free({temporary});"));
+                        if owned { cleanup.push(format!("free({temporary});")); }
+                    } else if takes_string {
+                        prelude.push(format!("const char *{temporary} = {value};"));
                     } else {
-                        call_arguments.push(value);
+                        prelude.push(format!("double {temporary} = {value};"));
                     }
+                    call_arguments.push(temporary);
                 }
                 let call = format!("{}({})", runtime_function_symbol(name), call_arguments.join(", "));
                 if prelude.is_empty() {

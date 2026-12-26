@@ -2811,8 +2811,6 @@ parser::Expression::Call { name, arguments } if name == "time.sleep" =>
             parser::Expression::Call { name, arguments } if name == "bluetooth.scan" => arguments.is_empty(),
             parser::Expression::Call { name, arguments } if name == "stringtonumber" || name == "hexstringtonumber" =>
                 arguments.len() == 1 && printable_string_expression(&arguments[0], parameters, locals, string_parameters, known),
-            parser::Expression::Call { name, arguments } if name == "getconsolesize" =>
-                arguments.is_empty() || (arguments.len() == 1 && printable_string_expression(&arguments[0], parameters, locals, string_parameters, known)),
 parser::Expression::Call { name, arguments } if name == "numbertostring" || name == "numbertohexstring" || name == "random.secure" =>
                 arguments.len() == 1 && numeric_expression_supported(&arguments[0], parameters, locals, string_parameters, known),
             parser::Expression::MethodCall { receiver, name, arguments } if matches!(name.as_str(), "pop" | "shift") =>

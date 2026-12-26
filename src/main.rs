@@ -4421,6 +4421,15 @@ fn c_runtime_expression(
                 Ok(format!("cs_random_secure_checked({count})"))
             }
         }
+        parser::Expression::Call { name, arguments } if name == "stdout.write" || name == "stderr.write" => {
+            if arguments.len() != 1 { return Err(format!("{name} expects exactly one string argument")); }
+            let (value, owned) = c_runtime_string_coercion(
+                &arguments[0], parameters, locals, string_parameters, functions
+            )?;
+            let value = if owned { value } else { format!("cs_duplicate_text({value})") };
+            let stream = if name == "stderr.write" { 1 } else { 0 };
+            Ok(format!("cs_native_stream_write_owned({stream}, {value})"))
+        }
         parser::Expression::Call { name, arguments } if name == "stdin.read" => {
             if !arguments.is_empty() { return Err("stdin.read expects no arguments".into()); }
             Ok("cs_stdin_read()".into())

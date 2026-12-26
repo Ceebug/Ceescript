@@ -1654,7 +1654,11 @@ fn list_input_choices_are_evaluated_left_to_right() {
 counter = 0;
 fn nextChoice {
     counter++;
-    return numberToString(counter);
+    if counter = 1 {
+        return "first";
+    } else {
+        return "second";
+    }
     exit;
 }
 choice = listInput(nextChoice(), nextChoice());
@@ -1669,7 +1673,7 @@ print choice;
     child.stdin.take().unwrap().write_all(b"2\n").unwrap();
     let output = child.wait_with_output().unwrap();
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    assert_eq!(stdout_text(&output), "1) 1\n2) 2\nChoose an option (1-2): 2\n2\n2\n");
+    assert_eq!(stdout_text(&output), "1) first\n2) second\nChoose an option (1-2): 2\n2\nsecond\n");
     fs::remove_dir_all(directory).unwrap();
 }
 

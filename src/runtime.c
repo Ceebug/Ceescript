@@ -371,6 +371,16 @@ char *cs_random_secure_from_text(const char *count_text) {
     return cs_random_secure((uint32_t)count);
 }
 
+char *cs_random_secure_from_text_owned(char *count_text) {
+    char *result = cs_random_secure_from_text(count_text);
+    free(count_text);
+    if (result == NULL) {
+        (void)cs_stderr_write("Ceescript runtime error: random.secure expects a whole byte count from 1 to 1048576\n");
+        exit(1);
+    }
+    return result;
+}
+
 #ifdef _WIN32
 static int cs_winsock_initialized = 0;
 

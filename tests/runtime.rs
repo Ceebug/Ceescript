@@ -953,6 +953,76 @@ file.write("compile-marker.txt" "written at runtime" overwrite);
     fs::remove_dir_all(directory).unwrap();
 }
 #[test]
+fn input_process_network_and_filesystem_side_effects_wait_for_runtime() {
+    let directory = temporary_directory("runtime-side-effect-boundary");
+    let child_directory = directory.join("child");
+    let parent_directory = directory.join("parent");
+    fs::create_dir_all(&child_directory).unwrap();
+    fs::create_dir_all(&parent_directory).unwrap();
+
+    let process_marker = directory.join("process-started.txt");
+    let child_source = format!(
+        "file.write({:?} \"started\" overwrite);",
+        process_marker.to_string_lossy()
+    );
+    let child = compile(&child_directory, &child_source);
+    assert!(!process_marker.exists(), "process child ran while its executable was compiled");
+
+    let reservation = UdpSocket::bind(("127.0.0.1", 0)).unwrap();
+    let port = reservation.local_addr().unwrap().port();
+    drop(reservation);
+
+    let answer_path = directory.join("answer.txt");
+    let parent_source = r#"
+answer = input("runtime prompt");
+child = process.start(args.get(0));
+status = process.wait(child);
+socket = net.udp.open(stringToNumber(args.get(3)));
+net.close(socket);
+file.write(args.get(2), answer, overwrite);
+"#;
+    let source_path = parent_directory.join("program.ces");
+    let executable = parent_directory.join(if cfg!(windows) { "program.exe" } else { "program" });
+    fs::write(&source_path, parent_source).unwrap();
+    let compile_result = Command::new(env!("CARGO_BIN_EXE_csc"))
+        .arg(&source_path)
+        .arg("-o")
+        .arg(&executable)
+        .output()
+        .unwrap();
+    assert!(compile_result.status.success(), "{}", String::from_utf8_lossy(&compile_result.stderr));
+    assert!(!process_marker.exists(), "process.start ran while the parent was compiled");
+    assert!(!answer_path.exists(), "file.write ran while the parent was compiled");
+    assert!(
+        !String::from_utf8_lossy(&compile_result.stdout).contains("runtime prompt"),
+        "input prompt was emitted during compilation"
+    );
+    let rebound = UdpSocket::bind(("127.0.0.1", port));
+    assert!(rebound.is_ok(), "net.udp.open bound its port during compilation");
+    drop(rebound);
+
+    let mut child_process = Command::new(&executable)
+        .args([
+            child.to_string_lossy().as_ref(),
+            process_marker.to_string_lossy().as_ref(),
+            answer_path.to_string_lossy().as_ref(),
+            &port.to_string(),
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child_process.stdin.take().unwrap().write_all(b"runtime answer\\n").unwrap();
+    let output = child_process.wait_with_output().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert!(String::from_utf8_lossy(&output.stdout).contains("runtime prompt"));
+    assert_eq!(fs::read_to_string(&process_marker).unwrap(), "started");
+    assert_eq!(fs::read_to_string(&answer_path).unwrap(), "runtime answer");
+
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
 fn user_functions_can_return_null_at_runtime() {
     let directory = temporary_directory("runtime-function-null-return");
     let executable = compile(&directory, r#"

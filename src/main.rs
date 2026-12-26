@@ -2746,7 +2746,7 @@ fn runtime_function_body_supported(
     fn printable_string_expression(expression: &parser::Expression, parameters: &[String], locals: &HashSet<String>, string_parameters: &[bool], known: &HashMap<String, FunctionReturnKind>) -> bool {
         match expression {
             parser::Expression::Null => true,
-            parser::Expression::String(value) => value.is_ascii() && !value.chars().any(|character| character.is_ascii_control()),
+            parser::Expression::String(value) => !value.as_bytes().contains(&0),
             parser::Expression::Array(items) => items.iter().all(|item| expression_supported(item, parameters, locals, string_parameters, known)),
             parser::Expression::Index(receiver, index) => printable_string_expression(receiver, parameters, locals, string_parameters, known)
                 && numeric_expression_supported(index, parameters, locals, string_parameters, known),
@@ -2859,7 +2859,7 @@ parser::Expression::Call { name, arguments } if name == "numbertostring" || name
     fn expression_supported(expression: &parser::Expression, parameters: &[String], locals: &HashSet<String>, string_parameters: &[bool], known: &HashMap<String, FunctionReturnKind>) -> bool {
         match expression {
             parser::Expression::Number(_) | parser::Expression::Boolean(_) | parser::Expression::Null => true,
-            parser::Expression::String(value) => value.is_ascii() && !value.chars().any(|character| character.is_ascii_control()),
+            parser::Expression::String(value) => !value.as_bytes().contains(&0),
             parser::Expression::Array(items) => items.iter().all(|item| matches!(item, parser::Expression::Null)
                 || expression_supported(item, parameters, locals, string_parameters, known)),
             parser::Expression::Index(receiver, index) => printable_string_expression(receiver, parameters, locals, string_parameters, known)
@@ -8692,6 +8692,23 @@ fn c_runtime_expression_is_boolean(
     }
 }
 
+fn c_runtime_string_literal(value: &str) -> Result<String, String> {
+    if value.as_bytes().contains(&0) {
+        return Err("Runtime-native strings cannot contain embedded NUL bytes".into());
+    }
+    let mut literal = String::from("\"");
+    for byte in value.as_bytes() {
+        match *byte {
+            b'"' => literal.push_str("\\\""),
+            b'\\' => literal.push_str("\\\\"),
+            0x20..=0x7e => literal.push(*byte as char),
+            byte => literal.push_str(&format!("\\\\{:03o}", byte)),
+        }
+    }
+    literal.push('"');
+    Ok(literal)
+}
+
 fn c_runtime_interpolation_expression(
     value: &str,
     parameters: &HashMap<String, usize>,
@@ -8704,7 +8721,7 @@ fn c_runtime_interpolation_expression(
     while let Some(open) = remaining.find('(') {
         let static_text = &remaining[..open];
         if !static_text.is_empty() {
-            parts.push(format!("cs_duplicate_text({static_text:?})"));
+            parts.push(format!("cs_duplicate_text({})", c_runtime_string_literal(static_text)?));
         }
         let after_open = &remaining[open + 1..];
         let mut depth = 1usize;
@@ -8764,7 +8781,7 @@ fn c_runtime_interpolation_expression(
         remaining = &after_open[close + 1..];
     }
     if !remaining.is_empty() {
-        parts.push(format!("cs_duplicate_text({remaining:?})"));
+        parts.push(format!("cs_duplicate_text({})", c_runtime_string_literal(remaining)?));
     }
     if parts.is_empty() {
         return Ok("cs_duplicate_text(\"\")".into());
@@ -8833,11 +8850,11 @@ fn c_runtime_expression(
                 Ok(format!("cs_file_read_owned_path({path_value})"))
             }
         },
-        parser::Expression::String(value) if value.is_ascii() && !value.chars().any(|character| character.is_ascii_control()) => {
+        parser::Expression::String(value) => {
             if value.contains('(') {
                 c_runtime_interpolation_expression(value, parameters, locals, string_parameters, functions)
             } else {
-                Ok(format!("{value:?}"))
+                c_runtime_string_literal(value)
             }
         },
         parser::Expression::Boolean(value) => Ok(if *value { "1".into() } else { "0".into() }),

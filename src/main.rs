@@ -4619,7 +4619,7 @@ fn c_runtime_statements(
                 } else {
                     format!("cs_duplicate_text({value})")
                 };
-                output.push_str(&format!("{pad}cs_file_delete_owned({value});\\n"));
+                output.push_str(&format!("{pad}cs_file_delete_owned({value});\n"));
             }
             parser::Statement::FileRename { source, destination } => {
                 if !c_runtime_expression_is_string(source, parameters, locals, string_parameters, functions)

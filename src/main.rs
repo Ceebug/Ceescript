@@ -1549,7 +1549,7 @@ fn collect_runtime_array_private_names(
                                     _ => false,
                                 }
                             } else {
-                                matches!(name.as_str(), "file.list" | "getkey") || known_array_depths.contains_key(name)
+                                matches!(name.as_str(), "file.list" | "getkey") || known_arrays.contains(name)
                             }
                         },
                         parser::Expression::Variable(variable) => arrays.contains(variable),

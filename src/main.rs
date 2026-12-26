@@ -2826,44 +2826,31 @@ fn infer_runtime_function_kinds(functions: &mut HashMap<String, UserFunction>, s
         })
     }
     fn recursive_numeric_assignments(function_name: &str, statements: &[parser::Statement]) -> HashSet<String> {
-        fn visit_expression(expression: &parser::Expression, numeric_context: bool, numeric_uses: &mut HashSet<String>) {
+        fn expression_calls(expression: &parser::Expression, function_name: &str) -> bool {
             match expression {
-                parser::Expression::Variable(name) if numeric_context => { numeric_uses.insert(name.clone()); }
-                parser::Expression::Binary { left, op, right } => {
-                    let numeric = matches!(op, parser::BinaryOp::Subtract | parser::BinaryOp::Multiply | parser::BinaryOp::Divide | parser::BinaryOp::Remainder);
-                    visit_expression(left, numeric_context || numeric, numeric_uses);
-                    visit_expression(right, numeric_context || numeric, numeric_uses);
-                }
-                parser::Expression::UnaryMinus(value) => visit_expression(value, true, numeric_uses),
-                parser::Expression::Call { arguments, .. } | parser::Expression::Array(arguments) => for argument in arguments { visit_expression(argument, false, numeric_uses); },
-                parser::Expression::MethodCall { receiver, arguments, .. } => { visit_expression(receiver, false, numeric_uses); for argument in arguments { visit_expression(argument, false, numeric_uses); } }
-                parser::Expression::Index(receiver, index) => { visit_expression(receiver, false, numeric_uses); visit_expression(index, false, numeric_uses); }
-                parser::Expression::Property { receiver, .. } | parser::Expression::FileRead(receiver) => visit_expression(receiver, false, numeric_uses),
-                _ => {}
+                parser::Expression::Call { name, arguments } => name == function_name || arguments.iter().any(|argument| expression_calls(argument, function_name)),
+                parser::Expression::Binary { left, right, .. } => expression_calls(left, function_name) || expression_calls(right, function_name),
+                parser::Expression::UnaryMinus(value) | parser::Expression::FileRead(value) | parser::Expression::Property { receiver: value, .. } => expression_calls(value, function_name),
+                parser::Expression::MethodCall { receiver, arguments, .. } => expression_calls(receiver, function_name) || arguments.iter().any(|argument| expression_calls(argument, function_name)),
+                parser::Expression::Array(items) => items.iter().any(|item| expression_calls(item, function_name)),
+                parser::Expression::Index(receiver, index) => expression_calls(receiver, function_name) || expression_calls(index, function_name),
+                _ => false,
             }
         }
-        fn visit_statements(function_name: &str, statements: &[parser::Statement], recursive: &mut HashSet<String>, numeric_uses: &mut HashSet<String>) {
+        fn visit(function_name: &str, statements: &[parser::Statement], names: &mut HashSet<String>) {
             for statement in statements {
                 match statement {
-                    parser::Statement::Assign { name, value, .. } | parser::Statement::PrivateAssign { name, value } => {
-                        if matches!(value, parser::Expression::Call { name: callee, .. } if callee == function_name) { recursive.insert(name.clone()); }
-                        visit_expression(value, false, numeric_uses);
-                    }
-                    parser::Statement::Return(expression) | parser::Statement::Print(expression) | parser::Statement::Expression(expression) => visit_expression(expression, false, numeric_uses),
-                    parser::Statement::If { condition, then_branch, else_branch } => {
-                        visit_expression(condition, false, numeric_uses);
-                        visit_statements(function_name, then_branch, recursive, numeric_uses);
-                        visit_statements(function_name, else_branch, recursive, numeric_uses);
-                    }
-                    parser::Statement::While { condition, body } => { visit_expression(condition, false, numeric_uses); visit_statements(function_name, body, recursive, numeric_uses); }
+                    parser::Statement::Assign { name, value, .. } | parser::Statement::PrivateAssign { name, value } if expression_calls(value, function_name) => { names.insert(name.clone()); }
+                    parser::Statement::If { then_branch, else_branch, .. } => { visit(function_name, then_branch, names); visit(function_name, else_branch, names); }
+                    parser::Statement::While { body, .. } => visit(function_name, body, names),
                     _ => {}
                 }
             }
         }
-        let mut recursive = HashSet::new();
-        let mut numeric_uses = HashSet::new();
-        visit_statements(function_name, statements, &mut recursive, &mut numeric_uses);
-        recursive.intersection(&numeric_uses).cloned().collect()
+        if !has_numeric_base_return(statements) || !has_numeric_operation_return(statements) { return HashSet::new(); }
+        let mut names = HashSet::new();
+        visit(function_name, statements, &mut names);
+        names
     }
     let mut global_types = collect_runtime_global_types(statements, functions);
     let global_arrays = collect_runtime_global_arrays(statements);

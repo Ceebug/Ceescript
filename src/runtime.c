@@ -1410,8 +1410,15 @@ static char *cs_file_list(const char *path) {
     int read_error = errno;
     if (closedir(directory) != 0 || read_error != 0) { free(result); return NULL; }
 #endif
-    if (result == NULL) return cs_duplicate_text("");
-    return result;
+    if (result == NULL) result = cs_duplicate_text("");
+    if (result == NULL) return NULL;
+    size_t encoded_length = strlen(result);
+    char *marked = (char *)malloc(encoded_length + 2);
+    if (marked == NULL) { free(result); return NULL; }
+    marked[0] = (char)0x1c;
+    memcpy(marked + 1, result, encoded_length + 1);
+    free(result);
+    return marked;
 }
 
 static size_t cs_utf8_character_count(const char *text) {
@@ -1575,6 +1582,7 @@ size_t cs_array_length(const char *encoded) { return cs_array_count(encoded); }
 char *cs_array_get(const char *encoded, size_t wanted) {
     if (encoded == NULL || *encoded == '\0') return NULL;
     const char *cursor = encoded;
+    if (wanted == 0 && (unsigned char)*cursor == 0x1c) cursor++;
     size_t index = 0;
     while (index < wanted) {
         if (*cursor == '\0') return NULL;
@@ -1602,6 +1610,7 @@ char *cs_array_get(const char *encoded, size_t wanted) {
 }
 
 char *cs_array_to_display(const char *encoded) {
+    if (encoded != NULL && (unsigned char)encoded[0] == 0x1c) return cs_duplicate_text(encoded + 1);
     size_t count = cs_array_count(encoded);
     char **items = count == 0 ? NULL : (char **)calloc(count, sizeof(char *));
     if (count != 0 && items == NULL) return NULL;

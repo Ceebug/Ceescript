@@ -924,6 +924,20 @@ fn functions_receive_null_for_missing_parameters_and_can_check_them() {
 }
 
 #[test]
+fn user_function_arguments_are_evaluated_left_to_right() {
+    let directory = temporary_directory("runtime-call-argument-order");
+    let executable = compile(&directory, r#"
+counter = 0;
+fn next { counter += 1; return counter; exit; }
+fn report first second { print first; print second; return first + second; exit; }
+print report(next(), next());
+"#);
+    let result = Command::new(&executable).output().unwrap();
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    assert_eq!(stdout_text(&result), "1\n2\n3\n");
+    fs::remove_dir_all(directory).unwrap();
+}
+#[test]
 fn functions_can_be_called_before_declaration_and_aliases_can_chain() {
     let directory = temporary_directory("runtime-function-forward-declaration");
     let executable = compile(

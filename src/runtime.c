@@ -2274,12 +2274,17 @@ int32_t cs_sleep_milliseconds(double milliseconds) {
 char *cs_native_call(uint32_t operation, const char *argument1, const char *argument2, const char *argument3) {
     if (operation == 19) {
         const char *value = argument1 == NULL ? NULL : getenv(argument1);
-        return value == NULL ? NULL : cs_duplicate_text(value);
+        if (value == NULL) cs_runtime_fail("env.get could not find the requested variable");
+        return cs_duplicate_text(value);
     }
     if (operation == 9) {
         return cs_list_input(argument1);
     }
-    if (operation == 17) return cs_file_list(argument1);
+    if (operation == 17) {
+        char *result = cs_file_list(argument1);
+        if (result == NULL) cs_runtime_fail("file.list failed");
+        return result;
+    }
     if (operation == 18) return cs_get_key();
     if (operation == 20 || operation == 21) {
         if (fputs(operation == 20 ? "\x1b[?25l" : "\x1b[?25h", stdout) == EOF || fflush(stdout) != 0) return NULL;

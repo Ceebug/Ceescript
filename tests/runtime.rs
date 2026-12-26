@@ -960,6 +960,21 @@ print updated;
 }
 
 #[test]
+fn nested_array_elements_can_be_mutated_in_place() {
+    let directory = temporary_directory("runtime-nested-array-mutation");
+    let executable = compile(&directory, r#"
+nested = [[1, 2], [3, 4]];
+nested[0].append(9);
+nested[1].prepend(0);
+print nested;
+"#);
+    let output = Command::new(&executable).output().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(stdout_text(&output), "[[1, 2, 9], [0, 3, 4]]\n");
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
 fn recursive_and_nested_array_runtime_fixtures_execute_correctly() {
     let directory = temporary_directory("runtime-fixture-execution");
 

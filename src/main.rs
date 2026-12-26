@@ -4195,11 +4195,30 @@ fn c_runtime_expression(
                     expression => Ok(format!("cs_list_input_owned({})", c_runtime_expression(expression, parameters, locals, string_parameters, functions)?)),
                 }
             } else if !arguments.is_empty() {
-                let values = arguments.iter().map(|argument| c_runtime_string_coercion(argument, parameters, locals, string_parameters, functions))
-                    .collect::<Result<Vec<_>, _>>()?;
-                let value_list = values.iter().map(|(value, _)| value.as_str()).collect::<Vec<_>>().join(", ");
-                let ownership_list = values.iter().map(|(_, owned)| if *owned { "1" } else { "0" }).collect::<Vec<_>>().join(", ");
-                Ok(format!("cs_list_input_values_owned({}, (const char *const[]){{ {} }}, (const uint8_t[]){{ {} }})", values.len(), value_list, ownership_list))
+                let mut declarations = Vec::new();
+                let mut value_names = Vec::new();
+                let mut ownership_values = Vec::new();
+                for (index, argument) in arguments.iter().enumerate() {
+                    let (value, owned) = c_runtime_string_coercion(argument, parameters, locals, string_parameters, functions)?;
+                    let temporary = format!("csc_list_choice_{index}");
+                    if owned {
+                        declarations.push(format!("char *{temporary} = {value};"));
+                        ownership_values.push("1");
+                    } else {
+                        declarations.push(format!("const char *{temporary} = {value};"));
+                        ownership_values.push("0");
+                    }
+                    value_names.push(temporary);
+                }
+                let value_list = value_names.join(", ");
+                let ownership_list = ownership_values.join(", ");
+                Ok(format!(
+                    "({{ {} cs_list_input_values_owned({}, (const char *const[]){{ {} }}, (const uint8_t[]){{ {} }}); }})",
+                    declarations.join(" "),
+                    value_names.len(),
+                    value_list,
+                    ownership_list
+                ))
             } else {
                 Err("listInput expects at least one choice".into())
             }

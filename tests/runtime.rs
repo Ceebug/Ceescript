@@ -1265,6 +1265,31 @@ print report(next(), next());
     fs::remove_dir_all(directory).unwrap();
 }
 #[test]
+fn numeric_binary_operands_are_evaluated_left_to_right() {
+    let directory = temporary_directory("numeric-binary-order");
+    let executable = compile(
+        &directory,
+        r#"
+counter = 0;
+fn next {
+    counter++;
+    return counter;
+    exit;
+}
+print next() - next();
+print counter;
+counter = 0;
+print next() + next();
+print counter;
+"#,
+    );
+    let result = Command::new(&executable).output().unwrap();
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    assert_eq!(stdout_text(&result), "-1\n2\n3\n2\n");
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
 fn builtin_arguments_are_evaluated_left_to_right() {
     let directory = temporary_directory("runtime-builtin-argument-order");
     let executable = compile(&directory, r#"
@@ -1839,6 +1864,7 @@ fn boolean_and_relational_operators_reject_incompatible_types() {
         ("or-string", "print \"yes\" || false;", "Boolean operators require true or false values"),
         ("relational-string-number", "print \"1\" > 0;", "Comparison requires values of the same comparable type"),
         ("relational-booleans", "print true < false;", "Comparison requires values of the same comparable type"),
+        ("boolean-add", "print true + 1;", "Arithmetic operators require numeric operands"),
     ] {
         let case_directory = directory.join(label);
         fs::create_dir_all(&case_directory).unwrap();

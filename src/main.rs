@@ -3402,6 +3402,18 @@ fn c_runtime_expression_is_string(
     }
 }
 
+fn c_runtime_expression_is_plain_string(
+    expression: &parser::Expression,
+    parameters: &HashMap<String, usize>,
+    locals: &HashMap<String, String>,
+    string_parameters: &[bool],
+    functions: &HashMap<String, UserFunction>,
+) -> bool {
+    !matches!(expression, parser::Expression::Null)
+        && !c_runtime_expression_is_array(expression, locals, functions)
+        && c_runtime_expression_is_string(expression, parameters, locals, string_parameters, functions)
+}
+
 fn c_runtime_expression_is_array(
     expression: &parser::Expression,
     locals: &HashMap<String, String>,
@@ -3634,14 +3646,19 @@ fn c_runtime_expression(
                 "({{ {receiver_type} csc_index_receiver = {array_value}; double csc_index_value = {index_value}; {helper}(csc_index_receiver, csc_index_value); }})"
             ))
         }
-        parser::Expression::FileRead(path) => match &**path {
-            parser::Expression::String(value) => Ok(format!("cs_file_read_text_checked({value:?})")),
-            parser::Expression::Variable(name) if runtime_c_parameter_is_string(parameters, string_parameters, name) => {
-                Ok(format!("cs_file_read_text_checked(arg{})", parameters[name]))
+        parser::Expression::FileRead(path) => {
+            if !c_runtime_expression_is_plain_string(path, parameters, locals, string_parameters, functions) {
+                return Err("file.read path must be a string".into());
             }
-            _ => {
-                let path_value = c_runtime_expression(path, parameters, locals, string_parameters, functions)?;
-                Ok(format!("cs_file_read_checked_owned_path({path_value})"))
+            match &**path {
+                parser::Expression::String(value) => Ok(format!("cs_file_read_text_checked({value:?})")),
+                parser::Expression::Variable(name) if runtime_c_parameter_is_string(parameters, string_parameters, name) => {
+                    Ok(format!("cs_file_read_text_checked(arg{})", parameters[name]))
+                }
+                _ => {
+                    let path_value = c_runtime_expression(path, parameters, locals, string_parameters, functions)?;
+                    Ok(format!("cs_file_read_checked_owned_path({path_value})"))
+                }
             }
         },
         parser::Expression::String(value) => {
@@ -3979,6 +3996,9 @@ fn c_runtime_expression(
         }
         parser::Expression::Call { name, arguments } if name == "env.set" => {
             if arguments.len() != 2 { return Err("env.set expects exactly two string arguments".into()); }
+            if arguments.iter().any(|argument| !c_runtime_expression_is_plain_string(argument, parameters, locals, string_parameters, functions)) {
+                return Err("env.set expects exactly two string arguments".into());
+            }
             let mut declarations = Vec::new();
             let mut values = Vec::new();
             for (index, argument) in arguments.iter().enumerate() {
@@ -4001,6 +4021,9 @@ fn c_runtime_expression(
         }
         parser::Expression::Call { name, arguments } if name == "env.remove" => {
             if arguments.len() != 1 { return Err("env.remove expects exactly one string argument".into()); }
+            if !c_runtime_expression_is_plain_string(&arguments[0], parameters, locals, string_parameters, functions) {
+                return Err("env.remove expects exactly one string argument".into());
+            }
             let value = c_runtime_expression(&arguments[0], parameters, locals, string_parameters, functions)?;
             if !matches!(arguments[0], parser::Expression::String(_)) && c_runtime_expression_is_owned_string(&arguments[0], parameters, locals, string_parameters, functions) {
                 Ok(format!("cs_native_env_remove_owned({value})"))
@@ -4012,6 +4035,9 @@ fn c_runtime_expression(
             if arguments.len() != 1 { return Err(format!("{name} expects exactly one string argument")); }
             let operation = match name.as_str() { "file.watch" => 3, "bluetooth.pair" => 8, "signal.wait" => 7, _ => unreachable!() };
             let argument = &arguments[0];
+            if !c_runtime_expression_is_plain_string(argument, parameters, locals, string_parameters, functions) {
+                return Err(format!("{name} expects exactly one string argument"));
+            }
             let value = c_runtime_expression(argument, parameters, locals, string_parameters, functions)?;
             if !matches!(argument, parser::Expression::String(_)) && c_runtime_expression_is_owned_string(argument, parameters, locals, string_parameters, functions) {
                 Ok(format!("cs_native_call_owned1({operation}, {value})"))
@@ -4113,6 +4139,9 @@ fn c_runtime_expression(
         }
         parser::Expression::Call { name, arguments } if name == "file.list" => {
             if arguments.len() != 1 { return Err("file.list expects exactly one path".into()); }
+            if !c_runtime_expression_is_plain_string(&arguments[0], parameters, locals, string_parameters, functions) {
+                return Err("file.list path must be a string".into());
+            }
             match &arguments[0] {
                 parser::Expression::String(value) => Ok(format!("cs_native_call(17, {value:?}, \"\", \"\")")),
                 parser::Expression::Variable(variable) if runtime_c_parameter_is_string(parameters, string_parameters, variable) =>
@@ -4271,6 +4300,9 @@ fn c_runtime_expression(
         }
         parser::Expression::Call { name, arguments } if name == "file.isdir" => {
             if arguments.len() != 1 { return Err("file.isDir expects exactly one path".into()); }
+            if !c_runtime_expression_is_plain_string(&arguments[0], parameters, locals, string_parameters, functions) {
+                return Err("file.isDir path must be a string".into());
+            }
             match &arguments[0] {
                 parser::Expression::String(value) => Ok(format!("cs_file_is_dir({value:?})")),
                 parser::Expression::Variable(variable) if runtime_c_parameter_is_string(parameters, string_parameters, variable) => {

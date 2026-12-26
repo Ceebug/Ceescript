@@ -1570,7 +1570,9 @@ char *cs_array_build_owned(char **items, size_t count) {
 }
 
 static size_t cs_array_count(const char *encoded) {
-    if (encoded == NULL || *encoded == '\0') return 0;
+    if (encoded == NULL) return 0;
+    if ((unsigned char)*encoded == 0x1c) encoded++;
+    if (*encoded == '\0') return 0;
     size_t count = 1;
     for (const char *cursor = encoded; *cursor != '\0'; cursor++) {
         if (*cursor == '\x1d' && cursor[1] != '\0') { cursor++; continue; }

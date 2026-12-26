@@ -4520,11 +4520,15 @@ fn c_runtime_numeric_expression(
         parser::Expression::Binary { left, op, right } if matches!(op, parser::BinaryOp::Add | parser::BinaryOp::Subtract | parser::BinaryOp::Multiply | parser::BinaryOp::Divide | parser::BinaryOp::Remainder) => {
             let left = c_runtime_numeric_expression(left, parameters, locals, string_parameters, functions)?;
             let right = c_runtime_numeric_expression(right, parameters, locals, string_parameters, functions)?;
-            if *op == parser::BinaryOp::Remainder { Ok(format!("fmod({left}, {right})")) }
-            else {
+            let expression = if *op == parser::BinaryOp::Remainder {
+                "fmod(csc_numeric_left, csc_numeric_right)".to_owned()
+            } else {
                 let operator = match op { parser::BinaryOp::Add => "+", parser::BinaryOp::Subtract => "-", parser::BinaryOp::Multiply => "*", parser::BinaryOp::Divide => "/", _ => unreachable!() };
-                Ok(format!("({left} {operator} {right})"))
-            }
+                format!("(csc_numeric_left {operator} csc_numeric_right)")
+            };
+            Ok(format!(
+                "({{ double csc_numeric_left = {left}; double csc_numeric_right = {right}; {expression}; }})"
+            ))
         }
         _ => c_runtime_expression(expression, parameters, locals, string_parameters, functions),
     }

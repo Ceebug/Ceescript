@@ -5340,14 +5340,14 @@ fn first_unsupported_runtime_statement_shape(
 fn runtime_program_with_entry(program: &parser::Program) -> Result<parser::Program, String> {
     const ENTRY_NAME: &str = "__csc_internal_program_entry";
     if program.statements.iter().any(|statement| matches!(
-        statement,
+        parser::unwrap_statement(statement),
         parser::Statement::Function { name, .. } if name == ENTRY_NAME
     )) {
         return Err(format!("Function name '{ENTRY_NAME}' is reserved for the native program entry"));
     }
     let body = program.statements.iter()
         .filter(|statement| !matches!(
-            statement,
+            parser::unwrap_statement(statement),
             parser::Statement::Function { .. } | parser::Statement::FunctionAlias { .. }
         ))
         .cloned()

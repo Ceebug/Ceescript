@@ -853,7 +853,7 @@ int32_t cs_process_kill(intptr_t handle) {
 #endif
 
 static int cs_process_handle_from_number(double value, intptr_t *handle) {
-    if (handle == NULL || !isfinite(value) || trunc(value) != value || value <= 0.0 || value > (double)INTPTR_MAX) return -1;
+    if (handle == NULL || !isfinite(value) || trunc(value) != value || value <= 0.0 || (long double)value > (long double)INTPTR_MAX) return -1;
     *handle = (intptr_t)value;
     return 0;
 }

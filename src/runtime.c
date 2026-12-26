@@ -2040,21 +2040,21 @@ char *cs_array_remove_owned_ref(char **encoded, int32_t from_start) {
 }
 
 double cs_global_array_insert_owned_ref(const char *name, char **items, size_t count, int32_t prepend) {
-    char *encoded = cs_global_get_string_owned(name);
+    char *encoded = cs_global_get_array_owned(name);
     if (encoded == NULL) return NAN;
     double length = cs_array_insert_owned_ref(&encoded, items, count, prepend);
     if (!isfinite(length)) { free(encoded); return NAN; }
-    cs_global_set_string(name, encoded);
+    cs_global_set_array(name, encoded);
     free(encoded);
     return length;
 }
 
 char *cs_global_array_remove_owned_ref(const char *name, int32_t from_start) {
-    char *encoded = cs_global_get_string_owned(name);
+    char *encoded = cs_global_get_array_owned(name);
     if (encoded == NULL) return NULL;
     char *removed = cs_array_remove_owned_ref(&encoded, from_start);
     if (removed == NULL) { free(encoded); return NULL; }
-    cs_global_set_string(name, encoded);
+    cs_global_set_array(name, encoded);
     free(encoded);
     return removed;
 }
@@ -2063,7 +2063,7 @@ char *cs_array_splice(const char *encoded, double start_value, double delete_val
                       const char *const *inserted, size_t insert_count, char **updated);
 
 char *cs_global_array_splice_owned_ref(const char *name, double start, double remove_count, char **items, size_t count) {
-    char *encoded = cs_global_get_string_owned(name);
+    char *encoded = cs_global_get_array_owned(name);
     if (encoded == NULL) {
         if (items != NULL) for (size_t index = 0; index < count; index++) free(items[index]);
         return NULL;
@@ -2077,7 +2077,7 @@ char *cs_global_array_splice_owned_ref(const char *name, double start, double re
         free(updated);
         return NULL;
     }
-    cs_global_set_string(name, updated);
+    cs_global_set_array(name, updated);
     free(updated);
     return removed;
 }

@@ -2842,11 +2842,16 @@ fn infer_runtime_function_kinds(functions: &mut HashMap<String, UserFunction>, s
     // first pass cannot classify those calls before function inference completes.
     let refined_global_types = collect_runtime_global_types(statements, functions);
     let refined_global_arrays = collect_runtime_global_arrays(statements, functions);
+    let refined_global_array_depths = collect_runtime_global_array_depths(statements, functions);
     for function in functions.values_mut() {
         function.runtime_global_types = refined_global_types.clone();
         function.runtime_global_arrays = refined_global_arrays.clone();
+        function.runtime_global_array_depths = refined_global_array_depths.clone();
     }
-    if refined_global_types != global_types || refined_global_arrays != global_arrays {
+    if refined_global_types != global_types
+        || refined_global_arrays != global_arrays
+        || refined_global_array_depths != global_array_depths
+    {
         infer_runtime_function_kinds(functions, statements);
     }
 }

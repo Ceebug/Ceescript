@@ -1478,6 +1478,27 @@ stderr.write("diagnostic");
 }
 
 #[test]
+fn stream_write_functions_accept_runtime_strings_and_preserve_style_tags() {
+    let directory = temporary_directory("stream-write-runtime-string");
+    let executable = compile(
+        &directory,
+        r#"
+fn emit message {
+    stdout.write(message);
+    exit;
+}
+emit("<bold>ready</bold>");
+stderr.write("<italic>warning</italic>");
+"#,
+    );
+    let result = Command::new(&executable).output().unwrap();
+    assert!(result.status.success());
+    assert_eq!(String::from_utf8(result.stdout).unwrap(), "\x1b[1mready\x1b[22m");
+    assert_eq!(String::from_utf8(result.stderr).unwrap(), "\x1b[3mwarning\x1b[23m");
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
 fn tcp_connect_send_receive_and_close_work() {
     let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
     let port = listener.local_addr().unwrap().port();

@@ -4384,13 +4384,6 @@ fn c_runtime_expression(
                     ))
                 }
             } else {
-                let args = arguments.iter()
-                    .map(|argument| match argument {
-                        parser::Expression::String(value) => Ok(format!("{value:?}")),
-                        _ => c_runtime_expression(argument, parameters, locals, string_parameters, functions),
-                    })
-                    .collect::<Result<Vec<_>, _>>()?
-                    .join(", ");
                 let builtin = match name.as_str() {
                     "abs" => "fabs", "round" => "round", "floor" => "floor", "ceil" => "ceil",
                     "sin" => "sin", "cos" => "cos", "tan" => "tan", "asin" => "asin",
@@ -4400,6 +4393,24 @@ fn c_runtime_expression(
                     "time.sleep" => "cs_sleep_milliseconds",
                     _ => return Err(format!("Unsupported runtime-native call '{name}'")),
                 };
+                if matches!(name.as_str(), "abs" | "round" | "floor" | "ceil" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "sqrt" | "pow" | "time.sleep") {
+                    let mut declarations = Vec::new();
+                    let mut arguments_in_order = Vec::new();
+                    for (index, argument) in arguments.iter().enumerate() {
+                        let value = c_runtime_numeric_expression(argument, parameters, locals, string_parameters, functions)?;
+                        let temporary = format!("csc_builtin_arg_{index}");
+                        declarations.push(format!("double {temporary} = {value};"));
+                        arguments_in_order.push(temporary);
+                    }
+                    return Ok(format!("({{ {} {builtin}({}); }})", declarations.join(" "), arguments_in_order.join(", ")));
+                }
+                let args = arguments.iter()
+                    .map(|argument| match argument {
+                        parser::Expression::String(value) => Ok(format!("{value:?}")),
+                        _ => c_runtime_expression(argument, parameters, locals, string_parameters, functions),
+                    })
+                    .collect::<Result<Vec<_>, _>>()?
+                    .join(", ");
                 Ok(format!("{builtin}({args})"))
             }
         }

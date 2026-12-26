@@ -8602,7 +8602,7 @@ fn c_runtime_expression_is_string(
             } else {
                 matches!(name.as_str(),
                     "input" | "args.get" | "env.get" | "env.set" | "env.remove" | "stdin.read" | "rpls" | "replacescreen" | "rplacescreen" | "numbertostring" | "numbertohexstring" | "file.list" | "getkey" | "file.watch" | "serial.read" | "serial.write" | "bluetooth.scan" | "bluetooth.pair" | "signal.wait" | "net.receive" | "net.udp.receive"
-                    | "random.secure" | "system.info" | "terminal.info" | "cursor.hide"
+                    | "random.secure" | "system.info" | "terminal.info" | "getconsolesize" | "cursor.hide"
                     | "cursor.show" | "cls" | "clear" | "warn" | "info" | "listinput")
                     || functions.get(name).is_some_and(|function| function.runtime_kind == Some(FunctionReturnKind::String))
             }

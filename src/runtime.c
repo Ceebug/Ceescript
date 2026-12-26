@@ -898,8 +898,11 @@ const char *cs_argument_at(int argc, char **argv, int32_t index) {
 }
 
 const char *cs_argument_at_dynamic(int argc, char **argv, double index) {
-    if (!isfinite(index) || trunc(index) != index || index < 0.0 || index >= (double)INT32_MAX) return NULL;
-    return cs_argument_at(argc, argv, (int32_t)index);
+    if (!isfinite(index) || trunc(index) != index || index < 0.0 || index >= (double)INT32_MAX)
+        cs_runtime_fail("args.get index is outside the available argument range");
+    const char *value = cs_argument_at(argc, argv, (int32_t)index);
+    if (value == NULL) cs_runtime_fail("args.get argument is missing");
+    return value;
 }
 
 static char *cs_duplicate_text(const char *text) {
@@ -2211,11 +2214,22 @@ char *cs_file_read_text(const char *path) {
     return contents;
 }
 
-char *cs_file_read_owned_path(char *path) {
-    if (path == NULL) return NULL;
+char *cs_file_read_text_checked(const char *path) {
+    char *contents = cs_file_read_text(path);
+    if (contents == NULL) cs_runtime_fail("file.read failed");
+    return contents;
+}
+
+char *cs_file_read_checked_owned_path(char *path) {
+    if (path == NULL) cs_runtime_fail("file.read path is null");
     char *contents = cs_file_read_text(path);
     free(path);
+    if (contents == NULL) cs_runtime_fail("file.read failed");
     return contents;
+}
+
+char *cs_file_read_owned_path(char *path) {
+    return cs_file_read_checked_owned_path(path);
 }
 
 char *cs_number_to_string(double value) {

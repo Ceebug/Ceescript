@@ -997,6 +997,28 @@ print returnOne() + args.get(0);
 }
 
 #[test]
+fn local_constant_reassignment_uses_located_runtime_diagnostics() {
+    let directory = temporary_directory("local-constant-reassignment");
+    let executable = compile(
+        &directory,
+        r#"
+fn mutate {
+    value == 1;
+    value = 2;
+    exit;
+}
+mutate();
+"#,
+    );
+    let result = Command::new(&executable).output().unwrap();
+    assert_eq!(result.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&result.stderr);
+    assert!(stderr.contains("at line 4, column 5"), "{stderr}");
+    assert!(stderr.contains("Cannot reassign constant 'value'"), "{stderr}");
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
 fn nested_array_elements_can_be_mutated_in_place() {
     let directory = temporary_directory("runtime-nested-array-mutation");
     let executable = compile(&directory, r#"

@@ -9768,7 +9768,10 @@ fn c_runtime_expression(
                 };
                 return Ok(format!("({comparison} {operator})"));
             }
-            if *op == parser::BinaryOp::Add && (left_is_string || right_is_string) {
+            let numeric_addition = *op == parser::BinaryOp::Add
+                && c_runtime_expression_is_numeric(left, parameters, locals, string_parameters, functions)
+                && c_runtime_expression_is_numeric(right, parameters, locals, string_parameters, functions);
+            if *op == parser::BinaryOp::Add && (left_is_string || right_is_string) && !numeric_addition {
                 let (left_value, left_owned) = c_runtime_string_coercion(left, parameters, locals, string_parameters, functions)?;
                 let (right_value, right_owned) = c_runtime_string_coercion(right, parameters, locals, string_parameters, functions)?;
                 let helper = match (left_owned, right_owned) {
@@ -9779,8 +9782,8 @@ fn c_runtime_expression(
                 };
                 return Ok(format!("{helper}({left_value}, {right_value})"));
             }
-            let left = c_runtime_expression(left, parameters, locals, string_parameters, functions)?;
-            let right = c_runtime_expression(right, parameters, locals, string_parameters, functions)?;
+            let left = c_runtime_numeric_expression(left, parameters, locals, string_parameters, functions)?;
+            let right = c_runtime_numeric_expression(right, parameters, locals, string_parameters, functions)?;
             let operator = match op {
                 parser::BinaryOp::Add => "+",
                 parser::BinaryOp::Subtract => "-",
@@ -10209,6 +10212,31 @@ fn c_runtime_local_name(locals: &HashMap<String, String>, name: &str) -> Option<
     locals.get(name).map(|local| local.strip_prefix("@string:").or_else(|| strip_runtime_array_marker(local)).or_else(|| local.strip_prefix("@boolean:")).unwrap_or(local).to_owned())
 }
 
+fn c_runtime_numeric_expression(
+    expression: &parser::Expression,
+    parameters: &HashMap<String, usize>,
+    locals: &HashMap<String, String>,
+    string_parameters: &[bool],
+    functions: &HashMap<String, UserFunction>,
+) -> Result<String, String> {
+    match expression {
+        parser::Expression::Index(receiver, _) if c_runtime_expression_is_array(receiver, locals, functions) => {
+            let value = c_runtime_expression(expression, parameters, locals, string_parameters, functions)?;
+            Ok(format!("cs_string_to_number_owned({value})"))
+        }
+        parser::Expression::UnaryMinus(value) => Ok(format!("(-({}))", c_runtime_numeric_expression(value, parameters, locals, string_parameters, functions)?)),
+        parser::Expression::Binary { left, op, right } if matches!(op, parser::BinaryOp::Add | parser::BinaryOp::Subtract | parser::BinaryOp::Multiply | parser::BinaryOp::Divide | parser::BinaryOp::Remainder) => {
+            let left = c_runtime_numeric_expression(left, parameters, locals, string_parameters, functions)?;
+            let right = c_runtime_numeric_expression(right, parameters, locals, string_parameters, functions)?;
+            if *op == parser::BinaryOp::Remainder { Ok(format!("fmod({left}, {right})")) }
+            else {
+                let operator = match op { parser::BinaryOp::Add => "+", parser::BinaryOp::Subtract => "-", parser::BinaryOp::Multiply => "*", parser::BinaryOp::Divide => "/", _ => unreachable!() };
+                Ok(format!("({left} {operator} {right})"))
+            }
+        }
+        _ => c_runtime_expression(expression, parameters, locals, string_parameters, functions),
+    }
+}
 fn c_runtime_statements(
     statements: &[parser::Statement],
     parameters: &HashMap<String, usize>,

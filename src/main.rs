@@ -9888,8 +9888,8 @@ fn c_runtime_expression(
         parser::Expression::Call { name, arguments } if name == "process.wait" || name == "process.kill" => {
             if arguments.len() != 1 { return Err(format!("{name} expects exactly one process handle")); }
             let handle = c_runtime_expression(&arguments[0], parameters, locals, string_parameters, functions)?;
-            let helper = if name == "process.wait" { "cs_process_wait" } else { "cs_process_kill" };
-            Ok(format!("((double){helper}((intptr_t)({handle})))"))
+            let helper = if name == "process.wait" { "cs_process_wait_dynamic" } else { "cs_process_kill_dynamic" };
+            Ok(format!("((double){helper}({handle}))"))
         }
         parser::Expression::Call { name, arguments } if matches!(name.as_str(), "rpls" | "replacescreen" | "rplacescreen") => {
             if arguments.len() != 1 { return Err(format!("{name} expects exactly one string argument")); }

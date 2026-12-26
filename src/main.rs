@@ -2819,7 +2819,7 @@ fn infer_runtime_function_kinds(functions: &mut HashMap<String, UserFunction>, s
     }
     fn has_numeric_operation_return(statements: &[parser::Statement]) -> bool {
         statements.iter().any(|statement| match statement {
-            parser::Statement::Return(parser::Expression::Binary { op, .. }) => matches!(op, parser::BinaryOp::Add | parser::BinaryOp::Subtract | parser::BinaryOp::Multiply | parser::BinaryOp::Divide | parser::BinaryOp::Remainder),
+            parser::Statement::Return(parser::Expression::Binary { op, .. }) => matches!(op, parser::BinaryOp::Subtract | parser::BinaryOp::Multiply | parser::BinaryOp::Divide | parser::BinaryOp::Remainder),
             parser::Statement::If { then_branch, else_branch, .. } => has_numeric_operation_return(then_branch) || has_numeric_operation_return(else_branch),
             parser::Statement::While { body, .. } => has_numeric_operation_return(body),
             _ => false,
@@ -2958,7 +2958,7 @@ fn infer_runtime_function_kinds(functions: &mut HashMap<String, UserFunction>, s
             }
             add_runtime_global_locals(&mut locals, &function.runtime_global_types, &function.runtime_global_arrays, &function.parameters);
             let kind = infer_function_return_kind(&function.body, &function.parameters, &locals, &function.runtime_string_parameters, &snapshot)
-                .or_else(|| (contains_recursive_call(name, &function.body) && has_numeric_base_return(&function.body) && has_numeric_operation_return(&function.body)).then_some(FunctionReturnKind::Number))
+                .or_else(|| (has_numeric_base_return(&function.body) && has_numeric_operation_return(&function.body)).then_some(FunctionReturnKind::Number))
                 .or_else(|| (!has_return(&function.body) && has_function_exit(&function.body)).then_some(FunctionReturnKind::Number));
             if let Some(kind) = kind {
                 inferred.insert(name.clone(), kind);
@@ -3007,7 +3007,7 @@ fn infer_runtime_function_kinds(functions: &mut HashMap<String, UserFunction>, s
             }
             add_runtime_global_locals(&mut locals, &function.runtime_global_types, &function.runtime_global_arrays, &function.parameters);
             let kind = infer_function_return_kind(&function.body, &function.parameters, &locals, &function.runtime_string_parameters, &snapshot)
-                .or_else(|| (contains_recursive_call(name, &function.body) && has_numeric_base_return(&function.body) && has_numeric_operation_return(&function.body)).then_some(FunctionReturnKind::Number))
+                .or_else(|| (has_numeric_base_return(&function.body) && has_numeric_operation_return(&function.body)).then_some(FunctionReturnKind::Number))
                 .or_else(|| (!has_return(&function.body) && has_function_exit(&function.body)).then_some(FunctionReturnKind::Number));
             if let Some(kind) = kind {
                 refined_inferred.insert(name.clone(), kind);

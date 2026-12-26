@@ -4696,7 +4696,7 @@ fn c_runtime_statements(
     let mut output = String::new();
     for statement in statements {
         if let parser::Statement::Located { line, column, statement: inner } = statement {
-            output.push_str(&format!("{pad}cs_runtime_set_location({line}, {column});\\n"));
+            output.push_str(&format!("{pad}cs_runtime_set_location({line}, {column});\n"));
             output.push_str(&c_runtime_statements(
                 std::slice::from_ref(inner.as_ref()),
                 parameters,

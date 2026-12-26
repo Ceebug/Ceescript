@@ -3995,15 +3995,25 @@ fn c_runtime_expression(
         }
         parser::Expression::Call { name, arguments } if name == "env.set" => {
             if arguments.len() != 2 { return Err("env.set expects exactly two string arguments".into()); }
-            let values = arguments.iter().map(|argument| {
+            let mut declarations = Vec::new();
+            let mut values = Vec::new();
+            for (index, argument) in arguments.iter().enumerate() {
                 let value = c_runtime_expression(argument, parameters, locals, string_parameters, functions)?;
-                if !matches!(argument, parser::Expression::String(_)) && c_runtime_expression_is_owned_string(argument, parameters, locals, string_parameters, functions) {
-                    Ok(value)
-                } else {
-                    Ok(format!("cs_duplicate_text({value})"))
-                }
-            }).collect::<Result<Vec<_>, String>>()?;
-            Ok(format!("cs_native_env_set_owned({}, {})", values[0], values[1]))
+                let owned = !matches!(argument, parser::Expression::String(_))
+                    && c_runtime_expression_is_owned_string(argument, parameters, locals, string_parameters, functions);
+                let temporary = format!("csc_env_arg_{index}");
+                declarations.push(format!(
+                    "char *{temporary} = {};",
+                    if owned { value } else { format!("cs_duplicate_text({value})") }
+                ));
+                values.push(temporary);
+            }
+            Ok(format!(
+                "({{ {} cs_native_env_set_owned({}, {}); }})",
+                declarations.join(" "),
+                values[0],
+                values[1]
+            ))
         }
         parser::Expression::Call { name, arguments } if name == "env.remove" => {
             if arguments.len() != 1 { return Err("env.remove expects exactly one string argument".into()); }

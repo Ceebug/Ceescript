@@ -2770,6 +2770,8 @@ fn runtime_function_body_supported(
             parser::Expression::Call { name, arguments } if matches!(name.as_str(), "stdin.read" | "system.info" | "terminal.info" | "cursor.hide" | "cursor.show" | "cls" | "clear") =>
                 arguments.is_empty(),
 
+            parser::Expression::Call { name, arguments } if name == "error" =>
+                arguments.len() == 1 && printable_string_expression(&arguments[0], parameters, locals, string_parameters, known),
             parser::Expression::Call { name, arguments } if name == "args.get" =>
                 arguments.len() == 1 && numeric_expression_supported(&arguments[0], parameters, locals, string_parameters, known),
             parser::Expression::Call { name, arguments } if name == "net.receive" || name == "net.udp.receive" =>
@@ -9229,6 +9231,24 @@ fn c_runtime_expression(
                 }
                 expression => Ok(format!("{owned_function}({})", c_runtime_expression(expression, parameters, locals, string_parameters, functions)?)),
             }
+        }
+        parser::Expression::Call { name, arguments } if name == "error" => {
+            if arguments.len() != 1 { return Err("error expects exactly one message".into()); }
+            let argument = &arguments[0];
+            let message = match argument {
+                parser::Expression::String(value) => format!("cs_duplicate_text({value:?})"),
+                parser::Expression::Variable(variable) if runtime_c_parameter_is_string(parameters, string_parameters, variable) =>
+                    format!("cs_duplicate_text(arg{})", parameters[variable]),
+                expression => {
+                    let value = c_runtime_expression(expression, parameters, locals, string_parameters, functions)?;
+                    if c_runtime_expression_is_owned_string(expression, parameters, locals, string_parameters, functions) {
+                        value
+                    } else {
+                        format!("cs_duplicate_text({value})")
+                    }
+                }
+            };
+            Ok(format!("cs_native_error_owned({message})"))
         }
         parser::Expression::Call { name, arguments } if name == "warn" || name == "info" => {
             if arguments.len() != 1 { return Err(format!("{name} expects exactly one string argument")); }

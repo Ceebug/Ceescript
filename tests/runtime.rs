@@ -1460,6 +1460,24 @@ fn standard_input_and_output_stream_functions_work() {
 }
 
 #[test]
+fn stdout_and_stderr_write_emit_text_without_adding_newlines() {
+    let directory = temporary_directory("stream-write");
+    let executable = compile(
+        &directory,
+        r#"
+stdout.write("first");
+stdout.write(" second");
+stderr.write("diagnostic");
+"#,
+    );
+    let result = Command::new(&executable).output().unwrap();
+    assert!(result.status.success());
+    assert_eq!(stdout_text(&result), "first second");
+    assert_eq!(String::from_utf8(result.stderr).unwrap(), "diagnostic");
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
 fn tcp_connect_send_receive_and_close_work() {
     let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
     let port = listener.local_addr().unwrap().port();

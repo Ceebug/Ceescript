@@ -841,6 +841,27 @@ fn user_functions_can_call_themselves_recursively() {
 }
 
 #[test]
+fn mutually_recursive_functions_execute_with_runtime_arguments() {
+    let directory = temporary_directory("runtime-mutual-recursion");
+    let executable = compile(&directory, r#"
+fn isEven n {
+    if n <= 0 { return true; } else { return isOdd(n - 1); }
+    exit;
+}
+fn isOdd n {
+    if n <= 0 { return false; } else { return isEven(n - 1); }
+    exit;
+}
+print isEven(10);
+print isOdd(10);
+print isEven(7);
+"#);
+    let result = Command::new(&executable).output().unwrap();
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    assert_eq!(stdout_text(&result), "true\nfalse\nfalse\n");
+    fs::remove_dir_all(directory).unwrap();
+}
+#[test]
 fn functions_receive_null_for_missing_parameters_and_can_check_them() {
     let directory = temporary_directory("runtime-function-missing-parameter");
     let executable = compile(

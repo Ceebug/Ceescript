@@ -1137,6 +1137,20 @@ static void cs_list_input_free_choices(char **choices, size_t count) {
 }
 
 char *cs_list_input(const char *packed_choices);
+char *cs_array_build(const char *const *items, size_t count);
+
+char *cs_list_input_values_owned(size_t count, const char *const *values, const uint8_t *owned) {
+    char *packed = cs_array_build(values, count);
+    if (owned != NULL) {
+        for (size_t index = 0; index < count; index++) {
+            if (owned[index] != 0) free((void *)values[index]);
+        }
+    }
+    if (packed == NULL) return NULL;
+    char *result = cs_list_input(packed);
+    free(packed);
+    return result;
+}
 
 char *cs_list_input_owned(char *packed_choices) {
     char *result = cs_list_input(packed_choices);

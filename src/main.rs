@@ -10454,7 +10454,7 @@ fn generate_runtime_function_source(program: &parser::Program) -> Result<String,
             .map(|(index, parameter)| (parameter.clone(), index))
             .collect::<HashMap<_, _>>();
         let mut local_names = collect_runtime_private_names(&function.body).into_iter().collect::<Vec<_>>();
-    local_names.extend(recursive_numeric_assignments(name, &function.body));
+
         if name == "__csc_internal_program_entry" {
             local_names.retain(|local| !function.runtime_global_types.contains_key(local));
         }

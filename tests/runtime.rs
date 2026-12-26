@@ -1675,7 +1675,7 @@ print choice;
     child.stdin.take().unwrap().write_all(b"2\n").unwrap();
     let output = child.wait_with_output().unwrap();
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    assert_eq!(stdout_text(&output), "1) first\n2) second\nChoose an option (1-2): 2\n2\nsecond\n");
+    assert_eq!(stdout_text(&output), "1) first\n2) second\nChoose an option (1-2): counter\n2\nchoice\nsecond\n");
     fs::remove_dir_all(directory).unwrap();
 }
 

@@ -2262,7 +2262,7 @@ int32_t cs_sleep_milliseconds(double milliseconds) {
 char *cs_native_call(uint32_t operation, const char *argument1, const char *argument2, const char *argument3) {
     if (operation == 19) {
         const char *value = argument1 == NULL ? NULL : getenv(argument1);
-        return cs_duplicate_text(value == NULL ? "" : value);
+        return value == NULL ? NULL : cs_duplicate_text(value);
     }
     if (operation == 9) {
         return cs_list_input(argument1);

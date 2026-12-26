@@ -101,7 +101,7 @@ static void cs_reset_terminal(void) {
     }
 }
 
-static static int cs_runtime_error_line = 0;
+static int cs_runtime_error_line = 0;
 static int cs_runtime_error_column = 0;
 
 void cs_runtime_set_location(int line, int column) {

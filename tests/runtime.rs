@@ -903,7 +903,7 @@ fn recursive_and_nested_array_runtime_fixtures_execute_correctly() {
         .output()
         .unwrap();
     assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
-    assert_eq!(stdout_text(&result), "0\\n120\\ntrue\\n");
+    assert_eq!(stdout_text(&result), "0\n120\ntrue\n");
 
     let string_recursion = compile(&directory, include_str!("fixtures/runtime_string_recursion.ces"));
     let result = Command::new(&string_recursion)
@@ -911,12 +911,12 @@ fn recursive_and_nested_array_runtime_fixtures_execute_correctly() {
         .output()
         .unwrap();
     assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
-    assert_eq!(stdout_text(&result), "hahaha\\n");
+    assert_eq!(stdout_text(&result), "hahaha\n");
 
     let nested_arrays = compile(&directory, include_str!("fixtures/runtime_nested_arrays.ces"));
     let result = Command::new(&nested_arrays).output().unwrap();
     assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
-    assert_eq!(stdout_text(&result), "[1, 2]\\n2\\n");
+    assert_eq!(stdout_text(&result), "[1, 2]\n2\n");
 
     fs::remove_dir_all(directory).unwrap();
 }

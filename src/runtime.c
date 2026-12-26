@@ -852,6 +852,21 @@ int32_t cs_process_kill(intptr_t handle) {
 }
 #endif
 
+static int cs_process_handle_from_number(double value, intptr_t *handle) {
+    if (handle == NULL || !isfinite(value) || trunc(value) != value || value <= 0.0 || value > (double)INTPTR_MAX) return -1;
+    *handle = (intptr_t)value;
+    return 0;
+}
+
+int32_t cs_process_wait_dynamic(double value) {
+    intptr_t handle = 0;
+    return cs_process_handle_from_number(value, &handle) == 0 ? cs_process_wait(handle) : -1;
+}
+
+int32_t cs_process_kill_dynamic(double value) {
+    intptr_t handle = 0;
+    return cs_process_handle_from_number(value, &handle) == 0 ? cs_process_kill(handle) : -1;
+}
 intptr_t cs_tcp_connect_dynamic(const char *host, double port) {
     if (host == NULL || host[0] == '\0' || !isfinite(port) || trunc(port) != port || port < 1.0 || port > 65535.0) return (intptr_t)-1;
     return cs_tcp_connect(host, (uint32_t)port);

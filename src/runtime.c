@@ -139,6 +139,10 @@ static void cs_resource_cleanup(void) {
         if (cs_resources[index].kind == CS_RESOURCE_TCP ||
             cs_resources[index].kind == CS_RESOURCE_UDP) {
             cs_resource_close_network(cs_resources[index].handle);
+#ifdef _WIN32
+        } else if (cs_resources[index].kind == CS_RESOURCE_PROCESS) {
+            (void)CloseHandle((HANDLE)cs_resources[index].handle);
+#endif
         }
     }
     free(cs_resources);
@@ -941,12 +945,18 @@ static int cs_process_handle_from_number(double value, intptr_t *handle) {
 
 int32_t cs_process_wait_dynamic(double value) {
     intptr_t handle = 0;
-    return cs_process_handle_from_number(value, &handle) == 0 ? cs_process_wait(handle) : -1;
+    if (cs_process_handle_from_number(value, &handle) != 0 ||
+        !cs_resource_valid(handle, CS_RESOURCE_PROCESS)) return -1;
+    int32_t status = cs_process_wait(handle);
+    (void)cs_resource_release(handle, CS_RESOURCE_PROCESS);
+    return status;
 }
 
 int32_t cs_process_kill_dynamic(double value) {
     intptr_t handle = 0;
-    return cs_process_handle_from_number(value, &handle) == 0 ? cs_process_kill(handle) : -1;
+    if (cs_process_handle_from_number(value, &handle) != 0 ||
+        !cs_resource_valid(handle, CS_RESOURCE_PROCESS)) return -1;
+    return cs_process_kill(handle);
 }
 static int cs_network_handle_from_number(double value, intptr_t *handle) {
     if (handle == NULL || !isfinite(value) || trunc(value) != value || value < 0.0 ||
@@ -2861,6 +2871,12 @@ intptr_t cs_process_start_owned_path(char *path) {
     if (path == NULL) return (intptr_t)-1;
     intptr_t handle = cs_process_start(path);
     free(path);
+    if (handle < 0) return (intptr_t)-1;
+    if (cs_resource_register(handle, CS_RESOURCE_PROCESS) != 0) {
+        (void)cs_process_kill(handle);
+        (void)cs_process_wait(handle);
+        return (intptr_t)-1;
+    }
     return handle;
 }
 
@@ -2897,6 +2913,11 @@ intptr_t cs_process_start_with_args_owned(char *path, char **arguments, uint32_t
     free(path);
     for (uint32_t index = 0; index < argument_count; index++) free(arguments[index]);
     if (handle == (intptr_t)-1) cs_runtime_fail("process.start could not launch the executable");
+    if (cs_resource_register(handle, CS_RESOURCE_PROCESS) != 0) {
+        (void)cs_process_kill(handle);
+        (void)cs_process_wait(handle);
+        cs_runtime_fail("process.start could not register the process handle");
+    }
     return handle;
 }
 

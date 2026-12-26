@@ -890,6 +890,7 @@ struct UserFunction {
     body: Vec<parser::Statement>,
     runtime_kind: Option<FunctionReturnKind>,
     runtime_string_parameters: Vec<bool>,
+    runtime_boolean_parameters: Vec<bool>,
     runtime_array_parameters: Vec<bool>,
     runtime_array_parameter_depths: Vec<usize>,
     runtime_array_return: bool,
@@ -1259,6 +1260,7 @@ fn collect_functions(
                             body: body.clone(),
                             runtime_kind: None,
                             runtime_string_parameters: Vec::new(),
+                            runtime_boolean_parameters: Vec::new(),
                             runtime_array_parameters: Vec::new(),
                             runtime_array_parameter_depths: Vec::new(),
                             runtime_array_return: false,
@@ -2480,6 +2482,142 @@ fn infer_function_array_return_depth(
     } else {
         returns.into_iter().min().unwrap_or(0)
     }
+}
+
+fn infer_callsite_boolean_parameters(
+    statements: &[parser::Statement],
+    functions: &HashMap<String, UserFunction>,
+    known: &HashMap<String, FunctionReturnKind>,
+) -> HashMap<String, Vec<bool>> {
+    fn is_boolean(
+        expression: &parser::Expression,
+        variables: &HashSet<String>,
+        known: &HashMap<String, FunctionReturnKind>,
+    ) -> bool {
+        match expression {
+            parser::Expression::Boolean(_) => true,
+            parser::Expression::Variable(name) => variables.contains(name) || known.get(name) == Some(&FunctionReturnKind::Boolean),
+            parser::Expression::Binary { op, .. } => matches!(op,
+                parser::BinaryOp::Equal | parser::BinaryOp::NotEqual | parser::BinaryOp::Greater
+                | parser::BinaryOp::Less | parser::BinaryOp::GreaterEqual | parser::BinaryOp::LessEqual
+                | parser::BinaryOp::And | parser::BinaryOp::Or),
+            parser::Expression::MethodCall { name, .. } => matches!(name.as_str(), "contains" | "includes"),
+            parser::Expression::Call { name, arguments } => {
+                if let Some(method) = runtime_dotted_method_expression(name, arguments) {
+                    is_boolean(&method, variables, known)
+                } else {
+                    name == "file.isdir" || known.get(name) == Some(&FunctionReturnKind::Boolean)
+                }
+            }
+            _ => false,
+        }
+    }
+    fn collect_expression(
+        expression: &parser::Expression,
+        variables: &HashSet<String>,
+        functions: &HashMap<String, UserFunction>,
+        known: &HashMap<String, FunctionReturnKind>,
+        observations: &mut HashMap<String, Vec<Vec<bool>>>,
+    ) {
+        match expression {
+            parser::Expression::Call { name, arguments } => {
+                if let Some(function) = functions.get(name) {
+                    let values = arguments.iter().map(|argument| is_boolean(argument, variables, known)).collect::<Vec<_>>();
+                    let mut aliases = vec![name.clone()];
+                    let mut target = function.runtime_alias_target.clone();
+                    while let Some(alias_target) = target {
+                        if aliases.contains(&alias_target) { break; }
+                        aliases.push(alias_target.clone());
+                        target = functions.get(&alias_target).and_then(|function| function.runtime_alias_target.clone());
+                    }
+                    for function_name in aliases {
+                        observations.entry(function_name).or_default().push(values.clone());
+                    }
+                }
+                for argument in arguments { collect_expression(argument, variables, functions, known, observations); }
+            }
+            parser::Expression::MethodCall { receiver, arguments, .. } => {
+                collect_expression(receiver, variables, functions, known, observations);
+                for argument in arguments { collect_expression(argument, variables, functions, known, observations); }
+            }
+            parser::Expression::Array(items) => {
+                for item in items { collect_expression(item, variables, functions, known, observations); }
+            }
+            parser::Expression::Index(receiver, index) | parser::Expression::Binary { left: receiver, right: index, .. } => {
+                collect_expression(receiver, variables, functions, known, observations);
+                collect_expression(index, variables, functions, known, observations);
+            }
+            parser::Expression::FileRead(path) | parser::Expression::UnaryMinus(path) =>
+                collect_expression(path, variables, functions, known, observations),
+            parser::Expression::Property { receiver, .. } =>
+                collect_expression(receiver, variables, functions, known, observations),
+            _ => {}
+        }
+    }
+    fn collect_statements(
+        statements: &[parser::Statement],
+        variables: &mut HashSet<String>,
+        functions: &HashMap<String, UserFunction>,
+        known: &HashMap<String, FunctionReturnKind>,
+        observations: &mut HashMap<String, Vec<Vec<bool>>>,
+    ) {
+        for statement in statements {
+            match statement {
+                parser::Statement::Print(value) | parser::Statement::Expression(value)
+                | parser::Statement::Exit(value) | parser::Statement::ExitApp(value)
+                | parser::Statement::Return(value) | parser::Statement::FileCreate(value)
+                | parser::Statement::FileDelete(value) => collect_expression(value, variables, functions, known, observations),
+                parser::Statement::FileWrite { path, contents, .. } => {
+                    collect_expression(path, variables, functions, known, observations);
+                    collect_expression(contents, variables, functions, known, observations);
+                }
+                parser::Statement::FileRename { source, destination } => {
+                    collect_expression(source, variables, functions, known, observations);
+                    collect_expression(destination, variables, functions, known, observations);
+                }
+                parser::Statement::Assign { name, value, .. } | parser::Statement::PrivateAssign { name, value } => {
+                    collect_expression(value, variables, functions, known, observations);
+                    if is_boolean(value, variables, known) { variables.insert(name.clone()); } else { variables.remove(name); }
+                }
+                parser::Statement::CompoundAssign { value, .. } => collect_expression(value, variables, functions, known, observations),
+                parser::Statement::If { condition, then_branch, else_branch } => {
+                    collect_expression(condition, variables, functions, known, observations);
+                    let mut then_variables = variables.clone();
+                    let mut else_variables = variables.clone();
+                    collect_statements(then_branch, &mut then_variables, functions, known, observations);
+                    collect_statements(else_branch, &mut else_variables, functions, known, observations);
+                    *variables = then_variables.intersection(&else_variables).cloned().collect();
+                }
+                parser::Statement::While { condition, body } => {
+                    collect_expression(condition, variables, functions, known, observations);
+                    let mut body_variables = variables.clone();
+                    collect_statements(body, &mut body_variables, functions, known, observations);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    let mut variables = HashSet::new();
+    let mut observations = HashMap::new();
+    collect_statements(statements, &mut variables, functions, known, &mut observations);
+    for function in functions.values() {
+        let mut function_variables = variables.clone();
+        for (index, parameter) in function.parameters.iter().enumerate() {
+            if function.runtime_boolean_parameters.get(index).copied().unwrap_or(false) {
+                function_variables.insert(parameter.clone());
+            }
+        }
+        collect_statements(&function.body, &mut function_variables, functions, known, &mut observations);
+    }
+    observations.into_iter().map(|(name, calls)| {
+        let count = functions.get(&name).map_or(0, |function| function.parameters.len());
+        let mut result = vec![false; count];
+        for index in 0..count {
+            result[index] = !calls.is_empty() && calls.iter().all(|call| call.get(index).copied().unwrap_or(false));
+        }
+        (name, result)
+    }).collect()
 }
 
 fn infer_runtime_function_kinds(functions: &mut HashMap<String, UserFunction>, statements: &[parser::Statement]) {

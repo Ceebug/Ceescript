@@ -1394,6 +1394,19 @@ print items[0];
 }
 
 #[test]
+fn numeric_array_elements_participate_in_runtime_arithmetic() {
+    let directory = temporary_directory("runtime-numeric-array-indexing");
+    let executable = compile(&directory, r#"
+numbers = [10, 20, 30];
+print numbers[1] + 2;
+print numbers[0] * numbers[2];
+"#);
+    let result = Command::new(&executable).output().unwrap();
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    assert_eq!(stdout_text(&result), "22\n300\n");
+    fs::remove_dir_all(directory).unwrap();
+}
+#[test]
 fn arrays_support_variadic_mutations_and_negative_slice_positions() {
     let directory = temporary_directory("array-extended");
     let executable = compile(&directory, r#"

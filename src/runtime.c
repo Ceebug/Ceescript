@@ -2237,9 +2237,7 @@ char *cs_native_call(uint32_t operation, const char *argument1, const char *argu
     if (operation == 17) return cs_file_list(argument1);
     if (operation == 18) return cs_get_key();
     if (operation == 20 || operation == 21) {
-        if (cs_isatty(cs_stdout_fd())) {
-            if (fputs(operation == 20 ? "\x1b[?25l" : "\x1b[?25h", stdout) == EOF || fflush(stdout) != 0) return NULL;
-        }
+        if (fputs(operation == 20 ? "\x1b[?25l" : "\x1b[?25h", stdout) == EOF || fflush(stdout) != 0) return NULL;
         return cs_duplicate_text("");
     }
     if (operation == 12) {

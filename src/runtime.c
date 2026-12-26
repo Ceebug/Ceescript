@@ -1768,7 +1768,7 @@ char *cs_array_to_display(const char *encoded) {
             free(items);
             return NULL;
         }
-        if ((unsigned char)items[index][0] == 0x1c) {
+        if ((unsigned char)items[index][0] == 0x1b) {
             char *nested_display = cs_array_to_display(items[index]);
             free(items[index]);
             items[index] = nested_display;

@@ -2811,6 +2811,9 @@ fn runtime_function_body_supported(
                 arguments.len() == 1 && printable_string_expression(&arguments[0], parameters, locals, string_parameters, known),
             parser::Expression::Call { name, arguments } if name == "numbertostring" || name == "numbertohexstring" || name == "random.secure" =>
                 arguments.len() == 1 && numeric_expression_supported(&arguments[0], parameters, locals, string_parameters, known),
+            parser::Expression::MethodCall { receiver, name, arguments } if matches!(name.as_str(), "pop" | "shift") =>
+                arguments.is_empty()
+                    && matches!(receiver.as_ref(), parser::Expression::Variable(variable) if runtime_local_is_array(locals, variable)),
             parser::Expression::MethodCall { receiver, name, arguments } if name == "slice" =>
                 (1..=2).contains(&arguments.len())
                     && printable_string_expression(receiver, parameters, locals, string_parameters, known)

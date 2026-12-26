@@ -3726,7 +3726,7 @@ fn c_runtime_interpolation_expression(
         let close = close.ok_or("Unclosed string interpolation in runtime-native function")?;
         let source_expression = after_open[..close].trim();
         let parsed = parser::parse(&format!("__interpolation = {source_expression};"))?;
-        let expression = match parsed.statements.first() {
+        let expression = match parsed.statements.first().map(parser::unwrap_statement) {
             Some(parser::Statement::Assign { value, .. }) => value,
             _ => return Err("Invalid runtime string interpolation expression".into()),
         };

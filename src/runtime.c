@@ -1557,7 +1557,7 @@ static char *cs_file_list(const char *path) {
     size_t encoded_length = strlen(result);
     char *marked = (char *)malloc(encoded_length + 2);
     if (marked == NULL) { free(result); return NULL; }
-    marked[0] = (char)0x1b;
+    marked[0] = (char)0x1c;
     memcpy(marked + 1, result, encoded_length + 1);
     free(result);
     return marked;
@@ -1845,7 +1845,7 @@ char *cs_array_mark_nested_owned(char *encoded) {
     if (length > SIZE_MAX - 2) { free(encoded); return NULL; }
     char *marked = (char *)malloc(length + 2);
     if (marked == NULL) { free(encoded); return NULL; }
-    marked[0] = (char)0x1c;
+    marked[0] = (char)0x1b;
     memcpy(marked + 1, encoded, length + 1);
     free(encoded);
     return marked;

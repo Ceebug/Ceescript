@@ -1605,7 +1605,7 @@ fn collect_runtime_array_depth_private_names(
                 depths.get(name).copied().or_else(|| known_array_depths.get(name).copied()).unwrap_or(0),
             parser::Expression::Index(receiver, _) => expression_depth(receiver, depths, known_array_depths).saturating_sub(1),
             parser::Expression::MethodCall { receiver, name, .. } if matches!(name.as_str(), "slice" | "splice") =>
-                expression_depth(receiver, depths, known_arrays),
+                expression_depth(receiver, depths, known_array_depths),
             parser::Expression::Call { name, arguments } => {
                 if let Some(method) = runtime_dotted_method_expression(name, arguments) {
                     expression_depth(&method, depths, known_array_depths)
@@ -1621,14 +1621,14 @@ fn collect_runtime_array_depth_private_names(
     fn visit(
         statements: &[parser::Statement],
         private_names: &HashSet<String>,
-        known_arrays: &HashSet<String>,
+        known_array_depths: &HashSet<String>,
         depths: &mut HashMap<String, usize>,
     ) {
         for statement in statements {
             match statement {
                 parser::Statement::Assign { name, value, .. } | parser::Statement::PrivateAssign { name, value }
                     if private_names.contains(name) => {
-                    let depth = expression_depth(value, depths, known_arrays);
+                    let depth = expression_depth(value, depths, known_array_depths);
                     if depth == 0 { depths.remove(name); } else { depths.insert(name.clone(), depth); }
                 }
                 parser::Statement::If { then_branch, else_branch, .. } => {

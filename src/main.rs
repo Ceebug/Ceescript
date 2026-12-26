@@ -1621,7 +1621,7 @@ fn collect_runtime_array_depth_private_names(
     fn visit(
         statements: &[parser::Statement],
         private_names: &HashSet<String>,
-        known_array_depths: &HashSet<String>,
+        known_array_depths: &HashMap<String, usize>,
         depths: &mut HashMap<String, usize>,
     ) {
         for statement in statements {

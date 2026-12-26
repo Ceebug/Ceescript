@@ -4252,8 +4252,10 @@ fn c_runtime_expression(
                 return Err("net.tcp.connect host must be a string".into());
             }
             let port = c_runtime_expression(&arguments[1], parameters, locals, string_parameters, functions)?;
-            if owned { Ok(format!("((double)cs_tcp_connect_owned_host({host}, {port}))")) }
-            else { Ok(format!("((double)cs_tcp_connect_owned_host(cs_duplicate_text({host}), {port}))")) }
+            let host_value = if owned { host } else { format!("cs_duplicate_text({host})") };
+            Ok(format!(
+                "({{ char *csc_net_host = {host_value}; double csc_net_port = {port}; (double)cs_tcp_connect_owned_host(csc_net_host, csc_net_port); }})"
+            ))
         }
         parser::Expression::Call { name, arguments } if name == "net.udp.open" => {
             if arguments.len() != 1 { return Err("net.udp.open expects one local port".into()); }
@@ -4264,14 +4266,18 @@ fn c_runtime_expression(
             if arguments.len() != 2 { return Err("net.send expects a handle and text".into()); }
             let handle = c_runtime_expression(&arguments[0], parameters, locals, string_parameters, functions)?;
             let (text_value, owned) = c_runtime_string_coercion(&arguments[1], parameters, locals, string_parameters, functions)?;
-            if owned { Ok(format!("((double)cs_tcp_send_owned_text({handle}, {text_value}))")) }
-            else { Ok(format!("((double)cs_tcp_send_owned_text({handle}, cs_duplicate_text({text_value})))")) }
+            let text_value = if owned { text_value } else { format!("cs_duplicate_text({text_value})") };
+            Ok(format!(
+                "({{ double csc_net_handle = {handle}; char *csc_net_text = {text_value}; (double)cs_tcp_send_owned_text(csc_net_handle, csc_net_text); }})"
+            ))
         }
         parser::Expression::Call { name, arguments } if name == "net.receive" => {
             if arguments.len() != 2 { return Err("net.receive expects a handle and maximum byte count".into()); }
             let handle = c_runtime_expression(&arguments[0], parameters, locals, string_parameters, functions)?;
             let maximum = c_runtime_expression(&arguments[1], parameters, locals, string_parameters, functions)?;
-            Ok(format!("cs_tcp_receive_dynamic({handle}, {maximum})"))
+            Ok(format!(
+                "({{ double csc_net_handle = {handle}; double csc_net_maximum = {maximum}; cs_tcp_receive_dynamic(csc_net_handle, csc_net_maximum); }})"
+            ))
         }
         parser::Expression::Call { name, arguments } if name == "net.close" => {
             if arguments.len() != 1 { return Err("net.close expects exactly one handle".into()); }
@@ -4286,13 +4292,17 @@ fn c_runtime_expression(
             let port = c_runtime_expression(&arguments[3], parameters, locals, string_parameters, functions)?;
             let text_value = if text_owned { text_value } else { format!("cs_duplicate_text({text_value})") };
             let host_value = if host_owned { host_value } else { format!("cs_duplicate_text({host_value})") };
-            Ok(format!("((double)cs_udp_send_owned_text_host({handle}, {text_value}, {host_value}, {port}))"))
+            Ok(format!(
+                "({{ double csc_udp_handle = {handle}; char *csc_udp_text = {text_value}; char *csc_udp_host = {host_value}; double csc_udp_port = {port}; (double)cs_udp_send_owned_text_host(csc_udp_handle, csc_udp_text, csc_udp_host, csc_udp_port); }})"
+            ))
         }
         parser::Expression::Call { name, arguments } if name == "net.udp.receive" => {
             if arguments.len() != 2 { return Err("net.udp.receive expects a handle and maximum byte count".into()); }
             let handle = c_runtime_expression(&arguments[0], parameters, locals, string_parameters, functions)?;
             let maximum = c_runtime_expression(&arguments[1], parameters, locals, string_parameters, functions)?;
-            Ok(format!("cs_udp_receive_dynamic({handle}, {maximum})"))
+            Ok(format!(
+                "({{ double csc_udp_handle = {handle}; double csc_udp_maximum = {maximum}; cs_udp_receive_dynamic(csc_udp_handle, csc_udp_maximum); }})"
+            ))
         }
         parser::Expression::Call { name, arguments } => {
             if let Some(method) = runtime_dotted_method_expression(name, arguments) {

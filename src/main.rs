@@ -4104,12 +4104,17 @@ fn c_runtime_expression(
         }
         parser::Expression::Call { name, arguments } if matches!(name.as_str(), "rpls" | "replacescreen" | "rplacescreen") => {
             if arguments.len() != 1 { return Err(format!("{name} expects exactly one string argument")); }
-            let (contents, owned) = c_runtime_string_coercion(&arguments[0], parameters, locals, string_parameters, functions)?;
-            if !c_runtime_expression_is_string(&arguments[0], parameters, locals, string_parameters, functions) {
+            let argument = &arguments[0];
+            if !c_runtime_expression_is_plain_string(argument, parameters, locals, string_parameters, functions) {
                 return Err(format!("{name} argument must be a string"));
             }
-            if owned { Ok(format!("cs_native_call_owned1(10, {contents})")) }
-            else { Ok(format!("cs_native_call(10, {contents}, NULL, NULL)")) }
+            let contents = c_runtime_expression(argument, parameters, locals, string_parameters, functions)?;
+            let contents = if c_runtime_expression_is_owned_string(argument, parameters, locals, string_parameters, functions) {
+                contents
+            } else {
+                format!("cs_duplicate_text({contents})")
+            };
+            Ok(format!("cs_native_call_owned1(10, {contents})"))
         }
         parser::Expression::Call { name, arguments } if name == "getconsolesize" => {
             if arguments.len() > 1 { return Err("getConsoleSize expects zero or one argument".into()); }

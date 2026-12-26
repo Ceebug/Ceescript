@@ -192,6 +192,28 @@ print secret;
 }
 
 #[test]
+fn imported_private_functions_remain_module_scoped() {
+    let directory = temporary_directory("imported-private-function-scope");
+    fs::create_dir_all(directory.join("modules")).unwrap();
+    fs::write(directory.join("modules/private_functions.ces"), r#"
+pfn secretHelper { return "private helper"; exit; }
+fn publicFunction { return secretHelper(); exit; }
+"#).unwrap();
+    let executable = compile(&directory, r#"
+from "modules/private_functions.ces" import publicFunction;
+print publicFunction();
+"#);
+    let output = Command::new(&executable).current_dir(&directory).output().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(stdout_text(&output), "private helper\n");
+    let (_, denied) = compile_with_flags(&directory, r#"
+from "modules/private_functions.ces" import publicFunction;
+print secretHelper();
+"#, &[]);
+    assert!(!denied.status.success(), "imported private function leaked into the importing file");
+    fs::remove_dir_all(directory).unwrap();
+}
+#[test]
 fn static_string_slice_accepts_runtime_numeric_indices() {
     let directory = temporary_directory("static-string-runtime-slice");
     let executable = compile(&directory, r#"

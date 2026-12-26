@@ -1358,6 +1358,24 @@ fn missing_runtime_file_and_argument_fail_when_program_runs() {
 }
 
 #[test]
+fn lexer_errors_use_user_source_lines_after_the_embedded_standard_library() {
+    let directory = temporary_directory("lexer-user-source-location");
+    let source = directory.join("program.ces");
+    fs::write(&source, "print \"unterminated").unwrap();
+    let result = Command::new(env!("CARGO_BIN_EXE_csc"))
+        .arg(&source)
+        .output()
+        .unwrap();
+    assert!(!result.status.success());
+    assert!(
+        String::from_utf8_lossy(&result.stderr).contains("Line 1, column 7: Unterminated string literal"),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
 fn runtime_errors_report_locations_inside_user_functions() {
     let directory = temporary_directory("runtime-function-error-location");
     let executable = compile(&directory, r#"

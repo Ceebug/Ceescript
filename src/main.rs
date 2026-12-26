@@ -4697,17 +4697,35 @@ fn c_runtime_statements(
     let mut output = String::new();
     for statement in statements {
         if let parser::Statement::Located { line, column, statement: inner } = statement {
-            output.push_str(&format!("{pad}cs_runtime_set_location({line}, {column});\n"));
-            output.push_str(&c_runtime_statements(
-                std::slice::from_ref(inner.as_ref()),
-                parameters,
-                locals,
-                string_parameters,
-                functions,
-                string_return,
-                program_entry,
-                indent,
-            )?);
+            if let parser::Statement::While { condition, body } = inner.as_ref() {
+                let condition = c_runtime_expression(condition, parameters, locals, string_parameters, functions)?;
+                output.push_str(&format!(
+                    "{pad}while ((cs_runtime_set_location({line}, {column}), ({condition}))) {{\n"
+                ));
+                output.push_str(&c_runtime_statements(
+                    body,
+                    parameters,
+                    locals,
+                    string_parameters,
+                    functions,
+                    string_return,
+                    program_entry,
+                    indent + 1,
+                )?);
+                output.push_str(&format!("{pad}}}\n"));
+            } else {
+                output.push_str(&format!("{pad}cs_runtime_set_location({line}, {column});\n"));
+                output.push_str(&c_runtime_statements(
+                    std::slice::from_ref(inner.as_ref()),
+                    parameters,
+                    locals,
+                    string_parameters,
+                    functions,
+                    string_return,
+                    program_entry,
+                    indent,
+                )?);
+            }
             continue;
         }
         match parser::unwrap_statement(statement) {

@@ -1020,7 +1020,8 @@ fn value_to_runtime_array_encoding(value: &Value) -> Result<String, String> {
         Value::Number(value) if value.is_finite() => Ok(value.to_string()),
         Value::Number(_) => Err("Runtime arrays cannot contain non-finite numbers".into()),
         Value::String(value) => Ok(value.clone()),
-        _ => Err("Nested or unresolved values cannot yet be encoded in runtime arrays".into()),
+        Value::Array(nested) => value_to_runtime_array_encoding(&Value::Array(nested.clone())),
+        _ => Err("Runtime arrays cannot contain unresolved values during static argument encoding".into()),
     }).collect::<Result<Vec<_>, String>>()?;
     Ok(items.iter().map(|item| encode_runtime_array_item(item)).collect::<Vec<_>>().join("\u{1f}"))
 }

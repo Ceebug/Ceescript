@@ -954,6 +954,17 @@ void cs_global_set_string(const char *name, const char *value) {
     slot->type = 1;
 }
 
+void cs_global_set_array(const char *name, const char *value) {
+    cs_global_value *slot = cs_global_slot(name, 1);
+    if (slot == NULL) return;
+    if (slot->is_constant) { cs_global_reassignment_error(name); return; }
+    char *copy = cs_duplicate_text(value == NULL ? "[]" : value);
+    if (copy == NULL) return;
+    free(slot->string_value);
+    slot->string_value = copy;
+    slot->type = 4;
+}
+
 void cs_global_set_number(const char *name, double value) {
     cs_global_value *slot = cs_global_slot(name, 1);
     if (slot == NULL) return;
@@ -974,6 +985,8 @@ void cs_global_set_boolean(const char *name, int32_t value) {
     slot->type = 3;
 }
 
+static void cs_global_read_error(const char *name, const char *expected);
+
 char *cs_global_get_string_owned(const char *name) {
     cs_global_value *slot = cs_global_slot(name, 0);
     if (slot == NULL) return cs_duplicate_text("null");
@@ -983,7 +996,15 @@ char *cs_global_get_string_owned(const char *name) {
         (void)snprintf(buffer, sizeof(buffer), "%.15g", slot->number_value);
         return cs_duplicate_text(buffer);
     }
-    return cs_duplicate_text(slot->boolean_value ? "true" : "false");
+    if (slot->type == 3) return cs_duplicate_text(slot->boolean_value ? "true" : "false");
+    if (slot->type == 4) cs_global_read_error(name, "string");
+    return cs_duplicate_text("null");
+}
+
+char *cs_global_get_array_owned(const char *name) {
+    cs_global_value *slot = cs_global_slot(name, 0);
+    if (slot == NULL || slot->type != 4) cs_global_read_error(name, "array");
+    return cs_duplicate_text(slot->string_value == NULL ? "[]" : slot->string_value);
 }
 
 static void cs_global_read_error(const char *name, const char *expected) {

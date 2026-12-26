@@ -966,7 +966,8 @@ fn input_process_network_and_filesystem_side_effects_wait_for_runtime() {
     assert!(!process_marker.exists(), "process child ran while its executable was compiled");
     let direct_child = Command::new(&child).current_dir(&child_directory).output().unwrap();
     assert!(direct_child.status.success(), "{}", String::from_utf8_lossy(&direct_child.stderr));
-    assert!(process_marker.exists(), "compiled child did not write its marker when run directly");
+    assert_eq!(stdout_text(&direct_child), "child started\\n");
+    assert!(process_marker.exists(), "compiled child did not write its marker when run directly; stderr={}", String::from_utf8_lossy(&direct_child.stderr));
     fs::remove_file(&process_marker).unwrap();
 
     let reservation = UdpSocket::bind(("127.0.0.1", 0)).unwrap();

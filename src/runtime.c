@@ -472,7 +472,9 @@ char *cs_random_secure_from_text(const char *count_text) {
     char *end = NULL;
     unsigned long count = strtoul(count_text, &end, 10);
     if (end == count_text || *end != '\0' || count == 0 || count > 1048576UL) return NULL;
-    return cs_random_secure((uint32_t)count);
+    char *result = cs_random_secure((uint32_t)count);
+    if (result == NULL) cs_runtime_fail("random.secure failed");
+    return result;
 }
 
 char *cs_random_secure_from_text_checked(const char *count_text) {

@@ -1128,10 +1128,11 @@ print second;
 child = process.start(args.get(0), "argument with spaces", "unicode λ");
 status = process.wait(child);
 print status;
+print process.wait(child);
 "#);
     let result = Command::new(&parent).arg(&child).output().unwrap();
     assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
-    assert_eq!(stdout_text(&result), "argument with spaces\nunicode λ\n0\n");
+    assert_eq!(stdout_text(&result), "argument with spaces\nunicode λ\n0\n-1\n");
     fs::remove_dir_all(directory).unwrap();
 }
 

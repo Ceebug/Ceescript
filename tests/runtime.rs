@@ -1672,6 +1672,8 @@ fn filesystem_statement_failures_exit_with_located_runtime_errors() {
         ("create", "file.create(\"missing/file.txt\");", "file.create failed"),
         ("delete", "file.delete(\"missing/file.txt\");", "file.delete failed"),
         ("rename", "file.rename(\"missing/file.txt\" \"renamed.txt\");", "file.rename failed"),
+        ("read", "print file.read(\"missing.txt\");", "file.read failed"),
+        ("list", "print file.list(\"missing-directory\");", "file.list failed"),
     ];
     for (label, source, expected_error) in cases {
         let case_directory = directory.join(label);

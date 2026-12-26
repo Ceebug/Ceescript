@@ -2160,13 +2160,13 @@ char *cs_get_key(void) {
 #endif
 
 double cs_string_to_number(const char *text) {
-    if (text == NULL) return NAN;
+    if (text == NULL) cs_runtime_fail("stringToNumber received null");
     errno = 0;
     char *end = NULL;
     double value = strtod(text, &end);
-    if (end == text || errno == ERANGE || !isfinite(value)) return NAN;
-    while (*end != '\0' && isspace((unsigned char)*end)) end++;
-    if (*end != '\0') return NAN;
+    if (end == text || errno == ERANGE || !isfinite(value)) cs_runtime_fail("stringToNumber could not parse the supplied value");
+    while (*end != 0 && isspace((unsigned char)*end)) end++;
+    if (*end != 0) cs_runtime_fail("stringToNumber could not parse the supplied value");
     return value;
 }
 

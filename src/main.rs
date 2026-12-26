@@ -10034,7 +10034,7 @@ fn compile_runtime_support(object: &Path, program: &parser::Program, opt_level: 
     runtime_source.push_str(&runtime_function_source);
     let entry_symbol = runtime_function_symbol("__csc_internal_program_entry");
     runtime_source.push_str(&format!(
-        "\nint main(int argc, char **argv) {{\\n    cs_runtime_set_arguments(argc, argv);\\n    cs_runtime_initialize();\\n    double exit_code = {entry_symbol}();\\n    if (!isfinite(exit_code) || exit_code < (double)INT_MIN || exit_code > (double)INT_MAX) return EXIT_FAILURE;\\n    return (int)exit_code;\\n}}\\n"
+        "\nint main(int argc, char **argv) {{\n    cs_runtime_set_arguments(argc, argv);\n    cs_runtime_initialize();\n    double exit_code = {entry_symbol}();\n    if (!isfinite(exit_code) || exit_code < (double)INT_MIN || exit_code > (double)INT_MAX) return EXIT_FAILURE;\n    return (int)exit_code;\n}}\n"
     ));
     fs::write(&source_path, &runtime_source)
         .map_err(|e| format!("Could not write native runtime support source: {e}"))?;

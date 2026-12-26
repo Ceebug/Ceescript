@@ -1792,7 +1792,7 @@ fn infer_runtime_string_parameters(
  ) -> Option<Vec<bool>> {
     if function.parameters.is_empty() { return Some(Vec::new()); }
     let mut string_parameters = HashSet::new();
-    let mut other_parameters = HashSet::new();
+    let mut other_parameters: HashSet<String> = HashSet::new();
 
     fn mark_non_string(expression: &parser::Expression, parameters: &[String], marked: &mut HashSet<String>) {
         match expression {

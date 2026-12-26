@@ -984,6 +984,25 @@ print counter;
 }
 
 #[test]
+fn environment_builtin_arguments_are_evaluated_left_to_right() {
+    let directory = temporary_directory("runtime-environment-argument-order");
+    let executable = compile(&directory, r#"
+counter = 0;
+fn nextText {
+    counter++;
+    return numberToString(counter);
+    exit;
+}
+env.set(nextText(), nextText());
+print env.get("1");
+"#);
+    let result = Command::new(&executable).output().unwrap();
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    assert_eq!(stdout_text(&result), "2\\n");
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
 fn functions_can_be_called_before_declaration_and_aliases_can_chain() {
     let directory = temporary_directory("runtime-function-forward-declaration");
     let executable = compile(

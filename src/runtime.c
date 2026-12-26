@@ -1468,7 +1468,7 @@ static int cs_file_list_append(char **result, size_t *length, size_t *capacity, 
     size_t name_length = strlen(name);
     size_t encoded_length = name_length == 0 ? 1u : name_length;
     for (const unsigned char *cursor = (const unsigned char *)name; *cursor != 0; cursor++) {
-        if (*cursor == 0x1d || *cursor == 0x1e || *cursor == 0x1f) {
+        if (*cursor == 0x1c || *cursor == 0x1d || *cursor == 0x1e || *cursor == 0x1f) {
             if (encoded_length == SIZE_MAX) return -1;
             encoded_length++;
         }
@@ -1755,7 +1755,7 @@ char *cs_array_get(const char *encoded, size_t wanted) {
 }
 
 char *cs_array_to_display(const char *encoded) {
-    if (encoded != NULL && (unsigned char)encoded[0] == 0x1c) return cs_duplicate_text(encoded + 1);
+    if (encoded != NULL && (unsigned char)encoded[0] == 0x1c) encoded++;
     size_t count = cs_array_count(encoded);
     char **items = count == 0 ? NULL : (char **)calloc(count, sizeof(char *));
     if (count != 0 && items == NULL) return NULL;
@@ -1766,6 +1766,16 @@ char *cs_array_to_display(const char *encoded) {
             for (size_t cleanup = 0; cleanup < index; cleanup++) free(items[cleanup]);
             free(items);
             return NULL;
+        }
+        if ((unsigned char)items[index][0] == 0x1c) {
+            char *nested_display = cs_array_to_display(items[index]);
+            free(items[index]);
+            items[index] = nested_display;
+            if (items[index] == NULL) {
+                for (size_t cleanup = 0; cleanup < index; cleanup++) free(items[cleanup]);
+                free(items);
+                return NULL;
+            }
         }
         size_t length = strlen(items[index]);
         size_t separator = index == 0 ? 0u : 2u;
@@ -1828,6 +1838,18 @@ char *cs_array_get_dynamic_owned(char *encoded, double wanted) {
     return result;
 }
 
+char *cs_array_mark_nested_owned(char *encoded) {
+    if (encoded == NULL || (unsigned char)encoded[0] == 0x1c) return encoded;
+    size_t length = strlen(encoded);
+    if (length > SIZE_MAX - 2) { free(encoded); return NULL; }
+    char *marked = (char *)malloc(length + 2);
+    if (marked == NULL) { free(encoded); return NULL; }
+    marked[0] = (char)0x1c;
+    memcpy(marked + 1, encoded, length + 1);
+    free(encoded);
+    return marked;
+}
+
 char *cs_array_build(const char *const *items, size_t count) {
     size_t total = 1;
     for (size_t index = 0; index < count; index++) {
@@ -1857,7 +1879,7 @@ char *cs_array_build(const char *const *items, size_t count) {
             continue;
         }
         while (*cursor != 0) {
-            if (*cursor == 0x1d || *cursor == 0x1e || *cursor == 0x1f) result[offset++] = '\x1d';
+            if (*cursor == 0x1c || *cursor == 0x1d || *cursor == 0x1e || *cursor == 0x1f) result[offset++] = '\x1d';
             result[offset++] = (char)*cursor++;
         }
     }

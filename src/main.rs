@@ -10339,14 +10339,14 @@ fn c_runtime_statements(
             }
                         parser::Statement::Exit(expression) => {
                 if program_entry {
-                    let code = c_runtime_expression(expression, parameters, locals, string_parameters, functions)?;
+                    let code = c_runtime_numeric_expression(expression, parameters, locals, string_parameters, functions)?;
                     output.push_str(&format!("{pad}result = (double)((int32_t)({code})); goto csc_cleanup;\n"));
                 } else {
                     output.push_str(&format!("{pad}goto csc_cleanup;\n"));
                 }
             },
             parser::Statement::ExitApp(expression) => {
-                let code = c_runtime_expression(expression, parameters, locals, string_parameters, functions)?;
+                let code = c_runtime_numeric_expression(expression, parameters, locals, string_parameters, functions)?;
                 output.push_str(&format!("{pad}exit((int)({code}));\n"));
             },
             parser::Statement::Assign { name, value, .. }

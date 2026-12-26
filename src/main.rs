@@ -1609,10 +1609,10 @@ fn collect_runtime_array_depth_private_names(
             parser::Expression::Call { name, arguments } => {
                 if let Some(method) = runtime_dotted_method_expression(name, arguments) {
                     expression_depth(&method, depths, known_array_depths)
-                } else if matches!(name.as_str(), "file.list" | "getkey") || known_arrays.contains(name) {
+                } else if matches!(name.as_str(), "file.list" | "getkey") {
                     1
                 } else {
-                    0
+                    known_array_depths.get(name).copied().unwrap_or(0)
                 }
             }
             _ => 0,
@@ -1666,7 +1666,7 @@ fn c_runtime_array_depth(
             if depths.iter().all(|depth| *depth > 0) { 1 + depths.into_iter().min().unwrap_or(0) } else { 1 }
         }
         parser::Expression::Variable(name) => locals.get(name).and_then(|local| {
-            if local.starts_with("@globalarray:") || strip_runtime_array_marker(local).is_some() {
+            if local.starts_with("@globalarray:") || local.starts_with("@array:") {
                 Some(1)
             } else {
                 let rest = local.strip_prefix("@array")?;
@@ -1682,7 +1682,7 @@ fn c_runtime_array_depth(
                 c_runtime_array_depth(&method, locals, functions)
             } else if matches!(name.as_str(), "file.list" | "getkey")
                 || functions.get(name).is_some_and(|function| function.runtime_array_return_depth > 0) {
-                1
+                functions.get(name).map(|function| function.runtime_array_return_depth).filter(|depth| *depth > 0).unwrap_or(1)
             } else {
                 0
             }
@@ -2133,7 +2133,7 @@ fn infer_callsite_array_parameter_depths(
                     expression_depth(&method, arrays, functions)
                 } else if matches!(name.as_str(), "file.list" | "getkey")
                     || functions.get(name).is_some_and(|function| function.runtime_array_return_depth > 0) {
-                    1
+                    functions.get(name).map(|function| function.runtime_array_return_depth).filter(|depth| *depth > 0).unwrap_or(1)
                 } else {
                     0
                 }

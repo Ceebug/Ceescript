@@ -4825,15 +4825,10 @@ fn c_runtime_statements(
             }
             parser::Statement::Break => output.push_str(&format!("{pad}break;\n")),
             parser::Statement::Continue => output.push_str(&format!("{pad}continue;\n")),
-            parser::Statement::Expression(parser::Expression::Call { name, arguments })
+            parser::Statement::Expression(expression @ parser::Expression::Call { name, .. })
                 if name == "stdout.write" || name == "stderr.write" => {
-                let value = c_runtime_expression(&arguments[0], parameters, locals, string_parameters, functions)?;
-                let writer = if name == "stdout.write" { "cs_stdout_write" } else { "cs_stderr_write" };
-                if c_runtime_expression_is_owned_string(&arguments[0], parameters, locals, string_parameters, functions) {
-                    output.push_str(&format!("{pad}{{ char *stream_text = {value}; if (stream_text != NULL) (void){writer}(stream_text); free(stream_text); }}\n"));
-                } else {
-                    output.push_str(&format!("{pad}(void){writer}({value});\n"));
-                }
+                let value = c_runtime_expression(expression, parameters, locals, string_parameters, functions)?;
+                output.push_str(&format!("{pad}(void){value};\\n"));
             }
             parser::Statement::Expression(expression @ parser::Expression::Call { name, .. })
                 if matches!(name.as_str(), "rpls" | "replacescreen" | "rplacescreen" | "signal.wait") => {

@@ -1806,6 +1806,35 @@ fn stream_write_functions_reject_non_string_arguments() {
 }
 
 #[test]
+fn conditions_require_boolean_values_without_truthy_or_falsy_coercion() {
+    let directory = temporary_directory("boolean-only-conditions");
+    for (label, source_text, expected) in [
+        ("numeric-if", "if 1 { print \"bad\"; }", "if condition must be a boolean"),
+        ("string-if", "if \"yes\" { print \"bad\"; }", "if condition must be a boolean"),
+        ("numeric-while", "while 1 { break; }", "while condition must be a boolean"),
+        ("string-while", "while \"yes\" { break; }", "while condition must be a boolean"),
+    ] {
+        let case_directory = directory.join(label);
+        fs::create_dir_all(&case_directory).unwrap();
+        let source = case_directory.join("program.ces");
+        fs::write(&source, source_text).unwrap();
+        let result = Command::new(env!("CARGO_BIN_EXE_csc"))
+            .arg(&source)
+            .arg("-o")
+            .arg(case_directory.join(if cfg!(windows) { "program.exe" } else { "program" }))
+            .output()
+            .unwrap();
+        assert!(!result.status.success(), "{label} unexpectedly compiled");
+        assert!(
+            String::from_utf8_lossy(&result.stderr).contains(expected),
+            "{label}: {}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+    }
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
 fn process_network_and_serial_builtins_validate_argument_types() {
     let directory = temporary_directory("native-handle-argument-types");
     for (label, source_text, expected) in [

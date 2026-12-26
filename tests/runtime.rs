@@ -1585,6 +1585,42 @@ file.delete("renamed.txt");
 }
 
 #[test]
+fn filesystem_statement_arguments_are_evaluated_left_to_right() {
+    let directory = temporary_directory("filesystem-argument-order");
+    let executable = compile(
+        &directory,
+        r#"
+counter = 0;
+fn nextPath {
+    counter++;
+    return "first.txt";
+    exit;
+}
+fn nextContents {
+    counter++;
+    return numberToString(counter);
+    exit;
+}
+fn nextDestination {
+    counter++;
+    return "second.txt";
+    exit;
+}
+file.write(nextPath(), nextContents(), overwrite);
+file.rename(nextPath(), nextDestination());
+print counter;
+print file.read("second.txt");
+file.delete("second.txt");
+"#,
+    );
+    let result = Command::new(&executable).current_dir(&directory).output().unwrap();
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    assert_eq!(stdout_text(&result), "4\n2\n");
+    assert!(!directory.join("second.txt").exists());
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
 fn filesystem_statement_failures_exit_with_located_runtime_errors() {
     let directory = temporary_directory("filesystem-statement-failures");
     let cases = [

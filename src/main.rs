@@ -43,16 +43,6 @@ use std::{
     time::Duration,
 };
 
-use cranelift_codegen::{
-    ir::{
-        AbiParam, Block, InstBuilder, MemFlagsData, StackSlot, StackSlotData, StackSlotKind, Type, UserFuncName, Value as IrValue,
-        condcodes::{FloatCC, IntCC}, types,
-    },
-    settings::{self, Configurable},
-};
-use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
-use cranelift_module::{FuncId, Linkage, Module, default_libcall_names};
-use cranelift_object::{ObjectBuilder, ObjectModule};
 
 fn reset_compiler_terminal() {
     if io::stdout().is_terminal() { print!("\x1b[0m"); let _ = io::stdout().flush(); }

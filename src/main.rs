@@ -9298,9 +9298,15 @@ fn c_runtime_expression_is_string(
         parser::Expression::Null | parser::Expression::String(_) | parser::Expression::FileRead(_) | parser::Expression::Array(_) | parser::Expression::Index(_, _) => true,
         parser::Expression::Variable(name) => runtime_c_parameter_is_string(parameters, string_parameters, name)
             || locals.get(name).is_some_and(|local| local.starts_with("@string:") || local.starts_with("@array") || local.starts_with("@globalstring:") || local.starts_with("@globalarray:")),
-        parser::Expression::Binary { left, op: parser::BinaryOp::Add, right } =>
-            c_runtime_expression_is_string(left, parameters, locals, string_parameters, functions)
-                || c_runtime_expression_is_string(right, parameters, locals, string_parameters, functions),
+        parser::Expression::Binary { left, op: parser::BinaryOp::Add, right } => {
+            if c_runtime_expression_is_numeric(left, parameters, locals, string_parameters, functions)
+                && c_runtime_expression_is_numeric(right, parameters, locals, string_parameters, functions) {
+                false
+            } else {
+                c_runtime_expression_is_string(left, parameters, locals, string_parameters, functions)
+                    || c_runtime_expression_is_string(right, parameters, locals, string_parameters, functions)
+            }
+        },
         parser::Expression::MethodCall { receiver, name, .. } =>
             matches!(name.as_str(), "slice" | "tolowercase" | "touppercase" | "pop" | "shift")
                 || (name == "splice" && c_runtime_expression_is_array(receiver, locals, functions)),

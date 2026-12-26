@@ -1011,6 +1011,15 @@ fn missing_runtime_file_and_argument_fail_when_program_runs() {
 }
 
 #[test]
+fn process_wait_and_kill_reject_non_integer_handles() {
+    let directory = temporary_directory("process-invalid-handles");
+    let executable = compile(&directory, "print process.wait(1.5); print process.kill(1.5);");
+    let result = Command::new(&executable).output().unwrap();
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    assert_eq!(stdout_text(&result), "-1\n-1\n");
+    fs::remove_dir_all(directory).unwrap();
+}
+#[test]
 fn process_start_passes_arguments_without_shell_interpretation() {
     let directory = temporary_directory("runtime-process-arguments");
     let child_source = r#"

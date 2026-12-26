@@ -1403,8 +1403,6 @@ fn invalid_number_to_hex_values_fail_at_runtime() {
     ] {
         let case_directory = directory.join(label);
         fs::create_dir_all(&case_directory).unwrap();
-        let source = case_directory.join("program.ces");
-        fs::write(&source, source_text).unwrap();
         let executable = compile(&case_directory, source_text);
         let result = Command::new(&executable).output().unwrap();
         assert_eq!(result.status.code(), Some(1), "{label}");

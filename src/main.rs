@@ -4210,6 +4210,9 @@ fn c_runtime_expression(
         parser::Expression::Call { name, arguments } if name == "error" => {
             if arguments.len() != 1 { return Err("error expects exactly one message".into()); }
             let argument = &arguments[0];
+            if !c_runtime_expression_is_plain_string(argument, parameters, locals, string_parameters, functions) {
+                return Err("error expects a string message".into());
+            }
             let message = match argument {
                 parser::Expression::String(value) => format!("cs_duplicate_text({value:?})"),
                 parser::Expression::Variable(variable) if runtime_c_parameter_is_string(parameters, string_parameters, variable) =>

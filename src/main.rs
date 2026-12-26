@@ -888,7 +888,7 @@ fn runtime_function_shape(statements: &[parser::Statement]) -> String {
     }
     fn visit(statements: &[parser::Statement], features: &mut Vec<String>) {
         for statement in statements {
-            match statement {
+            match parser::unwrap_statement(statement) {
                 parser::Statement::Print(value) => { features.push("print".into()); expression_shape(value, features); }
                 parser::Statement::Expression(value) => { features.push("expression_statement".into()); expression_shape(value, features); }
                 parser::Statement::FileWrite { path, contents, .. } => { features.push("file.write".into()); expression_shape(path, features); expression_shape(contents, features); }
@@ -925,7 +925,7 @@ fn runtime_function_symbol(name: &str) -> String {
 fn collect_functions(statements: &[parser::Statement]) -> Result<HashMap<String, UserFunction>, String> {
     fn collect_variable_names(statements: &[parser::Statement], inside_function: bool, names: &mut HashSet<String>) {
         for statement in statements {
-            match statement {
+            match parser::unwrap_statement(statement) {
                 parser::Statement::Assign { name, .. } => { names.insert(name.clone()); }
                 parser::Statement::PrivateAssign { name, .. } if !inside_function => { names.insert(name.clone()); }
                 parser::Statement::Function { body, .. } => collect_variable_names(body, true, names),
@@ -943,7 +943,7 @@ fn collect_functions(statements: &[parser::Statement]) -> Result<HashMap<String,
     let mut functions = HashMap::new();
     let mut aliases = Vec::new();
     for statement in statements {
-        match statement {
+        match parser::unwrap_statement(statement) {
             parser::Statement::Function {
                 name,
                 parameters,
@@ -1020,7 +1020,7 @@ fn collect_functions(statements: &[parser::Statement]) -> Result<HashMap<String,
 fn collect_runtime_constant_names(statements: &[parser::Statement]) -> HashSet<String> {
     let mut names = HashSet::new();
     for statement in statements {
-        match statement {
+        match parser::unwrap_statement(statement) {
             parser::Statement::Assign { name, constant: true, .. } => { names.insert(name.clone()); }
             parser::Statement::If { then_branch, else_branch, .. } => {
                 names.extend(collect_runtime_constant_names(then_branch));
@@ -1036,7 +1036,7 @@ fn collect_runtime_constant_names(statements: &[parser::Statement]) -> HashSet<S
 fn collect_runtime_private_names(statements: &[parser::Statement]) -> HashSet<String> {
     let mut names = HashSet::new();
     for statement in statements {
-        match statement {
+        match parser::unwrap_statement(statement) {
             parser::Statement::PrivateAssign { name, .. } => { names.insert(name.clone()); }
             parser::Statement::Assign { name, constant: true, .. } => { names.insert(name.clone()); }
             parser::Statement::If { then_branch, else_branch, .. } => {
@@ -1157,7 +1157,7 @@ fn collect_runtime_boolean_private_names(
         others: &mut HashSet<String>,
     ) {
         for statement in statements {
-            match statement {
+            match parser::unwrap_statement(statement) {
                 parser::Statement::PrivateAssign { name, value }
                 | parser::Statement::Assign { name, value, .. } if private_names.contains(name) => {
                     if runtime_expression_is_boolean_for_function(value, booleans, known) {
@@ -1200,7 +1200,7 @@ fn collect_runtime_string_private_names(
         others: &mut HashSet<String>,
     ) {
         for statement in statements {
-            match statement {
+            match parser::unwrap_statement(statement) {
                 parser::Statement::PrivateAssign { name, value }
                 | parser::Statement::Assign { name, value, .. } if private_names.contains(name) => {
                     if runtime_expression_is_string_for_function(value, parameters, parameter_types, strings, known) {
@@ -1263,7 +1263,7 @@ fn collect_runtime_string_private_names(
         forced_strings: &mut HashSet<String>,
     ) {
         for statement in statements {
-            match statement {
+            match parser::unwrap_statement(statement) {
                 parser::Statement::If { condition, then_branch, else_branch } => {
                     mark_string_slice_comparisons(condition, private_names, forced_strings);
                     visit_forced_string_comparisons(then_branch, private_names, forced_strings);
@@ -1283,7 +1283,7 @@ fn collect_runtime_string_private_names(
     visit_forced_string_comparisons(statements, &private_names, &mut forced_strings);
     fn propagate_string_sources(statements: &[parser::Statement], forced_strings: &mut HashSet<String>) {
         for statement in statements {
-            match statement {
+            match parser::unwrap_statement(statement) {
                 parser::Statement::Assign { name, value, .. } | parser::Statement::PrivateAssign { name, value } if forced_strings.contains(name) => {
                     if let parser::Expression::Variable(source) = value { forced_strings.insert(source.clone()); }
                 }
@@ -1321,7 +1321,7 @@ fn collect_runtime_array_private_names(
         arrays: &mut HashSet<String>,
     ) {
         for statement in statements {
-            match statement {
+            match parser::unwrap_statement(statement) {
                 parser::Statement::PrivateAssign { name, value }
                 | parser::Statement::Assign { name, value, .. } if private_names.contains(name) => {
                     let is_array = match value {
@@ -1410,7 +1410,7 @@ fn collect_runtime_array_depth_private_names(
         depths: &mut HashMap<String, usize>,
     ) {
         for statement in statements {
-            match statement {
+            match parser::unwrap_statement(statement) {
                 parser::Statement::Assign { name, value, .. } | parser::Statement::PrivateAssign { name, value }
                     if private_names.contains(name) => {
                     let depth = expression_depth(value, depths, known_array_depths);
@@ -1639,7 +1639,7 @@ fn infer_runtime_string_parameters(
 
     fn visit_statements(statements: &[parser::Statement], parameters: &[String], strings: &mut HashSet<String>, others: &mut HashSet<String>) {
         for statement in statements {
-            match statement {
+            match parser::unwrap_statement(statement) {
                 parser::Statement::Return(expression) | parser::Statement::Exit(expression) | parser::Statement::ExitApp(expression)
                 | parser::Statement::Expression(expression) => visit_expression(expression, parameters, strings, others),
                 parser::Statement::Print(expression) => visit_expression(expression, parameters, strings, others),
@@ -1710,7 +1710,7 @@ fn infer_runtime_string_parameters(
         statements: &[parser::Statement], receivers: &HashSet<String>, parameters: &[String], string_parameters: &mut HashSet<String>,
     ) {
         for statement in statements {
-            match statement {
+            match parser::unwrap_statement(statement) {
                 parser::Statement::Assign { name, value, .. } | parser::Statement::PrivateAssign { name, value } if receivers.contains(name) => {
                     if let parser::Expression::Variable(source) = value { if parameters.contains(source) { string_parameters.insert(source.clone()); } }
                 }
@@ -1730,7 +1730,7 @@ fn infer_runtime_string_parameters(
     let mut slice_receivers = HashSet::new();
     fn collect_statement_slice_receivers(statements: &[parser::Statement], receivers: &mut HashSet<String>) {
         for statement in statements {
-            match statement {
+            match parser::unwrap_statement(statement) {
                 parser::Statement::If { condition, then_branch, else_branch } => { collect_string_slice_receivers(condition, receivers); collect_statement_slice_receivers(then_branch, receivers); collect_statement_slice_receivers(else_branch, receivers); }
                 parser::Statement::While { condition, body } => { collect_string_slice_receivers(condition, receivers); collect_statement_slice_receivers(body, receivers); }
                 _ => {}
@@ -1823,7 +1823,7 @@ fn infer_callsite_parameter_types(
         let mut variables = HashMap::new();
         let mut conflicts = HashSet::new();
         for statement in statements {
-            let assignment = match statement {
+            let assignment = match parser::unwrap_statement(statement) {
                 parser::Statement::Assign { name, value, .. } | parser::Statement::PrivateAssign { name, value } => Some((name, value)),
                 _ => None,
             };
@@ -1913,7 +1913,7 @@ fn infer_callsite_parameter_types(
     ) {
         let mut current_variables = variables.clone();
         for statement in statements {
-            match statement {
+            match parser::unwrap_statement(statement) {
                 parser::Statement::Print(expression) | parser::Statement::Expression(expression)
                 | parser::Statement::Return(expression) | parser::Statement::Exit(expression)
                 | parser::Statement::ExitApp(expression) => visit_expression(expression, functions, &current_variables, hints, conflicts),
@@ -2048,7 +2048,7 @@ fn infer_callsite_array_parameter_depths(
         observations: &mut HashMap<String, Vec<Vec<usize>>>,
     ) {
         for statement in statements {
-            match statement {
+            match parser::unwrap_statement(statement) {
                 parser::Statement::Print(value) | parser::Statement::Expression(value)
                 | parser::Statement::Exit(value) | parser::Statement::ExitApp(value)
                 | parser::Statement::Return(value) | parser::Statement::FileCreate(value)
@@ -2139,7 +2139,7 @@ fn collect_runtime_global_types(
         assignments: &mut Vec<(String, parser::Expression, Option<String>)>,
     ) {
         for statement in statements {
-            match statement {
+            match parser::unwrap_statement(statement) {
                 parser::Statement::Assign { name, value, .. } => {
                     assignments.push((name.clone(), value.clone(), current_function.map(str::to_owned)));
                 }
@@ -2245,7 +2245,7 @@ fn collect_runtime_global_array_depths(
         assignments: &mut Vec<(String, parser::Expression)>,
     ) {
         for statement in statements {
-            match statement {
+            match parser::unwrap_statement(statement) {
                 parser::Statement::Assign { name, value, .. } => assignments.push((name.clone(), value.clone())),
                 parser::Statement::PrivateAssign { name, value } if !in_function => assignments.push((name.clone(), value.clone())),
                 parser::Statement::Function { body, .. } => collect(body, true, assignments),
@@ -2353,7 +2353,7 @@ fn infer_function_array_return_depth(
         returns: &mut Vec<usize>,
     ) {
         for statement in statements {
-            match statement {
+            match parser::unwrap_statement(statement) {
                 parser::Statement::Return(expression) =>
                     returns.push(expression_depth(expression, locals, known_array_depths)),
                 parser::Statement::If { then_branch, else_branch, .. } => {
@@ -2453,7 +2453,7 @@ fn infer_callsite_boolean_parameters(
         observations: &mut HashMap<String, Vec<Vec<bool>>>,
     ) {
         for statement in statements {
-            match statement {
+            match parser::unwrap_statement(statement) {
                 parser::Statement::Print(value) | parser::Statement::Expression(value)
                 | parser::Statement::Exit(value) | parser::Statement::ExitApp(value)
                 | parser::Statement::Return(value) | parser::Statement::FileCreate(value)
@@ -2513,7 +2513,7 @@ fn infer_callsite_boolean_parameters(
 
 fn infer_runtime_function_kinds(functions: &mut HashMap<String, UserFunction>, statements: &[parser::Statement]) {
     fn has_function_exit(statements: &[parser::Statement]) -> bool {
-        statements.iter().any(|statement| match statement {
+        statements.iter().any(|statement| match parser::unwrap_statement(statement) {
             parser::Statement::Exit(_) | parser::Statement::ExitApp(_) => true,
             parser::Statement::If { then_branch, else_branch, .. } => has_function_exit(then_branch) || has_function_exit(else_branch),
             parser::Statement::While { body, .. } => has_function_exit(body),
@@ -2521,7 +2521,7 @@ fn infer_runtime_function_kinds(functions: &mut HashMap<String, UserFunction>, s
         })
     }
     fn has_return(statements: &[parser::Statement]) -> bool {
-        statements.iter().any(|statement| match statement {
+        statements.iter().any(|statement| match parser::unwrap_statement(statement) {
             parser::Statement::Return(_) => true,
             parser::Statement::If { then_branch, else_branch, .. } => has_return(then_branch) || has_return(else_branch),
             parser::Statement::While { body, .. } => has_return(body),
@@ -2531,7 +2531,7 @@ fn infer_runtime_function_kinds(functions: &mut HashMap<String, UserFunction>, s
     fn infer_base_return_kind(statements: &[parser::Statement], functions: &HashMap<String, UserFunction>) -> Option<FunctionReturnKind> {
         fn collect(statements: &[parser::Statement], functions: &HashMap<String, UserFunction>, kind: &mut Option<FunctionReturnKind>, has_call: &mut bool, invalid: &mut bool) {
             for statement in statements {
-                match statement {
+                match parser::unwrap_statement(statement) {
                     parser::Statement::Return(parser::Expression::Number(_)) => {
                         if kind.is_some_and(|existing| existing != FunctionReturnKind::Number) { *invalid = true; }
                         *kind = Some(FunctionReturnKind::Number);
@@ -2559,7 +2559,7 @@ fn infer_runtime_function_kinds(functions: &mut HashMap<String, UserFunction>, s
         if invalid || !has_call { None } else { kind }
     }
     fn has_numeric_base_return(statements: &[parser::Statement]) -> bool {
-        statements.iter().any(|statement| match statement {
+        statements.iter().any(|statement| match parser::unwrap_statement(statement) {
             parser::Statement::Return(parser::Expression::Number(_)) => true,
             parser::Statement::If { then_branch, else_branch, .. } => has_numeric_base_return(then_branch) || has_numeric_base_return(else_branch),
             parser::Statement::While { body, .. } => has_numeric_base_return(body),
@@ -2567,7 +2567,7 @@ fn infer_runtime_function_kinds(functions: &mut HashMap<String, UserFunction>, s
         })
     }
     fn has_numeric_operation_return(statements: &[parser::Statement]) -> bool {
-        statements.iter().any(|statement| match statement {
+        statements.iter().any(|statement| match parser::unwrap_statement(statement) {
             parser::Statement::Return(parser::Expression::Binary { op, .. }) => matches!(op, parser::BinaryOp::Subtract | parser::BinaryOp::Multiply | parser::BinaryOp::Divide | parser::BinaryOp::Remainder),
             parser::Statement::If { then_branch, else_branch, .. } => has_numeric_operation_return(then_branch) || has_numeric_operation_return(else_branch),
             parser::Statement::While { body, .. } => has_numeric_operation_return(body),
@@ -2588,7 +2588,7 @@ fn infer_runtime_function_kinds(functions: &mut HashMap<String, UserFunction>, s
         }
         fn visit(function_name: &str, statements: &[parser::Statement], names: &mut HashSet<String>) {
             for statement in statements {
-                match statement {
+                match parser::unwrap_statement(statement) {
                     parser::Statement::Assign { name, value, .. } | parser::Statement::PrivateAssign { name, value } if expression_calls(value, function_name) => { names.insert(name.clone()); }
                     parser::Statement::If { then_branch, else_branch, .. } => { visit(function_name, then_branch, names); visit(function_name, else_branch, names); }
                     parser::Statement::While { body, .. } => visit(function_name, body, names),
@@ -2894,7 +2894,7 @@ fn runtime_function_return_type_summary(
     }
     fn visit(statements: &[parser::Statement], function: &UserFunction, locals: &HashSet<String>, known: &HashMap<String, FunctionReturnKind>, output: &mut Vec<&'static str>) {
         for statement in statements {
-            match statement {
+            match parser::unwrap_statement(statement) {
                 parser::Statement::Return(expression) => output.push(kind(expression, function, locals, known)),
                 parser::Statement::If { then_branch, else_branch, .. } => {
                     visit(then_branch, function, locals, known, output);
@@ -3036,7 +3036,7 @@ fn infer_function_return_kind(
 
     fn visit(statements: &[parser::Statement], parameters: &[String], locals: &HashSet<String>, string_parameters: &[bool], known: &HashMap<String, FunctionReturnKind>, found: &mut Vec<FunctionReturnKind>) {
         for statement in statements {
-            match statement {
+            match parser::unwrap_statement(statement) {
                 parser::Statement::Return(expression) => {
                     if let Some(kind) = infer_expression(expression, parameters, locals, string_parameters, known) { found.push(kind); }
                 }
@@ -3436,7 +3436,7 @@ parser::Expression::Call { name, arguments } if name == "numbertostring" || name
         }
     }
 
-    statements.iter().all(|statement| match statement {
+    statements.iter().all(|statement| match parser::unwrap_statement(statement) {
         parser::Statement::Return(expression) => expression_supported(expression, parameters, locals, string_parameters, known),
         // Match the interpreter: exit in a function terminates that function.
         parser::Statement::Exit(_) => true,
@@ -4695,7 +4695,21 @@ fn c_runtime_statements(
     let pad = "    ".repeat(indent);
     let mut output = String::new();
     for statement in statements {
-        match statement {
+        if let parser::Statement::Located { line, column, statement: inner } = statement {
+            output.push_str(&format!("{pad}cs_runtime_set_location({line}, {column});\\n"));
+            output.push_str(&c_runtime_statements(
+                std::slice::from_ref(inner.as_ref()),
+                parameters,
+                locals,
+                string_parameters,
+                functions,
+                string_return,
+                program_entry,
+                indent,
+            )?);
+            continue;
+        }
+        match parser::unwrap_statement(statement) {
             parser::Statement::Return(expression) => {
                 let mut value = c_runtime_expression(expression, parameters, locals, string_parameters, functions)?;
                 if string_return && (
@@ -4789,7 +4803,7 @@ fn c_runtime_statements(
             },
             parser::Statement::Assign { name, value, .. }
             | parser::Statement::PrivateAssign { name, value } => {
-                if matches!(statement, parser::Statement::Assign { constant: true, .. }) {
+                if matches!(parser::unwrap_statement(statement), parser::Statement::Assign { constant: true, .. }) {
                     if parameters.contains_key(name) {
                         return Err(format!("Runtime-native constant '{name}' cannot replace a function parameter"));
                     }
@@ -4802,12 +4816,12 @@ fn c_runtime_statements(
                 if let Some(global_type) = locals.get(name).filter(|local| local.starts_with("@globalstring:") || local.starts_with("@globalarray") || local.starts_with("@globalnumber:") || local.starts_with("@globalboolean:")) {
                     if global_type.starts_with("@globalstring:") || global_type.starts_with("@globalarray") {
                         if global_type.starts_with("@globalstring:") && matches!(value, parser::Expression::Null) {
-                            let mark_constant = if matches!(statement, parser::Statement::Assign { constant: true, .. }) { format!(" cs_global_mark_constant({name:?});") } else { String::new() };
+                            let mark_constant = if matches!(parser::unwrap_statement(statement), parser::Statement::Assign { constant: true, .. }) { format!(" cs_global_mark_constant({name:?});") } else { String::new() };
                             output.push_str(&format!("{pad}cs_global_set_null({name:?});{mark_constant}\n"));
                         } else {
                             let (value_code, owned) = c_runtime_string_coercion(value, parameters, locals, string_parameters, functions)?;
                             let setter = if global_type.starts_with("@globalarray") { "cs_global_set_array" } else { "cs_global_set_string" };
-                            let mark_constant = if matches!(statement, parser::Statement::Assign { constant: true, .. }) { format!(" cs_global_mark_constant({name:?});") } else { String::new() };
+                            let mark_constant = if matches!(parser::unwrap_statement(statement), parser::Statement::Assign { constant: true, .. }) { format!(" cs_global_mark_constant({name:?});") } else { String::new() };
                             output.push_str(&format!("{pad}{{ char *next_global = {value_code}; {setter}({name:?}, next_global);{mark_constant} {} }}\n",
                                 if owned { "free(next_global);" } else { "" }));
                         }
@@ -4815,13 +4829,13 @@ fn c_runtime_statements(
                         let value_code = if global_type.starts_with("@globalboolean:") { c_runtime_expression(value, parameters, locals, string_parameters, functions)? } else { c_runtime_numeric_expression(value, parameters, locals, string_parameters, functions)? };
                         if global_type.starts_with("@globalboolean:") {
                             output.push_str(&format!("{pad}cs_global_set_boolean({name:?}, (int32_t)({value_code}));{}\n",
-                                if matches!(statement, parser::Statement::Assign { constant: true, .. }) { format!(" cs_global_mark_constant({name:?});") } else { String::new() }));
+                                if matches!(parser::unwrap_statement(statement), parser::Statement::Assign { constant: true, .. }) { format!(" cs_global_mark_constant({name:?});") } else { String::new() }));
                         } else if c_runtime_expression_is_resource(value) {
                             output.push_str(&format!("{pad}cs_global_set_resource({name:?}, (intptr_t)({value_code}));{}\n",
-                                if matches!(statement, parser::Statement::Assign { constant: true, .. }) { format!(" cs_global_mark_constant({name:?});") } else { String::new() }));
+                                if matches!(parser::unwrap_statement(statement), parser::Statement::Assign { constant: true, .. }) { format!(" cs_global_mark_constant({name:?});") } else { String::new() }));
                         } else {
                             output.push_str(&format!("{pad}cs_global_set_number({name:?}, (double)({value_code}));{}\n",
-                                if matches!(statement, parser::Statement::Assign { constant: true, .. }) { format!(" cs_global_mark_constant({name:?});") } else { String::new() }));
+                                if matches!(parser::unwrap_statement(statement), parser::Statement::Assign { constant: true, .. }) { format!(" cs_global_mark_constant({name:?});") } else { String::new() }));
                         }
                     }
                     continue;
@@ -5216,7 +5230,7 @@ fn first_unsupported_runtime_statement_shape(
             ) {
                 continue;
             }
-            match statement {
+            match parser::unwrap_statement(statement) {
                 parser::Statement::If { condition, then_branch, else_branch } => {
                     if let Some(shape) = find(then_branch, function, locals, known_functions) {
                         return Some(shape);

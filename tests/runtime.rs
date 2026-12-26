@@ -918,6 +918,15 @@ fn recursive_and_nested_array_runtime_fixtures_execute_correctly() {
     assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
     assert_eq!(stdout_text(&result), "[1, 2]\n2\n");
 
+    let deep_arrays = compile(&directory, r#"
+deep = [[[1, 2], [3, 4]], [[5, 6], [7, 8]]];
+print deep[1][0][1];
+print deep[0][1];
+"#);
+    let result = Command::new(&deep_arrays).output().unwrap();
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    assert_eq!(stdout_text(&result), "6\n[3, 4]\n");
+
     fs::remove_dir_all(directory).unwrap();
 }
 

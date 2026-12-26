@@ -1762,6 +1762,26 @@ fn stream_write_functions_reject_non_string_arguments() {
 }
 
 #[test]
+fn error_builtin_rejects_non_string_messages() {
+    let directory = temporary_directory("error-message-type");
+    let source = directory.join("program.ces");
+    fs::write(&source, "error 42;").unwrap();
+    let result = Command::new(env!("CARGO_BIN_EXE_csc"))
+        .arg(&source)
+        .arg("-o")
+        .arg(directory.join(if cfg!(windows) { "program.exe" } else { "program" }))
+        .output()
+        .unwrap();
+    assert!(!result.status.success());
+    assert!(
+        String::from_utf8_lossy(&result.stderr).contains("error expects a string message"),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
 fn prompt_and_console_axis_builtins_reject_non_string_arguments() {
     let directory = temporary_directory("string-only-prompt-builtins");
     for (label, source_text, expected) in [

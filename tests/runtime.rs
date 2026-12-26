@@ -1620,6 +1620,32 @@ rpls "Screen replaced";
 }
 
 #[test]
+fn list_input_choices_are_evaluated_left_to_right() {
+    let directory = temporary_directory("runtime-list-input-argument-order");
+    let executable = compile(&directory, r#"
+counter = 0;
+fn nextChoice {
+    counter++;
+    return numberToString(counter);
+    exit;
+}
+choice = listInput(nextChoice(), nextChoice());
+print counter;
+print choice;
+"#);
+    let mut child = Command::new(&executable)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(b"2\\n").unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(stdout_text(&output), "1) 1\\n2) 2\\nChoose an option (1-2): 2\\n2\\n2\\n");
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
 fn input_prompt_and_dynamic_secure_random_selection_work() {
     let directory = temporary_directory("input-and-dynamic-random");
     let executable = compile(&directory, r#"

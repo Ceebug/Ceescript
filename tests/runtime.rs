@@ -920,13 +920,19 @@ fn recursive_and_nested_array_runtime_fixtures_execute_correctly() {
 
     let deep_arrays = compile(&directory, r#"
 deep = [[[1, 2], [3, 4]], [[5, 6], [7, 8]]];
+fn makeNested {
+    return [[9, 10], [11, 12]];
+    exit;
+}
+returnedNested = makeNested();
+print returnedNested[1][0];
 print deep[1][0][1];
 print deep[1][0][1] + 1;
 print deep[0][1];
 "#);
     let result = Command::new(&deep_arrays).output().unwrap();
     assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
-    assert_eq!(stdout_text(&result), "6\n7\n[3, 4]\n");
+    assert_eq!(stdout_text(&result), "11\n6\n7\n[3, 4]\n");
 
     fs::remove_dir_all(directory).unwrap();
 }

@@ -2510,7 +2510,7 @@ fn contains_string_expression(
                 matches!(name.as_str(),
                     "input" | "args.get" | "env.get" | "env.set" | "env.remove" | "stdin.read" | "rpls" | "replacescreen" | "rplacescreen"
                     | "numbertostring" | "numbertohexstring" | "random.secure"
-                    | "system.info" | "terminal.info" | "cursor.hide" | "cursor.show"
+                    | "system.info" | "terminal.info" | "getconsolesize" | "cursor.hide" | "cursor.show"
                     | "cls" | "clear" | "warn" | "info" | "listinput"
                     | "file.list" | "getkey" | "file.watch" | "serial.read"
                     | "serial.write" | "bluetooth.scan" | "bluetooth.pair" | "signal.wait" | "net.receive" | "net.udp.receive")

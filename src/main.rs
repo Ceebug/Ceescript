@@ -3547,7 +3547,10 @@ parser::Expression::Call { name, arguments } if name == "numbertostring" || name
                 let string_addition = *op == parser::BinaryOp::Add
                     && (printable_string_expression(left, parameters, locals, string_parameters, known)
                         || printable_string_expression(right, parameters, locals, string_parameters, known));
-                if string_comparison || string_addition {
+                let numeric_operation = matches!(op, parser::BinaryOp::Add | parser::BinaryOp::Subtract | parser::BinaryOp::Multiply | parser::BinaryOp::Divide | parser::BinaryOp::Remainder | parser::BinaryOp::Equal | parser::BinaryOp::NotEqual | parser::BinaryOp::Greater | parser::BinaryOp::Less | parser::BinaryOp::GreaterEqual | parser::BinaryOp::LessEqual)
+                    && numeric_expression_supported(left, parameters, locals, string_parameters, known)
+                    && numeric_expression_supported(right, parameters, locals, string_parameters, known);
+                if string_comparison || (string_addition && !numeric_operation) || numeric_operation {
                     expression_supported(left, parameters, locals, string_parameters, known)
                         && expression_supported(right, parameters, locals, string_parameters, known)
                 } else {

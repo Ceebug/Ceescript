@@ -3951,7 +3951,7 @@ fn c_runtime_expression(
                             format!("cs_array_splice_owned_ref(&{target}, csc_parent_index, 1, (char *[]){{ csc_nested_array }}, 1)")
                         };
                         format!(
-                            "double csc_nested_length = cs_array_insert_owned_ref(&csc_nested_array, (char *[]){{{}}}, {}, {prepend}); if (!isfinite(csc_nested_length)) {{ free(csc_nested_array); cs_runtime_fail(\"Nested array insertion failed\"); }} csc_nested_array = cs_array_mark_nested_owned(csc_nested_array); if (csc_nested_array == NULL) cs_runtime_fail(\"Nested array allocation failed\"); char *csc_removed_nested = {commit}; if (csc_removed_nested == NULL) cs_runtime_fail(\"Nested array update failed\"); free(csc_removed_nested); csc_nested_length;",
+                            "double csc_nested_length = cs_array_insert_owned_ref(&csc_nested_array, (char *[]){{{}}}, {}, {prepend}); if (!isfinite(csc_nested_length)) {{ free(csc_nested_array); cs_runtime_fail(\"Nested array insertion failed\"); }} csc_nested_array = cs_array_mark_nested_owned(csc_nested_array); if (csc_nested_array == NULL) cs_runtime_fail(\"Nested array allocation failed\"); char *csc_removed_nested = {commit}; if (csc_removed_nested == NULL) cs_runtime_fail(\"Nested array update failed\"); free(csc_removed_nested); csc_nested_length",
                             items.join(", "),
                             items.len()
                         )

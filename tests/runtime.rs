@@ -1224,6 +1224,27 @@ fn tcp_connect_send_receive_and_close_work() {
 }
 
 #[test]
+fn unclosed_tcp_handles_are_released_when_the_program_exits() {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let server = thread::spawn(move || {
+        let (mut connection, _) = listener.accept().unwrap();
+        let mut byte = [0u8; 1];
+        assert_eq!(connection.read(&mut byte).unwrap(), 0);
+    });
+
+    let directory = temporary_directory("runtime-tcp-exit-cleanup");
+    let executable = compile(&directory, &format!(
+        "connection = net.tcp.connect(\"127.0.0.1\" {port}); print \"connected\";"
+    ));
+    let result = Command::new(&executable).output().unwrap();
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    assert_eq!(stdout_text(&result), "connected\n");
+    server.join().unwrap();
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
 fn udp_open_send_receive_and_close_work() {
     let server = UdpSocket::bind(("127.0.0.1", 0)).unwrap();
     let port = server.local_addr().unwrap().port();

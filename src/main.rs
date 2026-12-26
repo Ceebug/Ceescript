@@ -3840,25 +3840,35 @@ fn c_runtime_expression(
                     let global_array = local.starts_with("@globalarray:");
                     let start = c_runtime_expression(&arguments[0], parameters, locals, string_parameters, functions)?;
                     let remove_count = c_runtime_expression(&arguments[1], parameters, locals, string_parameters, functions)?;
-                    let items = arguments[2..].iter().map(|argument| {
-                        if matches!(argument, parser::Expression::Null) {
-                            return Ok("cs_duplicate_text(\"null\")".to_owned());
-                        }
-                        let value = c_runtime_expression(argument, parameters, locals, string_parameters, functions)?;
-                        if c_runtime_expression_is_boolean(argument, locals, functions) {
-                            Ok(format!("cs_boolean_to_string({value})"))
-                        } else if c_runtime_expression_is_string(argument, parameters, locals, string_parameters, functions) {
-                            if c_runtime_expression_is_owned_string(argument, parameters, locals, string_parameters, functions) { Ok(value) }
-                            else { Ok(format!("cs_duplicate_text({value})")) }
+                    let mut declarations = vec![
+                        format!("double csc_array_start = {start};"),
+                        format!("double csc_array_remove_count = {remove_count};"),
+                    ];
+                    let mut items = Vec::new();
+                    for (index, argument) in arguments[2..].iter().enumerate() {
+                        let value = if matches!(argument, parser::Expression::Null) {
+                            "cs_duplicate_text(\"null\")".to_owned()
                         } else {
-                            Ok(format!("cs_number_to_string({value})"))
-                        }
-                    }).collect::<Result<Vec<_>, String>>()?;
-                    if global_array {
-                        Ok(format!("cs_global_array_splice_owned_ref({variable:?}, {start}, {remove_count}, (char *[]){{{}}}, {})", items.join(", "), items.len()))
-                    } else {
-                        Ok(format!("cs_array_splice_owned_ref(&{target}, {start}, {remove_count}, (char *[]){{{}}}, {})", items.join(", "), items.len()))
+                            let value = c_runtime_expression(argument, parameters, locals, string_parameters, functions)?;
+                            if c_runtime_expression_is_boolean(argument, locals, functions) {
+                                format!("cs_boolean_to_string({value})")
+                            } else if c_runtime_expression_is_string(argument, parameters, locals, string_parameters, functions) {
+                                if c_runtime_expression_is_owned_string(argument, parameters, locals, string_parameters, functions) { value }
+                                else { format!("cs_duplicate_text({value})") }
+                            } else {
+                                format!("cs_number_to_string({value})")
+                            }
+                        };
+                        let temporary = format!("csc_splice_item_{index}");
+                        declarations.push(format!("char *{temporary} = {value};"));
+                        items.push(temporary);
                     }
+                    let call = if global_array {
+                        format!("cs_global_array_splice_owned_ref({variable:?}, csc_array_start, csc_array_remove_count, (char *[]){{{}}}, {})", items.join(", "), items.len())
+                    } else {
+                        format!("cs_array_splice_owned_ref(&{target}, csc_array_start, csc_array_remove_count, (char *[]){{{}}}, {})", items.join(", "), items.len())
+                    };
+                    Ok(format!("({{ {} {call}; }})", declarations.join(" ")))
                 }
                 "pop" | "shift" if arguments.is_empty() => {
                     let parser::Expression::Variable(variable) = receiver.as_ref() else {

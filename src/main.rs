@@ -10420,7 +10420,7 @@ fn c_runtime_statements(
                     continue;
                 }
                 if locals.get(name).is_some_and(|local| local.starts_with("@globalnumber:")) {
-                    let value_code = c_runtime_expression(value, parameters, locals, string_parameters, functions)?;
+                    let value_code = c_runtime_numeric_expression(value, parameters, locals, string_parameters, functions)?;
                     let current = format!("cs_global_get_number({name:?})");
                     let next = match op {
                         parser::BinaryOp::Add => format!("{current} + ({value_code})"),
@@ -10437,8 +10437,13 @@ fn c_runtime_statements(
                     .or_else(|| c_runtime_local_name(locals, name))
                     .ok_or_else(|| format!("Unsupported runtime-native compound assignment target '{name}'"))?;
                 let value_expression = value;
-                let value = c_runtime_expression(value_expression, parameters, locals, string_parameters, functions)?;
                 let target_owned = locals.get(name).is_some_and(|local| local.starts_with("@string:") || local.starts_with("@array"));
+                let target_boolean = locals.get(name).is_some_and(|local| local.starts_with("@boolean:"));
+                let value = if runtime_c_parameter_is_string(parameters, string_parameters, name) || target_owned || target_boolean {
+                    c_runtime_expression(value_expression, parameters, locals, string_parameters, functions)?
+                } else {
+                    c_runtime_numeric_expression(value_expression, parameters, locals, string_parameters, functions)?
+                };
                 if (runtime_c_parameter_is_string(parameters, string_parameters, name) || target_owned) && *op == parser::BinaryOp::Add {
                     let (value, value_owned) = c_runtime_string_coercion(value_expression, parameters, locals, string_parameters, functions)?;
                     let helper = match (target_owned, value_owned) {

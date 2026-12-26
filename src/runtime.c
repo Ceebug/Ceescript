@@ -654,11 +654,13 @@ intptr_t cs_process_start(const char *path) {
 int32_t cs_process_wait(intptr_t handle) {
     DWORD exit_code = 0;
     HANDLE process = (HANDLE)handle;
-    if (WaitForSingleObject(process, INFINITE) != WAIT_OBJECT_0 || !GetExitCodeProcess(process, &exit_code)) {
-        return -1;
+    int32_t result = -1;
+    if (process != NULL && process != INVALID_HANDLE_VALUE &&
+        WaitForSingleObject(process, INFINITE) == WAIT_OBJECT_0 && GetExitCodeProcess(process, &exit_code)) {
+        result = (int32_t)exit_code;
     }
-    CloseHandle(process);
-    return (int32_t)exit_code;
+    if (process != NULL && process != INVALID_HANDLE_VALUE) (void)CloseHandle(process);
+    return result;
 }
 
 int32_t cs_process_kill(intptr_t handle) {
@@ -830,9 +832,12 @@ intptr_t cs_process_start(const char *path) {
 
 int32_t cs_process_wait(intptr_t handle) {
     int status = 0;
-    if (waitpid((pid_t)handle, &status, 0) < 0) {
-        return -1;
-}
+    pid_t process = (pid_t)handle;
+    pid_t waited;
+    do {
+        waited = waitpid(process, &status, 0);
+    } while (waited < 0 && errno == EINTR);
+    if (waited < 0) return -1;
     if (WIFEXITED(status)) {
         return WEXITSTATUS(status);
     }

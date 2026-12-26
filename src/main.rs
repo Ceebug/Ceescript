@@ -3669,6 +3669,7 @@ parser::Expression::Call { name, arguments } if name == "numbertostring" || name
             printable_string_expression(expression, parameters, locals, string_parameters, known)
                 || (expression_returns_boolean(expression, locals, known)
                     && expression_supported(expression, parameters, locals, string_parameters, known))
+                || numeric_expression_supported(expression, parameters, locals, string_parameters, known)
                 || (!contains_string_expression(expression, known)
                     && expression_supported(expression, parameters, locals, string_parameters, known))
         },

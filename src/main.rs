@@ -3926,7 +3926,11 @@ fn c_runtime_expression(
                             "cs_duplicate_text(\"null\")".to_owned()
                         } else {
                             let value = c_runtime_expression(argument, parameters, locals, string_parameters, functions)?;
-                            if c_runtime_expression_is_boolean(argument, locals, functions) {
+                            if c_runtime_expression_is_array(argument, locals, functions) {
+                                let owned = c_runtime_expression_is_owned_string(argument, parameters, locals, string_parameters, functions);
+                                let value = if owned { value } else { format!("cs_duplicate_text({value})") };
+                                format!("cs_array_mark_nested_owned({value})")
+                            } else if c_runtime_expression_is_boolean(argument, locals, functions) {
                                 format!("cs_boolean_to_string({value})")
                             } else if c_runtime_expression_is_string(argument, parameters, locals, string_parameters, functions) {
                                 if c_runtime_expression_is_owned_string(argument, parameters, locals, string_parameters, functions) { value }
@@ -3979,7 +3983,11 @@ fn c_runtime_expression(
                             "cs_duplicate_text(\"null\")".to_owned()
                         } else {
                             let value = c_runtime_expression(argument, parameters, locals, string_parameters, functions)?;
-                            if c_runtime_expression_is_boolean(argument, locals, functions) {
+                            if c_runtime_expression_is_array(argument, locals, functions) {
+                                let owned = c_runtime_expression_is_owned_string(argument, parameters, locals, string_parameters, functions);
+                                let value = if owned { value } else { format!("cs_duplicate_text({value})") };
+                                format!("cs_array_mark_nested_owned({value})")
+                            } else if c_runtime_expression_is_boolean(argument, locals, functions) {
                                 format!("cs_boolean_to_string({value})")
                             } else if c_runtime_expression_is_string(argument, parameters, locals, string_parameters, functions) {
                                 if c_runtime_expression_is_owned_string(argument, parameters, locals, string_parameters, functions) { value }

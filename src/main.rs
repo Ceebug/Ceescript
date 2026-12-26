@@ -10355,8 +10355,7 @@ fn generate_runtime_function_source(program: &parser::Program) -> Result<String,
             .collect::<HashMap<_, _>>();
         let mut local_names = collect_runtime_private_names(&function.body).into_iter().collect::<Vec<_>>();
         if name == "__csc_internal_program_entry" {
-            let top_level_constants = collect_runtime_constant_names(&function.body);
-            local_names.retain(|local| !top_level_constants.contains(local));
+            local_names.retain(|local| !function.runtime_global_types.contains_key(local));
         }
         local_names.sort();
         let string_local_names = collect_runtime_string_private_names(

@@ -2611,9 +2611,10 @@ char *cs_input_prompt_owned(char *prompt) {
 }
 
 char *cs_native_env_get_owned(char *name) {
-    if (name == NULL) return NULL;
+    if (name == NULL) cs_runtime_fail("env.get received a null name");
     char *result = cs_native_call(19, name, "", "");
     free(name);
+    if (result == NULL) cs_runtime_fail("env.get could not find the requested variable");
     return result;
 }
 

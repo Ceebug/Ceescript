@@ -4576,9 +4576,12 @@ fn c_runtime_expression(
                     let owned = (takes_array || takes_string)
                         && c_runtime_expression_is_owned_string(argument, parameters, locals, string_parameters, functions);
                     let temporary = format!("csc_call_arg_{index}");
-                    if takes_array || (takes_string && owned) {
+                    if takes_array {
                         prelude.push(format!("char *{temporary} = {value};"));
-                        if owned { cleanup.push(format!("free({temporary});")); }
+                        /* Array arguments transfer ownership to the callee. */
+                    } else if takes_string && owned {
+                        prelude.push(format!("char *{temporary} = {value};"));
+                        cleanup.push(format!("free({temporary});"));
                     } else if takes_string {
                         prelude.push(format!("const char *{temporary} = {value};"));
                     } else {

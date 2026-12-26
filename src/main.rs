@@ -9891,9 +9891,9 @@ fn c_runtime_statements(
                     value = format!("cs_duplicate_text({value})");
                 }
                 if string_return {
-                    output.push_str(&format!("{pad}{{ char *next_result = {value}; free(result); result = next_result; }} goto csc_cleanup;\n"));
+                    output.push_str(&format!("{pad}{{ char *next_result = {value}; free(result); result = next_result; }}\n"));
                 } else {
-                    output.push_str(&format!("{pad}result = {value}; goto csc_cleanup;\n"));
+                    output.push_str(&format!("{pad}result = {value};\n"));
                 }
             }
             parser::Statement::Print(expression) => {

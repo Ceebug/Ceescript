@@ -3938,15 +3938,63 @@ fn c_runtime_expression(
         parser::Expression::UnaryMinus(value) => Ok(format!("(-{})", c_runtime_expression(value, parameters, locals, string_parameters, functions)?)),
         parser::Expression::Binary { left, op, right } => {
             if matches!(op, parser::BinaryOp::And | parser::BinaryOp::Or) {
+                if !c_runtime_expression_is_boolean(left, locals, functions)
+                    || !c_runtime_expression_is_boolean(right, locals, functions)
+                {
+                    return Err("Boolean operators require true or false values".into());
+                }
                 let left_value = c_runtime_expression(left, parameters, locals, string_parameters, functions)?;
                 let right_value = c_runtime_expression(right, parameters, locals, string_parameters, functions)?;
                 let operator = if *op == parser::BinaryOp::And { "&&" } else { "||" };
                 return Ok(format!("({{ __auto_type csc_left = {left_value}; (csc_left {operator} ({right_value})); }})"));
             }
-            let left_is_string = c_runtime_expression_is_string(left, parameters, locals, string_parameters, functions);
-            let right_is_string = c_runtime_expression_is_string(right, parameters, locals, string_parameters, functions);
-            if matches!(op, parser::BinaryOp::Equal | parser::BinaryOp::NotEqual | parser::BinaryOp::Greater | parser::BinaryOp::Less | parser::BinaryOp::GreaterEqual | parser::BinaryOp::LessEqual)
-                && left_is_string && right_is_string {
+
+            let left_is_plain_string = c_runtime_expression_is_plain_string(left, parameters, locals, string_parameters, functions);
+            let right_is_plain_string = c_runtime_expression_is_plain_string(right, parameters, locals, string_parameters, functions);
+            let left_is_array = c_runtime_expression_is_array(left, locals, functions);
+            let right_is_array = c_runtime_expression_is_array(right, locals, functions);
+            let left_is_boolean = c_runtime_expression_is_boolean(left, locals, functions);
+            let right_is_boolean = c_runtime_expression_is_boolean(right, locals, functions);
+            let left_is_numeric = c_runtime_expression_is_numeric(left, parameters, locals, string_parameters, functions);
+            let right_is_numeric = c_runtime_expression_is_numeric(right, parameters, locals, string_parameters, functions);
+            let left_is_null = matches!(left.as_ref(), parser::Expression::Null);
+            let right_is_null = matches!(right.as_ref(), parser::Expression::Null);
+
+            if matches!(op, parser::BinaryOp::Equal | parser::BinaryOp::NotEqual) {
+                if left_is_null && right_is_null {
+                    return Ok(if *op == parser::BinaryOp::Equal { "1" } else { "0" }.into());
+                }
+                if (left_is_plain_string && right_is_plain_string) || (left_is_array && right_is_array) {
+                    let left_value = c_runtime_expression(left, parameters, locals, string_parameters, functions)?;
+                    let right_value = c_runtime_expression(right, parameters, locals, string_parameters, functions)?;
+                    let left_owned = c_runtime_expression_is_owned_string(left, parameters, locals, string_parameters, functions);
+                    let right_owned = c_runtime_expression_is_owned_string(right, parameters, locals, string_parameters, functions);
+                    let helper = match (left_owned, right_owned) {
+                        (true, true) => "cs_string_compare_owned",
+                        (true, false) => "cs_string_compare_left_owned",
+                        (false, true) => "cs_string_compare_right_owned",
+                        (false, false) => "strcmp",
+                    };
+                    let operator = if *op == parser::BinaryOp::Equal { "== 0" } else { "!= 0" };
+                    return Ok(format!("({{ __auto_type csc_left = {left_value}; __auto_type csc_right = {right_value}; ({helper}(csc_left, csc_right) {operator}); }})"));
+                }
+                if left_is_boolean && right_is_boolean {
+                    let left_value = c_runtime_expression(left, parameters, locals, string_parameters, functions)?;
+                    let right_value = c_runtime_expression(right, parameters, locals, string_parameters, functions)?;
+                    let operator = if *op == parser::BinaryOp::Equal { "==" } else { "!=" };
+                    return Ok(format!("({{ int32_t csc_left = {left_value}; int32_t csc_right = {right_value}; (csc_left {operator} csc_right); }})"));
+                }
+                if left_is_numeric && right_is_numeric {
+                    let left_value = c_runtime_numeric_expression(left, parameters, locals, string_parameters, functions)?;
+                    let right_value = c_runtime_numeric_expression(right, parameters, locals, string_parameters, functions)?;
+                    let operator = if *op == parser::BinaryOp::Equal { "==" } else { "!=" };
+                    return Ok(format!("({{ double csc_left = {left_value}; double csc_right = {right_value}; (csc_left {operator} csc_right); }})"));
+                }
+                let operator = if *op == parser::BinaryOp::Equal { "0" } else { "1" };
+                return Ok(operator.into());
+            }
+
+            if left_is_plain_string && right_is_plain_string {
                 let left_value = c_runtime_expression(left, parameters, locals, string_parameters, functions)?;
                 let right_value = c_runtime_expression(right, parameters, locals, string_parameters, functions)?;
                 let left_owned = c_runtime_expression_is_owned_string(left, parameters, locals, string_parameters, functions);
@@ -3958,41 +4006,28 @@ fn c_runtime_expression(
                     (false, false) => "strcmp",
                 };
                 let operator = match op {
-                    parser::BinaryOp::Equal => "== 0", parser::BinaryOp::NotEqual => "!= 0",
-                    parser::BinaryOp::Greater => "> 0", parser::BinaryOp::Less => "< 0",
-                    parser::BinaryOp::GreaterEqual => ">= 0", parser::BinaryOp::LessEqual => "<= 0",
+                    parser::BinaryOp::Greater => "> 0",
+                    parser::BinaryOp::Less => "< 0",
+                    parser::BinaryOp::GreaterEqual => ">= 0",
+                    parser::BinaryOp::LessEqual => "<= 0",
                     _ => unreachable!(),
                 };
                 return Ok(format!("({{ __auto_type csc_left = {left_value}; __auto_type csc_right = {right_value}; ({helper}(csc_left, csc_right) {operator}); }})"));
             }
-            let numeric_addition = *op == parser::BinaryOp::Add
-                && c_runtime_expression_is_numeric(left, parameters, locals, string_parameters, functions)
-                && c_runtime_expression_is_numeric(right, parameters, locals, string_parameters, functions);
-            if *op == parser::BinaryOp::Add && (left_is_string || right_is_string) && !numeric_addition {
-                let (left_value, left_owned) = c_runtime_string_coercion(left, parameters, locals, string_parameters, functions)?;
-                let (right_value, right_owned) = c_runtime_string_coercion(right, parameters, locals, string_parameters, functions)?;
-                let helper = match (left_owned, right_owned) {
-                    (true, true) => "cs_string_concat_owned",
-                    (true, false) => "cs_string_concat_left_owned",
-                    (false, true) => "cs_string_concat_right_owned",
-                    (false, false) => "cs_string_concat",
-                };
-                return Ok(format!("({{ __auto_type csc_left = {left_value}; __auto_type csc_right = {right_value}; {helper}(csc_left, csc_right); }})"));
+
+            if !left_is_numeric || !right_is_numeric {
+                return Err("Comparison requires values of the same comparable type".into());
             }
             let left_value = c_runtime_numeric_expression(left, parameters, locals, string_parameters, functions)?;
             let right_value = c_runtime_numeric_expression(right, parameters, locals, string_parameters, functions)?;
             let operator = match op {
-                parser::BinaryOp::Add => "+", parser::BinaryOp::Subtract => "-",
-                parser::BinaryOp::Multiply => "*", parser::BinaryOp::Divide => "/",
-                parser::BinaryOp::Remainder => "%", parser::BinaryOp::Equal => "==",
-                parser::BinaryOp::NotEqual => "!=", parser::BinaryOp::Greater => ">",
-                parser::BinaryOp::Less => "<", parser::BinaryOp::GreaterEqual => ">=",
-                parser::BinaryOp::LessEqual => "<=", parser::BinaryOp::And | parser::BinaryOp::Or => unreachable!(),
+                parser::BinaryOp::Greater => ">",
+                parser::BinaryOp::Less => "<",
+                parser::BinaryOp::GreaterEqual => ">=",
+                parser::BinaryOp::LessEqual => "<=",
+                _ => unreachable!(),
             };
-            let expression = if *op == parser::BinaryOp::Remainder {
-                "fmod(csc_left, csc_right)".to_owned()
-            } else { format!("(csc_left {operator} csc_right)") };
-            Ok(format!("({{ double csc_left = {left_value}; double csc_right = {right_value}; {expression}; }})"))
+            Ok(format!("({{ double csc_left = {left_value}; double csc_right = {right_value}; (csc_left {operator} csc_right); }})"))
         }
         parser::Expression::Call { name, arguments } if name == "env.set" => {
             if arguments.len() != 2 { return Err("env.set expects exactly two string arguments".into()); }

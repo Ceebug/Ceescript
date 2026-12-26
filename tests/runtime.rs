@@ -915,7 +915,7 @@ fn updateMessage {
 message += updateMessage();
 print message;
 
-fn append(value) {
+fn append value {
     value += "!";
     return value;
     exit;
@@ -924,7 +924,7 @@ original = "base";
 result = append(original);
 print original;
 print result;
-fn replace(value) {
+fn replace value {
     value = "new";
     return value;
     exit;

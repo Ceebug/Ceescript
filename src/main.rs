@@ -37,7 +37,7 @@ use std::{
     process::Command,
     sync::{
         Arc,
-        atomic::{AtomicBool, AtomicUsize, Ordering},
+        atomic::{AtomicBool, Ordering},
     },
     thread::{self, JoinHandle},
     time::Duration,
@@ -864,16 +864,16 @@ fn runtime_function_shape(statements: &[parser::Statement]) -> String {
                 features.push("file.read".into());
                 expression_shape(path, features);
             }
-            parser::Expression::Call { name, arguments } => {
+            parser::Expression::Call { name: _, arguments } => {
                 features.push("call".into());
                 for argument in arguments { expression_shape(argument, features); }
             }
-            parser::Expression::MethodCall { receiver, name, arguments } => {
+            parser::Expression::MethodCall { receiver, name: _, arguments } => {
                 features.push("method".into());
                 expression_shape(receiver, features);
                 for argument in arguments { expression_shape(argument, features); }
             }
-            parser::Expression::Property { receiver, name } => {
+            parser::Expression::Property { receiver, name: _ } => {
                 features.push("property".into());
                 expression_shape(receiver, features);
             }
@@ -1020,22 +1020,6 @@ fn collect_functions(statements: &[parser::Statement]) -> Result<HashMap<String,
     Ok(functions)
 }
 
-fn collect_runtime_constant_names(statements: &[parser::Statement]) -> HashSet<String> {
-    let mut names = HashSet::new();
-    for statement in statements {
-        match parser::unwrap_statement(statement) {
-            parser::Statement::Assign { name, constant: true, .. } => { names.insert(name.clone()); }
-            parser::Statement::If { then_branch, else_branch, .. } => {
-                names.extend(collect_runtime_constant_names(then_branch));
-                names.extend(collect_runtime_constant_names(else_branch));
-            }
-            parser::Statement::While { body, .. } => names.extend(collect_runtime_constant_names(body)),
-            _ => {}
-        }
-    }
-    names
-}
-
 fn collect_runtime_private_names(statements: &[parser::Statement]) -> HashSet<String> {
     let mut names = HashSet::new();
     for statement in statements {
@@ -1110,7 +1094,7 @@ fn runtime_expression_is_string_for_function(
             if let Some(method) = runtime_dotted_method_expression(name, arguments) {
                 runtime_expression_is_string_for_function(&method, parameters, parameter_types, string_locals, known)
             } else {
-                matches!(name.as_str(), "input" | "args.get" | "env.get" | "getconsolesize" | "stdin.read" | "rpls" | "replacescreen" | "rplacescreen" | "numbertostring" | "numbertohexstring" | "random.secure" | "system.info" | "terminal.info" | "getconsolesize" | "cursor.hide" | "cursor.show" | "cls" | "clearscreen" | "clear" | "warn" | "info" | "listinput" | "file.list" | "getkey" | "file.watch" | "serial.read" | "serial.write" | "bluetooth.scan" | "bluetooth.pair" | "signal.wait" | "net.receive" | "net.udp.receive" | "env.set" | "env.remove")
+                matches!(name.as_str(), "input" | "args.get" | "env.get" | "stdin.read" | "rpls" | "replacescreen" | "rplacescreen" | "numbertostring" | "numbertohexstring" | "random.secure" | "system.info" | "terminal.info" | "getconsolesize" | "cursor.hide" | "cursor.show" | "cls" | "clearscreen" | "clear" | "warn" | "info" | "listinput" | "file.list" | "getkey" | "file.watch" | "serial.read" | "serial.write" | "bluetooth.scan" | "bluetooth.pair" | "signal.wait" | "net.receive" | "net.udp.receive" | "env.set" | "env.remove")
                     || known.get(name) == Some(&FunctionReturnKind::String)
             }
         },
@@ -1503,186 +1487,7 @@ fn infer_runtime_string_parameters(
  ) -> Option<Vec<bool>> {
     if function.parameters.is_empty() { return Some(Vec::new()); }
     let mut string_parameters = HashSet::new();
-    let mut other_parameters: HashSet<String> = HashSet::new();
-
-    fn mark_non_string(expression: &parser::Expression, parameters: &[String], marked: &mut HashSet<String>) {
-        match expression {
-            parser::Expression::Variable(name) if parameters.contains(name) => { marked.insert(name.clone()); }
-            parser::Expression::Binary { left, right, .. } => {
-                mark_non_string(left, parameters, marked);
-                mark_non_string(right, parameters, marked);
-            }
-            parser::Expression::UnaryMinus(value) => mark_non_string(value, parameters, marked),
-            parser::Expression::Call { arguments, .. } | parser::Expression::Array(arguments) => {
-                for argument in arguments { mark_non_string(argument, parameters, marked); }
-            }
-            _ => {}
-        }
-    }
-
-    fn visit_expression(expression: &parser::Expression, parameters: &[String], strings: &mut HashSet<String>, others: &mut HashSet<String>) {
-        match expression {
-            parser::Expression::Binary { left, op, right } => {
-                if *op == parser::BinaryOp::Add {
-                    match (&**left, &**right) {
-                        (parser::Expression::Variable(name), parser::Expression::String(_))
-                        | (parser::Expression::String(_), parser::Expression::Variable(name))
-                            if parameters.contains(name) => { strings.insert(name.clone()); }
-                        // Addition of two parameters is type-ambiguous. Let call-site
-                        // inference decide whether they are strings or numbers.
-                        (parser::Expression::Variable(_), parser::Expression::Variable(_)) => {}
-                        (parser::Expression::Variable(name), parser::Expression::Call { .. })
-                        | (parser::Expression::Call { .. }, parser::Expression::Variable(name))
-                            if parameters.contains(name) => { strings.insert(name.clone()); }
-                        (parser::Expression::Call { .. }, parser::Expression::String(_))
-                        | (parser::Expression::String(_), parser::Expression::Call { .. })
-                        | (parser::Expression::FileRead(_), parser::Expression::String(_))
-                        | (parser::Expression::String(_), parser::Expression::FileRead(_)) => {}
-                        _ => mark_non_string(expression, parameters, others),
-                    }
-                    visit_expression(left, parameters, strings, others);
-                    visit_expression(right, parameters, strings, others);
-                    return;
-                }
-                let string_comparison = matches!(op, parser::BinaryOp::Equal | parser::BinaryOp::NotEqual | parser::BinaryOp::Greater | parser::BinaryOp::Less | parser::BinaryOp::GreaterEqual | parser::BinaryOp::LessEqual);
-                if string_comparison {
-                    match (&**left, &**right) {
-                        (parser::Expression::Variable(name), parser::Expression::String(_))
-                        | (parser::Expression::String(_), parser::Expression::Variable(name))
-                            if parameters.contains(name) => { strings.insert(name.clone()); }
-                        (parser::Expression::Variable(left), parser::Expression::Variable(right))
-                            if parameters.contains(left) && parameters.contains(right) => {
-                                strings.insert(left.clone());
-                                strings.insert(right.clone());
-                            }
-                        _ => mark_non_string(expression, parameters, others),
-                    }
-                } else {
-                    mark_non_string(expression, parameters, others);
-                }
-                visit_expression(left, parameters, strings, others);
-                visit_expression(right, parameters, strings, others);
-            }
-            parser::Expression::UnaryMinus(value) => {
-                mark_non_string(value, parameters, others);
-                visit_expression(value, parameters, strings, others);
-            }
-            parser::Expression::Call { name, arguments } if name == "file.isdir" || name == "input" || name == "env.get" || name == "listinput" || name == "stringtonumber" || name == "hexstringtonumber" || name == "warn" || name == "info" => {
-                for argument in arguments {
-                    if let parser::Expression::Variable(variable) = argument {
-                        if parameters.contains(variable) { strings.insert(variable.clone()); }
-                    } else {
-                        visit_expression(argument, parameters, strings, others);
-                    }
-                }
-            }
-            parser::Expression::Call { name, arguments } if matches!(name.as_str(),
-                "abs" | "round" | "floor" | "ceil" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "sqrt" | "pow"
-                | "numbertostring" | "numbertohexstring" | "time.sleep" | "random.secure"
-            ) => {
-                for argument in arguments {
-                    mark_non_string(argument, parameters, others);
-                    visit_expression(argument, parameters, strings, others);
-                }
-            }
-            parser::Expression::Call { arguments, .. } => {
-                for argument in arguments { visit_expression(argument, parameters, strings, others); }
-            }
-            parser::Expression::Array(arguments) => {
-                for argument in arguments {
-                    mark_non_string(argument, parameters, others);
-                    visit_expression(argument, parameters, strings, others);
-                }
-            }
-            parser::Expression::Index(receiver, index) => {
-                if let parser::Expression::Variable(name) = &**receiver {
-                    if parameters.contains(name) { strings.insert(name.clone()); }
-                } else {
-                    visit_expression(receiver, parameters, strings, others);
-                }
-                mark_non_string(index, parameters, others);
-                visit_expression(index, parameters, strings, others);
-            }
-            parser::Expression::MethodCall { receiver, name, arguments } => {
-                if let parser::Expression::Variable(variable) = &**receiver {
-                    if parameters.contains(variable) { strings.insert(variable.clone()); }
-                } else {
-                    visit_expression(receiver, parameters, strings, others);
-                }
-                if name == "indexof" {
-                    for argument in arguments {
-                        if let parser::Expression::Variable(variable) = argument {
-                            if parameters.contains(variable) { strings.insert(variable.clone()); }
-                        } else {
-                            visit_expression(argument, parameters, strings, others);
-                        }
-                    }
-                } else {
-                    for argument in arguments { mark_non_string(argument, parameters, others); }
-                }
-            }
-            parser::Expression::Property { receiver, name } if name == "length" => {
-                if let parser::Expression::Variable(variable) = &**receiver {
-                    if parameters.contains(variable) { strings.insert(variable.clone()); }
-                    else { mark_non_string(receiver, parameters, others); }
-                } else {
-                    visit_expression(receiver, parameters, strings, others);
-                }
-            }
-            parser::Expression::Property { receiver, .. } => mark_non_string(receiver, parameters, others),
-            parser::Expression::FileRead(receiver) => {
-                if let parser::Expression::Variable(name) = &**receiver {
-                    if parameters.contains(name) { strings.insert(name.clone()); }
-                }
-                visit_expression(receiver, parameters, strings, others);
-            }
-            _ => {}
-        }
-    }
-
-    fn visit_statements(statements: &[parser::Statement], parameters: &[String], strings: &mut HashSet<String>, others: &mut HashSet<String>) {
-        for statement in statements {
-            match parser::unwrap_statement(statement) {
-                parser::Statement::Return(expression) | parser::Statement::Exit(expression) | parser::Statement::ExitApp(expression)
-                | parser::Statement::Expression(expression) => visit_expression(expression, parameters, strings, others),
-                parser::Statement::Print(expression) => visit_expression(expression, parameters, strings, others),
-                parser::Statement::Assign { value, .. } | parser::Statement::PrivateAssign { value, .. } => visit_expression(value, parameters, strings, others),
-                parser::Statement::CompoundAssign { name, op, value } => {
-                    if parameters.contains(name) {
-                        if *op == parser::BinaryOp::Add
-                            && (matches!(value, parser::Expression::String(_) | parser::Expression::FileRead(_))
-                                || matches!(value, parser::Expression::Call { .. })
-                                || matches!(value, parser::Expression::Variable(parameter) if strings.contains(parameter))) {
-                            strings.insert(name.clone());
-                        } else {
-                            others.insert(name.clone());
-                        }
-                    }
-                    visit_expression(value, parameters, strings, others);
-                }
-                parser::Statement::Increment { name, .. } => { if parameters.contains(name) { others.insert(name.clone()); } }
-                parser::Statement::If { condition, then_branch, else_branch } => {
-                    visit_expression(condition, parameters, strings, others);
-                    visit_statements(then_branch, parameters, strings, others);
-                    visit_statements(else_branch, parameters, strings, others);
-                }
-                parser::Statement::While { condition, body } => {
-                    visit_expression(condition, parameters, strings, others);
-                    visit_statements(body, parameters, strings, others);
-                }
-                parser::Statement::FileWrite { path, contents, .. } => {
-                    visit_expression(path, parameters, strings, others);
-                    visit_expression(contents, parameters, strings, others);
-                }
-                parser::Statement::FileCreate(path) | parser::Statement::FileDelete(path) => visit_expression(path, parameters, strings, others),
-                parser::Statement::FileRename { source, destination } => {
-                    visit_expression(source, parameters, strings, others);
-                    visit_expression(destination, parameters, strings, others);
-                }
-                _ => {}
-            }
-        }
-    }
+    let other_parameters: HashSet<String> = HashSet::new();
 
     fn string_slice_receiver(expression: &parser::Expression) -> Option<String> {
         match expression {
@@ -1943,15 +1748,15 @@ fn infer_callsite_parameter_types(
                 }
                 parser::Statement::If { condition, then_branch, else_branch } => {
                     visit_expression(condition, functions, &current_variables, hints, conflicts);
-                    let mut then_variables = current_variables.clone();
-                    let mut else_variables = current_variables.clone();
+                    let then_variables = current_variables.clone();
+                    let else_variables = current_variables.clone();
                     visit_statements(then_branch, functions, &then_variables, hints, conflicts);
                     visit_statements(else_branch, functions, &else_variables, hints, conflicts);
                     current_variables.retain(|name, value_type| then_variables.get(name) == Some(value_type) && else_variables.get(name) == Some(value_type));
                 }
                 parser::Statement::While { condition, body } => {
                     visit_expression(condition, functions, &current_variables, hints, conflicts);
-                    let mut body_variables = current_variables.clone();
+                    let body_variables = current_variables.clone();
                     visit_statements(body, functions, &body_variables, hints, conflicts);
                 }
                 parser::Statement::Function { parameters: function_parameters, body, .. } => {
@@ -3019,7 +2824,7 @@ fn infer_function_return_kind(
             parser::Expression::MethodCall { name, .. } if matches!(name.as_str(), "contains" | "includes") => Some(FunctionReturnKind::Boolean),
             parser::Expression::MethodCall { name, .. } if matches!(name.as_str(), "length" | "indexof" | "append" | "prepend" | "push" | "unshift") => Some(FunctionReturnKind::Number),
             parser::Expression::Call { name, .. } if name == "file.isdir" => Some(FunctionReturnKind::Boolean),
-            parser::Expression::Call { name, .. } if matches!(name.as_str(), "net.receive" | "net.udp.receive" | "input" | "args.get" | "env.get" | "getconsolesize" | "stdin.read" | "numbertostring" | "numbertohexstring" | "random.secure" | "system.info" | "terminal.info" | "cursor.hide" | "cursor.show" | "cls" | "clearscreen" | "clear" | "warn" | "info" | "listinput" | "file.list" | "getkey" | "file.watch" | "serial.read" | "serial.write" | "bluetooth.scan" | "bluetooth.pair" | "signal.wait" | "env.set" | "env.remove" | "net.receive" | "net.udp.receive" | "args.get") => Some(FunctionReturnKind::String),
+            parser::Expression::Call { name, .. } if matches!(name.as_str(), "net.receive" | "net.udp.receive" | "input" | "args.get" | "env.get" | "getconsolesize" | "stdin.read" | "numbertostring" | "numbertohexstring" | "random.secure" | "system.info" | "terminal.info" | "cursor.hide" | "cursor.show" | "cls" | "clearscreen" | "clear" | "warn" | "info" | "listinput" | "file.list" | "getkey" | "file.watch" | "serial.read" | "serial.write" | "bluetooth.scan" | "bluetooth.pair" | "signal.wait" | "env.set" | "env.remove" | "args.get") => Some(FunctionReturnKind::String),
             parser::Expression::Call { name, .. } if matches!(name.as_str(), "stringtonumber" | "hexstringtonumber" | "time.sleep" | "process.start" | "process.wait" | "process.kill" | "net.tcp.connect" | "net.udp.open" | "net.send" | "net.close" | "net.udp.send") => Some(FunctionReturnKind::Number),
             parser::Expression::Call { name, arguments } => {
                 if matches!(name.as_str(), "rpls" | "replacescreen" | "rplacescreen") {
@@ -5276,7 +5081,7 @@ fn first_unsupported_runtime_statement_shape(
                         matches!(condition, parser::Expression::Boolean(_) | parser::Expression::Binary { op: parser::BinaryOp::Equal | parser::BinaryOp::NotEqual | parser::BinaryOp::Greater | parser::BinaryOp::Less | parser::BinaryOp::GreaterEqual | parser::BinaryOp::LessEqual | parser::BinaryOp::And | parser::BinaryOp::Or, .. })
                             || matches!(condition, parser::Expression::MethodCall { name, .. } if matches!(name.as_str(), "contains" | "includes")),
                         function.runtime_global_types,
-                    ));;
+                    ));
                 }
                 parser::Statement::While { body, .. } => {
                     if let Some(shape) = find(body, function, locals, known_functions) {

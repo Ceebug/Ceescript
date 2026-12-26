@@ -3517,6 +3517,14 @@ parser::Expression::Call { name, arguments } if name == "numbertostring" || name
 }
 
 
+fn c_runtime_expression_is_resource(expression: &parser::Expression) -> bool {
+    matches!(
+        expression,
+        parser::Expression::Call { name, .. }
+            if matches!(name.as_str(), "process.start" | "net.tcp.connect" | "net.udp.open")
+    )
+}
+
 fn c_runtime_expression_is_numeric(
     expression: &parser::Expression,
     parameters: &HashMap<String, usize>,
@@ -4807,6 +4815,9 @@ fn c_runtime_statements(
                         let value_code = if global_type.starts_with("@globalboolean:") { c_runtime_expression(value, parameters, locals, string_parameters, functions)? } else { c_runtime_numeric_expression(value, parameters, locals, string_parameters, functions)? };
                         if global_type.starts_with("@globalboolean:") {
                             output.push_str(&format!("{pad}cs_global_set_boolean({name:?}, (int32_t)({value_code}));{}\n",
+                                if matches!(statement, parser::Statement::Assign { constant: true, .. }) { format!(" cs_global_mark_constant({name:?});") } else { String::new() }));
+                        } else if c_runtime_expression_is_resource(value) {
+                            output.push_str(&format!("{pad}cs_global_set_resource({name:?}, (intptr_t)({value_code}));{}\n",
                                 if matches!(statement, parser::Statement::Assign { constant: true, .. }) { format!(" cs_global_mark_constant({name:?});") } else { String::new() }));
                         } else {
                             output.push_str(&format!("{pad}cs_global_set_number({name:?}, (double)({value_code}));{}\n",

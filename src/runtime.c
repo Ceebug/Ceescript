@@ -1351,6 +1351,12 @@ static void cs_list_input_free_choices(char **choices, size_t count) {
 char *cs_list_input(const char *packed_choices);
 char *cs_array_build(const char *const *items, size_t count);
 
+char *cs_list_input_checked(const char *packed_choices) {
+    char *result = cs_list_input(packed_choices);
+    if (result == NULL) cs_runtime_fail("listInput failed");
+    return result;
+}
+
 char *cs_list_input_values_owned(size_t count, const char *const *values, const uint8_t *owned) {
     char *packed = cs_array_build(values, count);
     if (owned != NULL) {
@@ -1358,14 +1364,15 @@ char *cs_list_input_values_owned(size_t count, const char *const *values, const 
             if (owned[index] != 0) free((void *)values[index]);
         }
     }
-    if (packed == NULL) return NULL;
-    char *result = cs_list_input(packed);
+    if (packed == NULL) cs_runtime_fail("listInput could not build its choices");
+    char *result = cs_list_input_checked(packed);
     free(packed);
     return result;
 }
 
 char *cs_list_input_owned(char *packed_choices) {
-    char *result = cs_list_input(packed_choices);
+    if (packed_choices == NULL) cs_runtime_fail("listInput choices are null");
+    char *result = cs_list_input_checked(packed_choices);
     free(packed_choices);
     return result;
 }

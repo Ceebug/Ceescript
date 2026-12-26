@@ -4804,21 +4804,24 @@ fn c_runtime_statements(
                     if *op != parser::BinaryOp::Add { return Err("String globals only support += in runtime-native functions".into()); }
                     let (right_value, right_owned) = c_runtime_string_coercion(value, parameters, locals, string_parameters, functions)?;
                     let concat = if right_owned { "cs_string_concat_owned" } else { "cs_string_concat_left_owned" };
-                    output.push_str(&format!("{pad}{{ char *next_global = {concat}(cs_global_get_string_owned({name:?}), {right_value}); cs_global_set_string({name:?}, next_global); free(next_global); }}\n"));
+                    output.push_str(&format!(
+                        "{pad}{{ char *csc_compound_left = cs_global_get_string_owned({name:?}); char *csc_compound_right = {right_value}; char *next_global = {concat}(csc_compound_left, csc_compound_right); cs_global_set_string({name:?}, next_global); free(next_global); }}\n"
+                    ));
                     continue;
                 }
                 if locals.get(name).is_some_and(|local| local.starts_with("@globalnumber:")) {
                     let value_code = c_runtime_numeric_expression(value, parameters, locals, string_parameters, functions)?;
-                    let current = format!("cs_global_get_number({name:?})");
-                    let next = match op {
-                        parser::BinaryOp::Add => format!("{current} + ({value_code})"),
-                        parser::BinaryOp::Subtract => format!("{current} - ({value_code})"),
-                        parser::BinaryOp::Multiply => format!("{current} * ({value_code})"),
-                        parser::BinaryOp::Divide => format!("{current} / ({value_code})"),
-                        parser::BinaryOp::Remainder => format!("fmod({current}, ({value_code}))"),
+                    let expression = match op {
+                        parser::BinaryOp::Add => "csc_compound_left + csc_compound_right",
+                        parser::BinaryOp::Subtract => "csc_compound_left - csc_compound_right",
+                        parser::BinaryOp::Multiply => "csc_compound_left * csc_compound_right",
+                        parser::BinaryOp::Divide => "csc_compound_left / csc_compound_right",
+                        parser::BinaryOp::Remainder => "fmod(csc_compound_left, csc_compound_right)",
                         _ => return Err("Unsupported runtime-native compound assignment operator".into()),
                     };
-                    output.push_str(&format!("{pad}cs_global_set_number({name:?}, {next});\n"));
+                    output.push_str(&format!(
+                        "{pad}{{ double csc_compound_left = cs_global_get_number({name:?}); double csc_compound_right = {value_code}; cs_global_set_number({name:?}, {expression}); }}\n"
+                    ));
                     continue;
                 }
                 let target = parameters.get(name).map(|index| format!("arg{index}"))
@@ -4834,23 +4837,24 @@ fn c_runtime_statements(
                 };
                 if (runtime_c_parameter_is_string(parameters, string_parameters, name) || target_owned) && *op == parser::BinaryOp::Add {
                     let (value, value_owned) = c_runtime_string_coercion(value_expression, parameters, locals, string_parameters, functions)?;
-                    let helper = match (target_owned, value_owned) {
-                        (true, true) => "cs_string_concat_owned",
-                        (true, false) => "cs_string_concat_left_owned",
-                        (false, true) => "cs_string_concat_right_owned",
-                        (false, false) => "cs_string_concat",
-                    };
-                    output.push_str(&format!("{pad}{target} = {helper}({target}, {value});\n"));
+                    let helper = if value_owned { "cs_string_concat_owned" } else { "cs_string_concat_left_owned" };
+                    output.push_str(&format!(
+                        "{pad}{{ char *csc_compound_left = cs_duplicate_text({target}); char *csc_compound_right = {value}; char *csc_compound_result = {helper}(csc_compound_left, csc_compound_right); {} {target} = csc_compound_result; }}\n",
+                        if target_owned { format!("free({target});") } else { String::new() }
+                    ));
                     continue;
                 }
-                match op {
-                    parser::BinaryOp::Add => output.push_str(&format!("{pad}{target} += ({value});\n")),
-                    parser::BinaryOp::Subtract => output.push_str(&format!("{pad}{target} -= ({value});\n")),
-                    parser::BinaryOp::Multiply => output.push_str(&format!("{pad}{target} *= ({value});\n")),
-                    parser::BinaryOp::Divide => output.push_str(&format!("{pad}{target} /= ({value});\n")),
-                    parser::BinaryOp::Remainder => output.push_str(&format!("{pad}{target} = fmod({target}, ({value}));\n")),
+                let expression = match op {
+                    parser::BinaryOp::Add => "csc_compound_left + csc_compound_right",
+                    parser::BinaryOp::Subtract => "csc_compound_left - csc_compound_right",
+                    parser::BinaryOp::Multiply => "csc_compound_left * csc_compound_right",
+                    parser::BinaryOp::Divide => "csc_compound_left / csc_compound_right",
+                    parser::BinaryOp::Remainder => "fmod(csc_compound_left, csc_compound_right)",
                     _ => return Err("Unsupported runtime-native compound assignment operator".into()),
-                }
+                };
+                output.push_str(&format!(
+                    "{pad}{{ double csc_compound_left = {target}; double csc_compound_right = {value}; {target} = {expression}; }}\n"
+                ));
             }
             parser::Statement::If { condition, then_branch, else_branch } => {
                 output.push_str(&format!("{pad}if ({}) {{\n", c_runtime_expression(condition, parameters, locals, string_parameters, functions)?));

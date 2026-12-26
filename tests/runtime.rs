@@ -1762,6 +1762,35 @@ fn stream_write_functions_reject_non_string_arguments() {
 }
 
 #[test]
+fn conversion_builtins_reject_wrong_argument_types() {
+    let directory = temporary_directory("conversion-argument-types");
+    for (label, source_text, expected) in [
+        ("number-to-string", "numberToString(\"42\");", "numbertostring expects a number argument"),
+        ("number-to-hex", "numberToHexString(\"42\");", "numbertohexstring expects a number argument"),
+        ("string-to-number", "stringToNumber(42);", "stringtonumber expects a string argument"),
+        ("hex-to-number", "hexStringToNumber(42);", "hexstringtonumber expects a string argument"),
+    ] {
+        let case_directory = directory.join(label);
+        fs::create_dir_all(&case_directory).unwrap();
+        let source = case_directory.join("program.ces");
+        fs::write(&source, source_text).unwrap();
+        let result = Command::new(env!("CARGO_BIN_EXE_csc"))
+            .arg(&source)
+            .arg("-o")
+            .arg(case_directory.join(if cfg!(windows) { "program.exe" } else { "program" }))
+            .output()
+            .unwrap();
+        assert!(!result.status.success(), "{label} unexpectedly compiled");
+        assert!(
+            String::from_utf8_lossy(&result.stderr).contains(expected),
+            "{label}: {}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+    }
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
 fn error_builtin_rejects_non_string_messages() {
     let directory = temporary_directory("error-message-type");
     let source = directory.join("program.ces");

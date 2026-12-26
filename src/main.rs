@@ -9391,7 +9391,37 @@ fn c_runtime_expression(
                         return Err(format!("Runtime-native function '{name}' received an argument with the wrong type"));
                     }
                 }
-                Ok(format!("{}({args})", runtime_function_symbol(name)))
+                let mut prelude = Vec::new();
+                let mut call_arguments = Vec::with_capacity(arguments.len());
+                let mut cleanup = Vec::new();
+                for (index, argument) in arguments.iter().enumerate() {
+                    let value = c_runtime_expression(argument, parameters, locals, string_parameters, functions)?;
+                    let takes_string = function.runtime_string_parameters.get(index).copied().unwrap_or(false)
+                        || function.runtime_array_parameters.get(index).copied().unwrap_or(false);
+                    if takes_string && c_runtime_expression_is_owned_string(argument, parameters, locals, string_parameters, functions) {
+                        let temporary = format!("csc_call_arg_{index}");
+                        prelude.push(format!("char *{temporary} = {value};"));
+                        call_arguments.push(temporary.clone());
+                        cleanup.push(format!("free({temporary});"));
+                    } else {
+                        call_arguments.push(value);
+                    }
+                }
+                let call = format!("{}({})", runtime_function_symbol(name), call_arguments.join(", "));
+                if prelude.is_empty() {
+                    Ok(call)
+                } else {
+                    let return_type = match function.runtime_kind.unwrap() {
+                        FunctionReturnKind::Number => "double",
+                        FunctionReturnKind::Boolean => "int32_t",
+                        FunctionReturnKind::String => "char *",
+                    };
+                    Ok(format!(
+                        "({{ {} {return_type} csc_call_result = {call}; {} csc_call_result; }})",
+                        prelude.join(" "),
+                        cleanup.join(" "),
+                    ))
+                }
             } else {
                 let builtin = match name.as_str() {
                     "abs" => "fabs", "round" => "round", "floor" => "floor", "ceil" => "ceil",

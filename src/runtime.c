@@ -101,6 +101,8 @@ static void cs_reset_terminal(void) {
     }
 }
 
+static int cs_write_styled(FILE *stream, const char *text);
+
 static int cs_runtime_error_line = 0;
 static int cs_runtime_error_column = 0;
 
@@ -121,7 +123,8 @@ void cs_runtime_fail(const char *message) {
     } else {
         (void)fputs("Ceescript runtime error: ", stderr);
     }
-    (void)fputs(message == NULL ? "operation failed" : message, stderr);
+    const char *detail = message == NULL ? "operation failed" : message;
+    if (cs_write_styled(stderr, detail) != 0) (void)fputs(detail, stderr);
     (void)fputc(10, stderr);
     (void)fflush(stderr);
     cs_reset_terminal();

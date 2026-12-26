@@ -1449,7 +1449,10 @@ fn c_runtime_array_depth(
             if depths.iter().all(|depth| *depth > 0) { 1 + depths.into_iter().min().unwrap_or(0) } else { 1 }
         }
         parser::Expression::Variable(name) => locals.get(name).and_then(|local| {
-            if local.starts_with("@globalarray:") || local.starts_with("@array:") {
+            if let Some(rest) = local.strip_prefix("@globalarray") {
+                let (depth, _) = rest.split_once(':')?;
+                Some(depth.parse::<usize>().ok().filter(|depth| *depth >= 2).unwrap_or(1))
+            } else if local.starts_with("@array:") {
                 Some(1)
             } else {
                 let rest = local.strip_prefix("@array")?;
@@ -3491,7 +3494,7 @@ parser::Expression::Call { name, arguments } if name == "numbertostring" || name
                 && printable_string_expression(destination, parameters, locals, string_parameters, known),
         parser::Statement::Assign { name, value, constant: _ } =>
             (parameters.contains(name) || locals.contains(name))
-                && if locals.get(name).is_some_and(|local| local.starts_with("@globalstring:") || local.starts_with("@globalarray:")) {
+                && if locals.get(name).is_some_and(|local| local.starts_with("@globalstring:") || local.starts_with("@globalarray")) {
                     expression_supported(value, parameters, locals, string_parameters, known)
                 } else if runtime_parameter_is_string(parameters, string_parameters, name) || runtime_local_is_string(locals, name) {
                     printable_string_expression(value, parameters, locals, string_parameters, known)
@@ -3560,9 +3563,9 @@ fn c_runtime_expression_is_numeric(
         parser::Expression::Variable(name) => {
             if parameters.contains_key(name) {
                 !runtime_c_parameter_is_string(parameters, string_parameters, name)
-                    && !locals.get(name).is_some_and(|local| local.starts_with("@boolean:") || local.starts_with("@globalboolean:") || local.starts_with("@array") || local.starts_with("@globalarray:"))
+                    && !locals.get(name).is_some_and(|local| local.starts_with("@boolean:") || local.starts_with("@globalboolean:") || local.starts_with("@array") || local.starts_with("@globalarray"))
             } else {
-                locals.get(name).is_some_and(|local| !local.starts_with("@string:") && !local.starts_with("@globalstring:") && !local.starts_with("@boolean:") && !local.starts_with("@globalboolean:") && !local.starts_with("@array") && !local.starts_with("@globalarray:"))
+                locals.get(name).is_some_and(|local| !local.starts_with("@string:") && !local.starts_with("@globalstring:") && !local.starts_with("@boolean:") && !local.starts_with("@globalboolean:") && !local.starts_with("@array") && !local.starts_with("@globalarray"))
             }
         }
         parser::Expression::Index(receiver, _) => c_runtime_expression_is_array(receiver, locals, functions),
@@ -3589,7 +3592,7 @@ fn c_runtime_expression_is_string(
     match expression {
         parser::Expression::Null | parser::Expression::String(_) | parser::Expression::FileRead(_) | parser::Expression::Array(_) | parser::Expression::Index(_, _) => true,
         parser::Expression::Variable(name) => runtime_c_parameter_is_string(parameters, string_parameters, name)
-            || locals.get(name).is_some_and(|local| local.starts_with("@string:") || local.starts_with("@array") || local.starts_with("@globalstring:") || local.starts_with("@globalarray:")),
+            || locals.get(name).is_some_and(|local| local.starts_with("@string:") || local.starts_with("@array") || local.starts_with("@globalstring:") || local.starts_with("@globalarray")),
         parser::Expression::Binary { left, op: parser::BinaryOp::Add, right } => {
             if c_runtime_expression_is_numeric(left, parameters, locals, string_parameters, functions)
                 && c_runtime_expression_is_numeric(right, parameters, locals, string_parameters, functions) {
@@ -3870,7 +3873,7 @@ fn c_runtime_expression(
         parser::Expression::Variable(name) => parameters.get(name)
             .map(|index| format!("arg{index}"))
             .or_else(|| locals.get(name).map(|local| {
-                if local.starts_with("@globalstring:") || local.starts_with("@globalarray:") {
+                if local.starts_with("@globalstring:") || local.starts_with("@globalarray") {
                     format!("cs_global_get_string_owned({name:?})")
                 } else if local.starts_with("@globalboolean:") {
                     format!("cs_global_get_boolean({name:?})")
@@ -3927,11 +3930,11 @@ fn c_runtime_expression(
                     let parser::Expression::Variable(variable) = receiver.as_ref() else {
                         return Err("Runtime-native array insertion requires a mutable local array receiver".into());
                     };
-                    let Some(local) = locals.get(variable).filter(|local| local.starts_with("@array") || local.starts_with("@globalarray:")) else {
+                    let Some(local) = locals.get(variable).filter(|local| local.starts_with("@array") || local.starts_with("@globalarray")) else {
                         return Err("Runtime-native array insertion requires a mutable array receiver".into());
                     };
                     let target = strip_runtime_array_marker(local).unwrap_or(variable);
-                    let global_array = local.starts_with("@globalarray:");
+                    let global_array = local.starts_with("@globalarray");
                     let mut declarations = Vec::new();
                     let mut items = Vec::new();
                     for (index, argument) in arguments.iter().enumerate() {
@@ -3964,11 +3967,11 @@ fn c_runtime_expression(
                     let parser::Expression::Variable(variable) = receiver.as_ref() else {
                         return Err("Runtime-native array splice requires a mutable local array receiver".into());
                     };
-                    let Some(local) = locals.get(variable).filter(|local| local.starts_with("@array") || local.starts_with("@globalarray:")) else {
+                    let Some(local) = locals.get(variable).filter(|local| local.starts_with("@array") || local.starts_with("@globalarray")) else {
                         return Err("Runtime-native array splice requires a mutable array receiver".into());
                     };
                     let target = strip_runtime_array_marker(local).unwrap_or(variable);
-                    let global_array = local.starts_with("@globalarray:");
+                    let global_array = local.starts_with("@globalarray");
                     let start = c_runtime_expression(&arguments[0], parameters, locals, string_parameters, functions)?;
                     let remove_count = c_runtime_expression(&arguments[1], parameters, locals, string_parameters, functions)?;
                     let mut declarations = vec![
@@ -4005,10 +4008,10 @@ fn c_runtime_expression(
                     let parser::Expression::Variable(variable) = receiver.as_ref() else {
                         return Err(format!("Runtime-native array '{name}' requires a mutable local array receiver"));
                     };
-                    let Some(local) = locals.get(variable).filter(|local| local.starts_with("@array") || local.starts_with("@globalarray:")) else {
+                    let Some(local) = locals.get(variable).filter(|local| local.starts_with("@array") || local.starts_with("@globalarray")) else {
                         return Err(format!("Runtime-native array '{name}' requires a mutable array receiver"));
                     };
-                    if local.starts_with("@globalarray:") {
+                    if local.starts_with("@globalarray") {
                         Ok(format!("cs_global_array_remove_owned_ref({variable:?}, {})", if name == "shift" { 1 } else { 0 }))
                     } else {
                         let target = strip_runtime_array_marker(local).unwrap();
@@ -4515,7 +4518,7 @@ fn c_runtime_expression(
                         parser::Expression::Number(_) => true,
                         parser::Expression::Variable(variable) => locals.get(variable).is_some_and(|local|
                             !local.starts_with("@string:") && strip_runtime_array_marker(local).is_none()
-                                && !local.starts_with("@globalstring:") && !local.starts_with("@globalarray:") && !local.starts_with("@globalboolean:"))
+                                && !local.starts_with("@globalstring:") && !local.starts_with("@globalarray") && !local.starts_with("@globalboolean:"))
                             || (parameters.contains_key(variable) && !runtime_c_parameter_is_string(parameters, string_parameters, variable) && !locals.get(variable).is_some_and(|local| local.starts_with("@boolean:"))),
                         parser::Expression::Index(receiver, _) => c_runtime_expression_is_array(receiver, locals, functions),
                         parser::Expression::UnaryMinus(value) => argument_is_number(value, parameters, locals, string_parameters, functions),
@@ -4780,8 +4783,8 @@ fn c_runtime_statements(
                         output.push_str(&format!("{pad}if ({local_name}_initialized) {{ (void)cs_stderr_write(\"Ceescript runtime error: constant '{escaped_name}' cannot be reassigned\\n\"); exit(EXIT_FAILURE); }} {local_name}_initialized = 1;\n"));
                     }
                 }
-                if let Some(global_type) = locals.get(name).filter(|local| local.starts_with("@globalstring:") || local.starts_with("@globalarray:") || local.starts_with("@globalnumber:") || local.starts_with("@globalboolean:")) {
-                    if global_type.starts_with("@globalstring:") || global_type.starts_with("@globalarray:") {
+                if let Some(global_type) = locals.get(name).filter(|local| local.starts_with("@globalstring:") || local.starts_with("@globalarray") || local.starts_with("@globalnumber:") || local.starts_with("@globalboolean:")) {
+                    if global_type.starts_with("@globalstring:") || global_type.starts_with("@globalarray") {
                         let (value_code, owned) = c_runtime_string_coercion(value, parameters, locals, string_parameters, functions)?;
                         let mark_constant = if matches!(statement, parser::Statement::Assign { constant: true, .. }) { format!(" cs_global_mark_constant({name:?});") } else { String::new() };
                         output.push_str(&format!("{pad}{{ char *next_global = {value_code}; cs_global_set_string({name:?}, next_global);{mark_constant} {} }}\n",
@@ -4831,7 +4834,7 @@ fn c_runtime_statements(
                 output.push_str(&format!("{pad}{target} += ({amount:?});\n"));
             }
             parser::Statement::CompoundAssign { name, op, value } => {
-                if locals.get(name).is_some_and(|local| local.starts_with("@globalstring:") || local.starts_with("@globalarray:")) {
+                if locals.get(name).is_some_and(|local| local.starts_with("@globalstring:") || local.starts_with("@globalarray")) {
                     if *op != parser::BinaryOp::Add { return Err("String globals only support += in runtime-native functions".into()); }
                     let (right_value, right_owned) = c_runtime_string_coercion(value, parameters, locals, string_parameters, functions)?;
                     let concat = if right_owned { "cs_string_concat_owned" } else { "cs_string_concat_left_owned" };
@@ -5013,7 +5016,7 @@ fn generate_runtime_function_source(program: &parser::Program) -> Result<String,
         for (global, kind) in &function.runtime_global_types {
             if parameters.contains_key(global) || locals.contains_key(global) { continue; }
             let marker = match kind {
-                FunctionReturnKind::String if function.runtime_global_arrays.contains(global) => format!("@globalarray:{global}"),
+                FunctionReturnKind::String if function.runtime_global_arrays.contains(global) => { let depth = function.runtime_global_array_depths.get(global).copied().unwrap_or(1); if depth > 1 { format!("@globalarray{depth}:{global}") } else { format!("@globalarray:{global}") } },
                 FunctionReturnKind::String => format!("@globalstring:{global}"),
                 FunctionReturnKind::Boolean => format!("@globalboolean:{global}"),
                 FunctionReturnKind::Number => format!("@globalnumber:{global}"),

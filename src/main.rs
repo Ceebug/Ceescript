@@ -7360,6 +7360,13 @@ let ftell_id = module
             .map_err(|e| e.to_string())?;
         let runtime_init_ref = module.declare_func_in_func(runtime_init_id, builder.func);
         builder.ins().call(runtime_init_ref, &[]);
+        let mut runtime_args_signature = module.make_signature();
+        runtime_args_signature.params.push(AbiParam::new(types::I32));
+        runtime_args_signature.params.push(AbiParam::new(pointer_type));
+        let runtime_args_id = module.declare_function("cs_runtime_set_arguments", Linkage::Import, &runtime_args_signature)
+            .map_err(|e| e.to_string())?;
+        let runtime_args_ref = module.declare_func_in_func(runtime_args_id, builder.func);
+        builder.ins().call(runtime_args_ref, &[argc, argv]);
 
         let mut variables = HashMap::<String, Value>::new();
         let mut constants = HashSet::<String>::new();

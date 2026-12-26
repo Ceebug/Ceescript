@@ -2789,6 +2789,36 @@ fn infer_runtime_function_kinds(functions: &mut HashMap<String, UserFunction>, s
             _ => false,
         })
     }
+    fn infer_base_return_kind(statements: &[parser::Statement], functions: &HashMap<String, UserFunction>) -> Option<FunctionReturnKind> {
+        fn collect(statements: &[parser::Statement], functions: &HashMap<String, UserFunction>, kind: &mut Option<FunctionReturnKind>, has_call: &mut bool, invalid: &mut bool) {
+            for statement in statements {
+                match statement {
+                    parser::Statement::Return(parser::Expression::Number(_)) => {
+                        if kind.is_some_and(|existing| existing != FunctionReturnKind::Number) { *invalid = true; }
+                        *kind = Some(FunctionReturnKind::Number);
+                    }
+                    parser::Statement::Return(parser::Expression::Boolean(_)) => {
+                        if kind.is_some_and(|existing| existing != FunctionReturnKind::Boolean) { *invalid = true; }
+                        *kind = Some(FunctionReturnKind::Boolean);
+                    }
+                    parser::Statement::Return(parser::Expression::String(_) | parser::Expression::Null) => {
+                        if kind.is_some_and(|existing| existing != FunctionReturnKind::String) { *invalid = true; }
+                        *kind = Some(FunctionReturnKind::String);
+                    }
+                    parser::Statement::Return(parser::Expression::Call { name, .. }) if functions.contains_key(name) => *has_call = true,
+                    parser::Statement::Return(_) => *invalid = true,
+                    parser::Statement::If { then_branch, else_branch, .. } => { collect(then_branch, functions, kind, has_call, invalid); collect(else_branch, functions, kind, has_call, invalid); }
+                    parser::Statement::While { body, .. } => collect(body, functions, kind, has_call, invalid),
+                    _ => {}
+                }
+            }
+        }
+        let mut kind = None;
+        let mut has_call = false;
+        let mut invalid = false;
+        collect(statements, functions, &mut kind, &mut has_call, &mut invalid);
+        if invalid || !has_call { None } else { kind }
+    }
     fn has_numeric_base_return(statements: &[parser::Statement]) -> bool {
         statements.iter().any(|statement| match statement {
             parser::Statement::Return(parser::Expression::Number(_)) => true,
@@ -2938,6 +2968,7 @@ fn infer_runtime_function_kinds(functions: &mut HashMap<String, UserFunction>, s
             }
             add_runtime_global_locals(&mut locals, &function.runtime_global_types, &function.runtime_global_arrays, &function.parameters);
             let kind = infer_function_return_kind(&function.body, &function.parameters, &locals, &function.runtime_string_parameters, &snapshot)
+                .or_else(|| infer_base_return_kind(&function.body, functions))
                 .or_else(|| (has_numeric_base_return(&function.body) && has_numeric_operation_return(&function.body)).then_some(FunctionReturnKind::Number))
                 .or_else(|| (!has_return(&function.body) && has_function_exit(&function.body)).then_some(FunctionReturnKind::Number));
             if let Some(kind) = kind {
@@ -2987,6 +3018,7 @@ fn infer_runtime_function_kinds(functions: &mut HashMap<String, UserFunction>, s
             }
             add_runtime_global_locals(&mut locals, &function.runtime_global_types, &function.runtime_global_arrays, &function.parameters);
             let kind = infer_function_return_kind(&function.body, &function.parameters, &locals, &function.runtime_string_parameters, &snapshot)
+                .or_else(|| infer_base_return_kind(&function.body, functions))
                 .or_else(|| (has_numeric_base_return(&function.body) && has_numeric_operation_return(&function.body)).then_some(FunctionReturnKind::Number))
                 .or_else(|| (!has_return(&function.body) && has_function_exit(&function.body)).then_some(FunctionReturnKind::Number));
             if let Some(kind) = kind {

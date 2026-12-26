@@ -9801,22 +9801,12 @@ fn first_unsupported_runtime_statement_shape(
                         return Some(shape);
                     }
                     return Some(format!(
-                        "if-condition[shape={}, expression_supported={}, boolean_shape={}]",
+                        "if-condition[shape={}, boolean_shape={}, known_global_types={:?}]",
                         expression_kind(condition),
-                        runtime_function_body_supported(
-                            &[parser::Statement::If {
-                                condition: condition.clone(),
-                                then_branch: Vec::new(),
-                                else_branch: Vec::new(),
-                            }],
-                            &function.parameters,
-                            locals,
-                            &function.runtime_string_parameters,
-                            known_functions,
-                        ),
                         matches!(condition, parser::Expression::Boolean(_) | parser::Expression::Binary { op: parser::BinaryOp::Equal | parser::BinaryOp::NotEqual | parser::BinaryOp::Greater | parser::BinaryOp::Less | parser::BinaryOp::GreaterEqual | parser::BinaryOp::LessEqual | parser::BinaryOp::And | parser::BinaryOp::Or, .. })
                             || matches!(condition, parser::Expression::MethodCall { name, .. } if matches!(name.as_str(), "contains" | "includes")),
-                    ));
+                        function.runtime_global_types,
+                    ));;
                 }
                 parser::Statement::While { body, .. } => {
                     if let Some(shape) = find(body, function, locals, known_functions) {

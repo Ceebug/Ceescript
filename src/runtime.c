@@ -101,6 +101,15 @@ static void cs_reset_terminal(void) {
     }
 }
 
+static void cs_runtime_fail(const char *message) {
+    (void)fputs("Ceescript runtime error: ", stderr);
+    (void)fputs(message == NULL ? "operation failed" : message, stderr);
+    (void)fputc(10, stderr);
+    (void)fflush(stderr);
+    cs_reset_terminal();
+    exit(EXIT_FAILURE);
+}
+
 void cs_runtime_initialize(void) {
 #ifdef _WIN32
     (void)SetConsoleCP(65001);

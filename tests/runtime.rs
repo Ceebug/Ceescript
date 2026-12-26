@@ -1374,6 +1374,19 @@ fn invalid_list_input_choices_fail_at_runtime_with_a_source_location() {
 }
 
 #[test]
+fn invalid_string_random_byte_counts_fail_at_runtime() {
+    let directory = temporary_directory("invalid-random-string-count");
+    let executable = compile(&directory, "random.secure(\"not-a-count\"); print \"continued\";");
+    let result = Command::new(&executable).output().unwrap();
+    assert_eq!(result.status.code(), Some(1));
+    assert_eq!(stdout_text(&result), "");
+    let stderr = String::from_utf8_lossy(&result.stderr);
+    assert!(stderr.contains("at line 1, column 1"), "{stderr}");
+    assert!(stderr.contains("random.secure expects a whole byte count"), "{stderr}");
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
 fn invalid_sleep_duration_fails_at_runtime_with_a_source_location() {
     let directory = temporary_directory("invalid-runtime-sleep");
     let executable = compile(&directory, "time.sleep(-1); print \"continued\";");

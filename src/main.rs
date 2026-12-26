@@ -2789,26 +2789,6 @@ fn infer_runtime_function_kinds(functions: &mut HashMap<String, UserFunction>, s
             _ => false,
         })
     }
-    fn contains_recursive_call(function_name: &str, statements: &[parser::Statement]) -> bool {
-        fn expression_calls(expression: &parser::Expression, function_name: &str) -> bool {
-            match expression {
-                parser::Expression::Call { name, arguments } => name == function_name || arguments.iter().any(|argument| expression_calls(argument, function_name)),
-                parser::Expression::Binary { left, right, .. } => expression_calls(left, function_name) || expression_calls(right, function_name),
-                parser::Expression::UnaryMinus(value) | parser::Expression::FileRead(value) | parser::Expression::Property { receiver: value, .. } => expression_calls(value, function_name),
-                parser::Expression::MethodCall { receiver, arguments, .. } => expression_calls(receiver, function_name) || arguments.iter().any(|argument| expression_calls(argument, function_name)),
-                parser::Expression::Array(items) => items.iter().any(|item| expression_calls(item, function_name)),
-                parser::Expression::Index(receiver, index) => expression_calls(receiver, function_name) || expression_calls(index, function_name),
-                _ => false,
-            }
-        }
-        statements.iter().any(|statement| match statement {
-            parser::Statement::Assign { value, .. } | parser::Statement::PrivateAssign { value, .. } | parser::Statement::CompoundAssign { value, .. }
-            | parser::Statement::Return(value) | parser::Statement::Expression(value) | parser::Statement::Print(value) => expression_calls(value, function_name),
-            parser::Statement::If { condition, then_branch, else_branch } => expression_calls(condition, function_name) || contains_recursive_call(function_name, then_branch) || contains_recursive_call(function_name, else_branch),
-            parser::Statement::While { condition, body } => expression_calls(condition, function_name) || contains_recursive_call(function_name, body),
-            _ => false,
-        })
-    }
     fn has_numeric_base_return(statements: &[parser::Statement]) -> bool {
         statements.iter().any(|statement| match statement {
             parser::Statement::Return(parser::Expression::Number(_)) => true,

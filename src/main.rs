@@ -4197,15 +4197,23 @@ fn c_runtime_expression(
         parser::Expression::Call { name, arguments } if name == "stringtonumber" || name == "hexstringtonumber" => {
             if arguments.len() != 1 { return Err(format!("{name} expects exactly one string argument")); }
             let argument = &arguments[0];
+            if !c_runtime_expression_is_plain_string(argument, parameters, locals, string_parameters, functions) {
+                return Err(format!("{name} expects a string argument"));
+            }
             let function = if name == "stringtonumber" { "cs_string_to_number" } else { "cs_hex_to_number" };
             let owned_function = if name == "stringtonumber" { "cs_string_to_number_owned" } else { "cs_hex_to_number_owned" };
-            match argument {
-                parser::Expression::String(value) => Ok(format!("{function}({value:?})")),
-                parser::Expression::Variable(variable) if runtime_c_parameter_is_string(parameters, string_parameters, variable) => {
-                    Ok(format!("{function}(arg{})", parameters[variable]))
-                }
-                expression => Ok(format!("{owned_function}({})", c_runtime_expression(expression, parameters, locals, string_parameters, functions)?)),
+            let value = c_runtime_expression(argument, parameters, locals, string_parameters, functions)?;
+            if c_runtime_expression_is_owned_string(argument, parameters, locals, string_parameters, functions) {
+                Ok(format!("{owned_function}({value})"))
+            } else {
+                Ok(format!("{function}({value})"))
             }
+        }
+        parser::Expression::Call { name, arguments } if name == "numbertostring" || name == "numbertohexstring" => {
+            if arguments.len() != 1 { return Err(format!("{name} expects exactly one number argument")); }
+            let value = c_runtime_numeric_expression(&arguments[0], parameters, locals, string_parameters, functions)?;
+            let function = if name == "numbertostring" { "cs_number_to_string" } else { "cs_number_to_hex" };
+            Ok(format!("{function}({value})"))
         }
         parser::Expression::Call { name, arguments } if name == "error" => {
             if arguments.len() != 1 { return Err("error expects exactly one message".into()); }

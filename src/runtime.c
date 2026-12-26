@@ -2620,3 +2620,15 @@ intptr_t cs_process_start_with_args_owned(char *path, char **arguments, uint32_t
     for (uint32_t index = 0; index < argument_count; index++) free(arguments[index]);
     return handle;
 }
+
+void cs_native_error_owned(char *message) {
+    (void)fputs("Ceescript runtime error: ", stderr);
+    if (message != NULL) {
+        (void)cs_write_styled(stderr, message);
+        free(message);
+    }
+    (void)fputc('\n', stderr);
+    (void)fflush(stderr);
+    cs_reset_terminal();
+    exit(EXIT_FAILURE);
+}

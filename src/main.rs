@@ -3326,8 +3326,20 @@ fn runtime_function_body_supported(
     }
 
     fn numeric_expression_supported(expression: &parser::Expression, parameters: &[String], locals: &HashSet<String>, string_parameters: &[bool], known: &HashMap<String, FunctionReturnKind>) -> bool {
+        fn array_expression_supported(expression: &parser::Expression, locals: &HashSet<String>) -> bool {
+            match expression {
+                parser::Expression::Variable(name) => runtime_local_is_array(locals, name),
+                parser::Expression::Array(_) => true,
+                parser::Expression::Index(receiver, _) => array_expression_supported(receiver, locals),
+                parser::Expression::MethodCall { receiver, name, .. } if name == "slice" || name == "splice" => array_expression_supported(receiver, locals),
+                parser::Expression::Call { name, arguments } => runtime_dotted_method_expression(name, arguments).is_some_and(|method| array_expression_supported(&method, locals)),
+                _ => false,
+            }
+        }
         match expression {
             parser::Expression::Number(_) => true,
+            parser::Expression::Index(receiver, index) => array_expression_supported(receiver, locals)
+                && numeric_expression_supported(index, parameters, locals, string_parameters, known),
             parser::Expression::Variable(name) => (locals.contains(name) && !runtime_local_is_string(locals, name) && !runtime_local_is_boolean(locals, name) && !runtime_local_is_array(locals, name))
                 || (parameters.contains(name) && !runtime_parameter_is_string(parameters, string_parameters, name) && !runtime_local_is_array(locals, name) && !runtime_local_is_boolean(locals, name)),
             parser::Expression::UnaryMinus(value) => numeric_expression_supported(value, parameters, locals, string_parameters, known),

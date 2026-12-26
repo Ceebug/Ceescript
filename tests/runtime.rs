@@ -960,14 +960,11 @@ fn input_process_network_and_filesystem_side_effects_wait_for_runtime() {
     fs::create_dir_all(&child_directory).unwrap();
     fs::create_dir_all(&parent_directory).unwrap();
 
-    let process_marker = directory.join("process-started.txt");
-    let child_source = format!(
-        "print \"child started\"; file.write({:?} \"started\" overwrite);",
-        process_marker.to_string_lossy()
-    );
+    let process_marker = child_directory.join("process-started.txt");
+    let child_source = "print \"child started\"; file.write(\"process-started.txt\" \"started\" overwrite);";
     let child = compile(&child_directory, &child_source);
     assert!(!process_marker.exists(), "process child ran while its executable was compiled");
-    let direct_child = Command::new(&child).output().unwrap();
+    let direct_child = Command::new(&child).current_dir(&child_directory).output().unwrap();
     assert!(direct_child.status.success(), "{}", String::from_utf8_lossy(&direct_child.stderr));
     assert!(process_marker.exists(), "compiled child did not write its marker when run directly");
     fs::remove_file(&process_marker).unwrap();
@@ -1008,6 +1005,7 @@ file.write(args.get(2), answer, overwrite);
     drop(rebound);
 
     let mut child_process = Command::new(&executable)
+        .current_dir(&child_directory)
         .args([
             child.to_string_lossy().as_ref(),
             process_marker.to_string_lossy().as_ref(),

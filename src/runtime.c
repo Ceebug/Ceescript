@@ -1585,6 +1585,7 @@ char *cs_array_get(const char *encoded, size_t wanted) {
     if (encoded == NULL || *encoded == '\0') return NULL;
     const char *cursor = encoded;
     if (wanted == 0 && (unsigned char)*cursor == 0x1c) cursor++;
+    if (*cursor == '\0') return NULL;
     size_t index = 0;
     while (index < wanted) {
         if (*cursor == '\0') return NULL;

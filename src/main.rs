@@ -4784,7 +4784,14 @@ fn c_runtime_statements(
                     } else {
                         format!("cs_duplicate_text({value_code})")
                     };
-                    output.push_str(&format!("{pad}{{ char *next_value = {value_code}; free({target}); {target} = next_value; }}\n"));
+                    if runtime_c_parameter_is_string(parameters, string_parameters, name) {
+                        let index = parameters[name];
+                        output.push_str(&format!(
+                            "{pad}{{ char *next_value = {value_code}; if (arg{index}_owned) free((void *){target}); {target} = next_value; arg{index}_owned = 1; }}\n"
+                        ));
+                    } else {
+                        output.push_str(&format!("{pad}{{ char *next_value = {value_code}; free({target}); {target} = next_value; }}\n"));
+                    }
                 } else {
                     output.push_str(&format!("{pad}{target} = {value_code};\n"));
                 }
@@ -4838,9 +4845,23 @@ fn c_runtime_statements(
                 if (runtime_c_parameter_is_string(parameters, string_parameters, name) || target_owned) && *op == parser::BinaryOp::Add {
                     let (value, value_owned) = c_runtime_string_coercion(value_expression, parameters, locals, string_parameters, functions)?;
                     let helper = if value_owned { "cs_string_concat_owned" } else { "cs_string_concat_left_owned" };
+                    let parameter_string = runtime_c_parameter_is_string(parameters, string_parameters, name);
+                    let before_assign = if target_owned {
+                        format!("free({target});")
+                    } else if parameter_string {
+                        let index = parameters[name];
+                        format!("if (arg{index}_owned) free((void *){target});")
+                    } else {
+                        String::new()
+                    };
+                    let after_assign = if parameter_string {
+                        let index = parameters[name];
+                        format!("arg{index}_owned = 1;")
+                    } else {
+                        String::new()
+                    };
                     output.push_str(&format!(
-                        "{pad}{{ char *csc_compound_left = cs_duplicate_text({target}); char *csc_compound_right = {value}; char *csc_compound_result = {helper}(csc_compound_left, csc_compound_right); {} {target} = csc_compound_result; }}\n",
-                        if target_owned { format!("free({target});") } else { String::new() }
+                        "{pad}{{ char *csc_compound_left = cs_duplicate_text({target}); char *csc_compound_right = {value}; char *csc_compound_result = {helper}(csc_compound_left, csc_compound_right); {before_assign} {target} = csc_compound_result; {after_assign} }}\n"
                     ));
                     continue;
                 }
@@ -5014,6 +5035,11 @@ fn generate_runtime_function_source(program: &parser::Program) -> Result<String,
         let initial = match function.runtime_kind.unwrap() { FunctionReturnKind::Boolean => "0", FunctionReturnKind::Number => "0.0", FunctionReturnKind::String => "NULL" };
         source.push_str(&format!("{return_type} {}({}) {{\n    {return_type} result = {initial};\n",
             runtime_function_symbol(name), if parameter_list.is_empty() { "void" } else { parameter_list.as_str() }));
+        for (index, is_string) in function.runtime_string_parameters.iter().enumerate() {
+            if *is_string && !function.runtime_array_parameters.get(index).copied().unwrap_or(false) {
+                source.push_str(&format!("    int arg{index}_owned = 0;\n"));
+            }
+        }
         /* Array arguments arrive as owned values and are released at this call boundary. */
         for (name, local) in &locals {
             if parameters.contains_key(name) || local.starts_with("@global") { continue; }
@@ -5042,6 +5068,11 @@ fn generate_runtime_function_source(program: &parser::Program) -> Result<String,
             if parameters.contains_key(name) || local.starts_with("@global") { continue; }
             if let Some(local_name) = local.strip_prefix("@string:").or_else(|| strip_runtime_array_marker(local)) {
                 source.push_str(&format!("    free({local_name});\n"));
+            }
+        }
+        for (index, is_string) in function.runtime_string_parameters.iter().enumerate() {
+            if *is_string && !function.runtime_array_parameters.get(index).copied().unwrap_or(false) {
+                source.push_str(&format!("    if (arg{index}_owned) free((void *)arg{index});\n"));
             }
         }
         for (index, is_array) in function.runtime_array_parameters.iter().enumerate() {

@@ -1400,6 +1400,7 @@ fn invalid_number_to_hex_values_fail_at_runtime() {
     for (label, source_text) in [
         ("negative", "numberToHexString(-1);"),
         ("fractional", "numberToHexString(1.5);"),
+        ("overflow", "numberToHexString(18446744073709551616);"),
     ] {
         let case_directory = directory.join(label);
         fs::create_dir_all(&case_directory).unwrap();

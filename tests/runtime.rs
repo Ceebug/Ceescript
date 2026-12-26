@@ -1400,10 +1400,12 @@ fn numeric_array_elements_participate_in_runtime_arithmetic() {
 numbers = [10, 20, 30];
 print numbers[1] + 2;
 print numbers[0] * numbers[2];
+labels = ["hello", "world"];
+print labels[0] + "!";
 "#);
     let result = Command::new(&executable).output().unwrap();
     assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
-    assert_eq!(stdout_text(&result), "22\n300\n");
+    assert_eq!(stdout_text(&result), "22\n300\nhello!\n");
     fs::remove_dir_all(directory).unwrap();
 }
 #[test]

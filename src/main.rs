@@ -9814,6 +9814,21 @@ fn first_unsupported_runtime_statement_shape(
                     }
                 }
                 parser::Statement::Expression(expression) => {
+                    if let parser::Expression::Call { name, arguments } = expression {
+                        if let Some(method) = runtime_dotted_method_expression(name, arguments) {
+                            if let parser::Expression::MethodCall { receiver, name: method_name, .. } = method {
+                                if let parser::Expression::Variable(receiver_name) = receiver.as_ref() {
+                                    return Some(format!(
+                                        "expression_statement[dotted_method={method_name},receiver={receiver_name},array_local={},string_local={},known_parameter={},locals={:?}]",
+                                        runtime_local_is_array(locals, receiver_name),
+                                        runtime_local_is_string(locals, receiver_name),
+                                        function.parameters.contains(receiver_name),
+                                        locals,
+                                    ));
+                                }
+                            }
+                        }
+                    }
                     return Some(format!("expression_statement[value_shape={}]", expression_kind(expression)));
                 }
                 parser::Statement::Assign { name, value, constant } => {

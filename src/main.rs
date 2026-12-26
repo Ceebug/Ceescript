@@ -9880,12 +9880,13 @@ fn generate_runtime_function_source(program: &parser::Program) -> Result<String,
             .filter_map(|(function_name, function)| function.runtime_array_return.then_some(function_name.clone()))
             .collect::<HashSet<_>>();
         array_return_names.extend(function.runtime_global_arrays.iter().cloned());
-        let array_local_names = collect_runtime_array_private_names(
+        let mut array_local_names = collect_runtime_array_private_names(
             &function.body, &function.parameters, &function.runtime_string_parameters, &known, &array_return_names,
         );
         let array_depths = collect_runtime_array_depth_private_names(
             &function.body, &function.parameters, &function.runtime_array_parameters, &array_return_names,
         );
+        array_local_names.extend(array_depths.keys().cloned());
         let mut locals = local_names.iter().enumerate()
             .map(|(index, local)| (
                 local.clone(),

@@ -811,57 +811,6 @@ fn desktop_exec_escape(path: &Path) -> String {
         .replace('\t', "\\t")
 }
 
-#[derive(Clone)]
-enum RuntimeStringSource {
-    Literal(String),
-    FileRead(Box<RuntimeStringSource>),
-    EnvironmentGet(String),
-    Argument(u32),
-    ArgumentDynamic(Box<RuntimeNumberSource>),
-    StdinRead,
-    Variable(String),
-    TcpReceive {
-        variable: String,
-        maximum: u32,
-    },
-    TcpReceiveDynamic { variable: String, maximum: Box<RuntimeNumberSource> },
-    UdpReceive {
-        variable: String,
-        maximum: u32,
-    },
-    UdpReceiveDynamic { variable: String, maximum: Box<RuntimeNumberSource> },
-    SecureRandom(u32),
-    SecureRandomFrom(Box<RuntimeStringSource>),
-    ArrayBuild(Vec<StringOperand>),
-    ArrayAppend { source: Box<RuntimeStringSource>, values: Vec<StringOperand> },
-    ArrayPrepend { source: Box<RuntimeStringSource>, values: Vec<StringOperand> },
-    ArrayItemDynamic { source: Box<RuntimeStringSource>, index: Box<RuntimeNumberSource> },
-    NativeCall {
-        operation: u32,
-        arguments: Vec<String>,
-    },
-    NativeCallRuntime {
-        operation: u32,
-        arguments: Vec<RuntimeStringSource>,
-    },
-    UserFunctionCall { symbol: String },
-    UserFunctionNumberCall { symbol: String, arguments: Vec<RuntimeNumberOperand> },
-    UserFunctionStringCall { symbol: String, arguments: Vec<StringOperand> },
-    UserFunctionMixedCall { symbol: String, arguments: Vec<RuntimeFunctionArgument> },
-    Concat(Vec<RuntimeStringPart>),
-    Boolean(Box<RuntimeComparison>),
-    BooleanVariable(String),
-    NumberToString(Box<RuntimeNumberSource>),
-    NumberToHex(Box<RuntimeNumberSource>),
-    ListInput(Box<RuntimeStringSource>),
-    CharacterAt { source: Box<RuntimeStringSource>, index: usize },
-    ArrayItem { source: Box<RuntimeStringSource>, index: usize },
-    Slice { source: Box<RuntimeStringSource>, start: usize, end: Option<usize> },
-    SliceDynamic { source: Box<RuntimeStringSource>, start: RuntimeNumberOperand, end: Option<RuntimeNumberOperand> },
-    ArraySliceDynamic { source: Box<RuntimeStringSource>, start: RuntimeNumberOperand, end: Option<RuntimeNumberOperand> },
-    CaseConvert { source: Box<RuntimeStringSource>, uppercase: bool },
-}
-
 fn runtime_dotted_method_expression(
     name: &str,
     arguments: &[parser::Expression],
@@ -1098,146 +1047,24 @@ fn runtime_function_symbol(name: &str) -> String {
     let encoded = name.as_bytes().iter().map(|byte| format!("{byte:02x}")).collect::<String>();
     format!("csc_user_fn_{encoded}")
 }
-
-fn runtime_boolean_string_operand(value: RuntimeBooleanSource) -> Result<StringOperand, String> {
-    match value {
-        RuntimeBooleanSource::Constant(value) => Ok(StringOperand::Static(value.to_string())),
-        RuntimeBooleanSource::Comparison(comparison) => Ok(StringOperand::Runtime(
-            RuntimeStringSource::Boolean(Box::new(comparison)),
-        )),
-        RuntimeBooleanSource::Variable(name) => Ok(StringOperand::Runtime(
-            RuntimeStringSource::BooleanVariable(name),
-        )),
-        _ => Err("This runtime boolean expression cannot be converted to an array string value".into()),
+fn collect_functions(statements: &[parser::Statement]) -> Result<HashMap<String, UserFunction>, String> {
+    fn collect_variable_names(statements: &[parser::Statement], inside_function: bool, names: &mut HashSet<String>) {
+        for statement in statements {
+            match statement {
+                parser::Statement::Assign { name, .. } => { names.insert(name.clone()); }
+                parser::Statement::PrivateAssign { name, .. } if !inside_function => { names.insert(name.clone()); }
+                parser::Statement::Function { body, .. } => collect_variable_names(body, true, names),
+                parser::Statement::If { then_branch, else_branch, .. } => {
+                    collect_variable_names(then_branch, inside_function, names);
+                    collect_variable_names(else_branch, inside_function, names);
+                }
+                parser::Statement::While { body, .. } => collect_variable_names(body, inside_function, names),
+                _ => {}
+            }
+        }
     }
-}
-
-enum CompiledAction {
-    Print {
-        contents: String,
-    },
-    PrintRuntimeString {
-        source: RuntimeStringSource,
-    },
-    LoadRuntimeString {
-        name: String,
-        source: RuntimeStringSource,
-        global: bool,
-    },
-    LoadRuntimeBoolean {
-        name: String,
-        source: RuntimeBooleanSource,
-        global: bool,
-    },
-    GlobalConstant { name: String },
-    PrintRuntimeBoolean {
-        source: RuntimeBooleanSource,
-    },
-    LoadRuntimeNumber { name: String, source: RuntimeNumberSource, global: bool },
-    ArrayRemove { array_variable: String, result_variable: String, from_start: bool },
-    ArraySplice { array_variable: String, result_variable: String, start: RuntimeNumberOperand, delete_count: RuntimeNumberOperand, inserted: Vec<StringOperand> },
-    PrintRuntimeNumber { source: RuntimeNumberSource },
-    ExitRuntime { code: RuntimeNumberSource },
-    BranchIfFalse {
-        id: usize,
-        condition: RuntimeBooleanSource,
-    },
-    BranchElse { id: usize },
-    BranchEnd { id: usize },
-    LoopBegin { id: usize, condition: RuntimeBooleanSource },
-    LoopEnd { id: usize },
-    LoopBreak { id: usize },
-    LoopContinue { id: usize },
-    StreamWrite {
-        stream: StreamKind,
-        contents: StringOperand,
-    },
-    RaiseError { message: StringOperand },
-    Write {
-        path: String,
-        contents: String,
-        mode: parser::WriteMode,
-    },
-    WriteRuntimeString {
-        path: StringOperand,
-        source: RuntimeStringSource,
-        mode: parser::WriteMode,
-    },
-    Create {
-        path: String,
-    }, 
-    CreateRuntime { path: RuntimeStringSource },
-    Delete {
-        path: String,
-    }, 
-    DeleteRuntime { path: RuntimeStringSource },
-    Rename {
-        source: String,
-        destination: String,
-    }, 
-    RenameRuntime { source: RuntimeStringSource, destination: RuntimeStringSource },
-    Sleep {
-        milliseconds: u32,
-    },
-    SleepRuntime { milliseconds: RuntimeNumberSource },
-    EnvironmentSet {
-        name: String,
-        value: String,
-    },
-    EnvironmentRemove {
-        name: String,
-    },
-    EnvironmentSetRuntime { name: StringOperand, value: StringOperand },
-    EnvironmentRemoveRuntime { name: StringOperand },
-
-    ProcessStart {
-        variable: String,
-        path: String,
-        arguments: Vec<StringOperand>,
-    },
-    ProcessStartRuntime {
-        variable: String,
-        source: RuntimeStringSource,
-        arguments: Vec<StringOperand>,
-    },
-    ProcessWait {
-        variable: String,
-        result: Option<String>,
-    },
-    ProcessKill {
-        variable: String,
-    },
-    TcpConnect {
-        variable: String,
-        host: String,
-        port: u32,
-    },
-    TcpConnectRuntime { variable: String, host: RuntimeStringSource, port: RuntimeNumberSource },
-    TcpSend {
-        variable: String,
-        contents: StringOperand,
-    },
-    TcpClose {
-        variable: String,
-    },
-    UdpOpen {
-        variable: String,
-        port: u32,
-    },
-    UdpOpenRuntime { variable: String, port: RuntimeNumberSource },
-    UdpSend {
-        variable: String,
-        contents: StringOperand,
-        host: String,
-        port: u32,
-    },
-    UdpSendRuntime { variable: String, contents: StringOperand, host: RuntimeStringSource, port: RuntimeNumberSource },
-}
-
-fn collect_functions(
-    statements: &[parser::Statement],
-    variables: &HashMap<String, Value>,
-) -> Result<HashMap<String, UserFunction>, String> {
+    let mut variables = HashSet::new();
+    collect_variable_names(statements, false, &mut variables);
     let mut functions = HashMap::new();
     let mut aliases = Vec::new();
     for statement in statements {
@@ -1249,7 +1076,7 @@ fn collect_functions(
                 private,
             } => {
                 let _is_private_function = *private;
-                if variables.contains_key(name) {
+                if variables.contains(name) {
                     return Err(format!("Function '{name}' conflicts with a variable"));
                 }
                 if functions
@@ -1287,7 +1114,7 @@ fn collect_functions(
         let previous_count = pending.len();
         let mut unresolved = Vec::new();
         for (alias, target) in pending {
-            if variables.contains_key(&alias) {
+            if variables.contains(&alias) {
                 return Err(format!(
                     "Function alias '{alias}' conflicts with a variable"
                 ));
@@ -5004,7 +4831,7 @@ fn c_runtime_statements(
 }
 
 fn generate_runtime_function_source(program: &parser::Program) -> Result<String, String> {
-    let functions = collect_functions(&program.statements, &HashMap::new())?;
+    let functions = collect_functions(&program.statements)?;
     let eligible = functions.iter()
         .filter(|(_, function)| function.runtime_kind.is_some())
         .collect::<Vec<_>>();
@@ -5357,7 +5184,7 @@ fn compile_runtime_support(object: &Path, program: &parser::Program, opt_level: 
     let runtime_object = object.with_extension("csc-runtime.o");
     let mut runtime_source = include_str!("runtime.c").to_owned();
     let runtime_program = runtime_program_with_entry(program)?;
-    let mut runtime_functions = collect_functions(&runtime_program.statements, &HashMap::new())?;
+    let mut runtime_functions = collect_functions(&runtime_program.statements)?;
     infer_runtime_function_kinds(&mut runtime_functions, &runtime_program.statements);
     let entry_function = runtime_functions
         .get("__csc_internal_program_entry")

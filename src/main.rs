@@ -9925,6 +9925,7 @@ fn c_runtime_statements(
     string_parameters: &[bool],
     functions: &HashMap<String, UserFunction>,
     string_return: bool,
+    program_entry: bool,
     indent: usize,
 ) -> Result<String, String> {
     let pad = "    ".repeat(indent);
@@ -10010,7 +10011,14 @@ fn c_runtime_statements(
                     if destination_free { "free((void *)runtime_destination);" } else { "" },
                 ));
             }
-            parser::Statement::Exit(_) => output.push_str(&format!("{pad}goto csc_cleanup;\n")),
+                        parser::Statement::Exit(expression) => {
+                if program_entry {
+                    let code = c_runtime_expression(expression, parameters, locals, string_parameters, functions)?;
+                    output.push_str(&format!("{pad}result = (double)((int32_t)({code})); goto csc_cleanup;\\n"));
+                } else {
+                    output.push_str(&format!("{pad}goto csc_cleanup;\\n"));
+                }
+            },
             parser::Statement::ExitApp(expression) => {
                 let code = c_runtime_expression(expression, parameters, locals, string_parameters, functions)?;
                 output.push_str(&format!("{pad}exit((int)({code}));\n"));
@@ -10120,18 +10128,18 @@ fn c_runtime_statements(
             }
             parser::Statement::If { condition, then_branch, else_branch } => {
                 output.push_str(&format!("{pad}if ({}) {{\n", c_runtime_expression(condition, parameters, locals, string_parameters, functions)?));
-                output.push_str(&c_runtime_statements(then_branch, parameters, locals, string_parameters, functions, string_return, indent + 1)?);
+                output.push_str(&c_runtime_statements(then_branch, parameters, locals, string_parameters, functions, string_return, program_entry, indent + 1)?);
                 if else_branch.is_empty() {
                     output.push_str(&format!("{pad}}}\n"));
                 } else {
                     output.push_str(&format!("{pad}}} else {{\n"));
-                    output.push_str(&c_runtime_statements(else_branch, parameters, locals, string_parameters, functions, string_return, indent + 1)?);
+                    output.push_str(&c_runtime_statements(else_branch, parameters, locals, string_parameters, functions, string_return, program_entry, indent + 1)?);
                     output.push_str(&format!("{pad}}}\n"));
                 }
             }
             parser::Statement::While { condition, body } => {
                 output.push_str(&format!("{pad}while ({}) {{\n", c_runtime_expression(condition, parameters, locals, string_parameters, functions)?));
-                output.push_str(&c_runtime_statements(body, parameters, locals, string_parameters, functions, string_return, indent + 1)?);
+                output.push_str(&c_runtime_statements(body, parameters, locals, string_parameters, functions, string_return, program_entry, indent + 1)?);
                 output.push_str(&format!("{pad}}}\n"));
             }
             parser::Statement::Break => output.push_str(&format!("{pad}break;\n")),
@@ -10288,6 +10296,7 @@ fn generate_runtime_function_source(program: &parser::Program) -> Result<String,
             &function.runtime_string_parameters,
             &functions,
             function.runtime_kind == Some(FunctionReturnKind::String),
+            name == "__csc_internal_program_entry",
             1,
         )?);
         source.push_str("csc_cleanup:\n");

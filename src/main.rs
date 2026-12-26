@@ -9804,15 +9804,8 @@ fn c_runtime_expression(
             if let Some(method) = runtime_dotted_method_expression(name, arguments) {
                 return c_runtime_expression(&method, parameters, locals, string_parameters, functions);
             }
-            let args = arguments.iter()
-                .map(|argument| match argument {
-                    parser::Expression::String(value) => Ok(format!("{value:?}")),
-                    _ => c_runtime_expression(argument, parameters, locals, string_parameters, functions),
-                })
-                .collect::<Result<Vec<_>, _>>()?
-                .join(", ");
             if let Some(function) = functions.get(name) {
-                if function.runtime_kind.is_none() || arguments.len() != function.parameters.len() {
+                if function.runtime_kind.is_none() || arguments.len() > function.parameters.len() {
                     return Err(format!("Runtime-native function call '{name}' is not supported"));
                 }
                 fn argument_is_number(
@@ -9841,7 +9834,7 @@ fn c_runtime_expression(
                         _ => false,
                     }
                 }
-                for (index, argument) in arguments.iter().enumerate() {
+                for (index, argument) in arguments.iter().take(function.parameters.len()).enumerate() {
                     let matches_type = if function.runtime_array_parameters.get(index).copied().unwrap_or(false) {
                         c_runtime_expression_is_array(argument, locals, functions)
                     } else if function.runtime_string_parameters.get(index).copied().unwrap_or(false) {
@@ -9854,9 +9847,20 @@ fn c_runtime_expression(
                     }
                 }
                 let mut prelude = Vec::new();
-                let mut call_arguments = Vec::with_capacity(arguments.len());
+                let mut call_arguments = Vec::with_capacity(function.parameters.len());
                 let mut cleanup = Vec::new();
-                for (index, argument) in arguments.iter().enumerate() {
+                for (index, _parameter) in function.parameters.iter().enumerate() {
+                    let Some(argument) = arguments.get(index) else {
+                        call_arguments.push(if function.runtime_array_parameters.get(index).copied().unwrap_or(false)
+                            || function.runtime_string_parameters.get(index).copied().unwrap_or(false) {
+                            "NULL".to_owned()
+                        } else if function.runtime_boolean_parameters.get(index).copied().unwrap_or(false) {
+                            "INT32_MIN".to_owned()
+                        } else {
+                            "NAN".to_owned()
+                        });
+                        continue;
+                    };
                     let value = c_runtime_expression(argument, parameters, locals, string_parameters, functions)?;
                     let takes_string = function.runtime_string_parameters.get(index).copied().unwrap_or(false)
                         || function.runtime_array_parameters.get(index).copied().unwrap_or(false);
@@ -9885,6 +9889,13 @@ fn c_runtime_expression(
                     ))
                 }
             } else {
+                let args = arguments.iter()
+                    .map(|argument| match argument {
+                        parser::Expression::String(value) => Ok(format!("{value:?}")),
+                        _ => c_runtime_expression(argument, parameters, locals, string_parameters, functions),
+                    })
+                    .collect::<Result<Vec<_>, _>>()?
+                    .join(", ");
                 let builtin = match name.as_str() {
                     "abs" => "fabs", "round" => "round", "floor" => "floor", "ceil" => "ceil",
                     "sin" => "sin", "cos" => "cos", "tan" => "tan", "asin" => "asin",

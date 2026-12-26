@@ -1550,11 +1550,13 @@ file.create("created.txt");
 file.write("created.txt" "first" overwrite);
 file.write("created.txt" "-second" append);
 file.rename("created.txt" "renamed.txt");
+print file.read("renamed.txt");
 file.delete("renamed.txt");
 "#,
     );
     let result = Command::new(&executable).current_dir(&directory).output().unwrap();
     assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    assert_eq!(stdout_text(&result), "first-second\n");
     assert!(!directory.join("created.txt").exists());
     assert!(!directory.join("renamed.txt").exists());
     fs::remove_dir_all(directory).unwrap();

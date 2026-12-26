@@ -1061,20 +1061,20 @@ char *cs_string_concat_right_owned(const char *left, char *right) {
 }
 
 int32_t cs_string_compare_owned(char *left, char *right) {
-    int32_t result = strcmp(left == NULL ? "" : left, right == NULL ? "" : right);
+    int32_t result = strcmp(left == NULL ? "null" : left, right == NULL ? "null" : right);
     free(left);
     free(right);
     return result;
 }
 
 int32_t cs_string_compare_left_owned(char *left, const char *right) {
-    int32_t result = strcmp(left == NULL ? "" : left, right == NULL ? "" : right);
+    int32_t result = strcmp(left == NULL ? "null" : left, right == NULL ? "null" : right);
     free(left);
     return result;
 }
 
 int32_t cs_string_compare_right_owned(const char *left, char *right) {
-    int32_t result = strcmp(left == NULL ? "" : left, right == NULL ? "" : right);
+    int32_t result = strcmp(left == NULL ? "null" : left, right == NULL ? "null" : right);
     free(right);
     return result;
 }

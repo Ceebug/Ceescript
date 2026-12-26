@@ -1058,12 +1058,31 @@ print deep[0][1];
 #[test]
 fn compiling_programs_does_not_execute_runtime_statements() {
     let directory = temporary_directory("runtime-only-no-compile-execution");
-    let executable = compile(&directory, r#"
+    let source = directory.join("program.ces");
+    let executable = directory.join(if cfg!(windows) { "program.exe" } else { "program" });
+    fs::write(
+        &source,
+        r#"
 print "runtime output";
 stdout.write("stream output");
 stderr.write("stream diagnostic");
 file.write("compile-marker.txt" "written at runtime" overwrite);
-"#);
+"#,
+    ).unwrap();
+    let compilation = Command::new(env!("CARGO_BIN_EXE_csc"))
+        .arg(&source)
+        .arg("-o")
+        .arg(&executable)
+        .output()
+        .unwrap();
+    assert!(
+        compilation.status.success(),
+        "{}",
+        String::from_utf8_lossy(&compilation.stderr)
+    );
+    assert!(!String::from_utf8_lossy(&compilation.stdout).contains("runtime output"));
+    assert!(!String::from_utf8_lossy(&compilation.stdout).contains("stream output"));
+    assert!(!String::from_utf8_lossy(&compilation.stderr).contains("stream diagnostic"));
     let marker = directory.join("compile-marker.txt");
     assert!(!marker.exists(), "file.write ran while the program was being compiled");
     let result = Command::new(&executable).current_dir(&directory).output().unwrap();

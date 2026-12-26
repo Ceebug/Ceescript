@@ -109,6 +109,11 @@ void cs_runtime_set_location(int line, int column) {
     cs_runtime_error_column = column > 0 ? column : 0;
 }
 
+void cs_runtime_get_location(int *line, int *column) {
+    if (line != NULL) *line = cs_runtime_error_line;
+    if (column != NULL) *column = cs_runtime_error_column;
+}
+
 void cs_runtime_fail(const char *message) {
     if (cs_runtime_error_line > 0) {
         (void)fprintf(stderr, "Ceescript runtime error at line %d, column %d: ",

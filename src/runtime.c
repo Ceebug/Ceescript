@@ -101,8 +101,21 @@ static void cs_reset_terminal(void) {
     }
 }
 
-static void cs_runtime_fail(const char *message) {
-    (void)fputs("Ceescript runtime error: ", stderr);
+static static int cs_runtime_error_line = 0;
+static int cs_runtime_error_column = 0;
+
+void cs_runtime_set_location(int line, int column) {
+    cs_runtime_error_line = line > 0 ? line : 0;
+    cs_runtime_error_column = column > 0 ? column : 0;
+}
+
+void cs_runtime_fail(const char *message) {
+    if (cs_runtime_error_line > 0) {
+        (void)fprintf(stderr, "Ceescript runtime error at line %d, column %d: ",
+            cs_runtime_error_line, cs_runtime_error_column);
+    } else {
+        (void)fputs("Ceescript runtime error: ", stderr);
+    }
     (void)fputs(message == NULL ? "operation failed" : message, stderr);
     (void)fputc(10, stderr);
     (void)fflush(stderr);

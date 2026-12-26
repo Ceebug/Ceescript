@@ -164,12 +164,17 @@ enum Token {
 }
 
 pub fn parse(source: &str) -> Result<Program, String> {
+    parse_with_line_offset(source, 0)
+}
+
+pub fn parse_with_line_offset(source: &str, line_offset: usize) -> Result<Program, String> {
     let tokens = lex(source).map_err(|(error, offset)| locate_lex_error(source, error, offset))?;
     let positions = token_positions(source);
     let mut parser = Parser {
         tokens,
         positions,
         cursor: 0,
+        line_offset,
     };
     let result: Result<Program, String> = (|| {
         let mut statements = Vec::new();
@@ -184,12 +189,13 @@ pub fn parse(source: &str) -> Result<Program, String> {
         Ok(Program { statements })
     })();
     result.map_err(|error| {
-        let (line, column) = parser
+        let (raw_line, column) = parser
             .positions
             .get(parser.cursor)
             .copied()
             .or_else(|| parser.positions.last().copied())
             .unwrap_or((1, 1));
+        let line = if raw_line > parser.line_offset { raw_line - parser.line_offset } else { raw_line };
         format!("Line {line}, column {column}: {error}")
     })
 }
@@ -198,6 +204,7 @@ struct Parser {
     tokens: Vec<Token>,
     positions: Vec<(usize, usize)>,
     cursor: usize,
+    line_offset: usize,
 }
 impl Parser {
     fn peek(&self) -> Token {
@@ -217,7 +224,8 @@ impl Parser {
         }
     }
     fn statement(&mut self) -> Result<Statement, String> {
-        let (line, column) = self.positions.get(self.cursor).copied().unwrap_or((1, 1));
+        let (raw_line, column) = self.positions.get(self.cursor).copied().unwrap_or((1, 1));
+        let line = if raw_line > self.line_offset { raw_line - self.line_offset } else { raw_line };
         let statement = self.statement_inner()?;
         Ok(Statement::Located { line, column, statement: Box::new(statement) })
     }

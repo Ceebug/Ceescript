@@ -9847,7 +9847,14 @@ fn first_unsupported_runtime_statement_shape(
                         "number-or-untyped"
                     };
                     let target_known = function.parameters.contains(name) || locals.contains(name);
-                    return Some(format!("assign[name={name},value={value_kind},value_shape={},constant={constant},target={target_kind},target_known={target_known},global_type={:?},known_globals={:?}]", expression_kind(value), function.runtime_global_types.get(name), function.runtime_global_types.keys().collect::<Vec<_>>()));
+                    let inferred_value_type = infer_function_return_kind(
+                        &[parser::Statement::Return(value.clone())],
+                        &function.parameters,
+                        locals,
+                        &function.runtime_string_parameters,
+                        known_functions,
+                    );
+                    return Some(format!("assign[name={name},value={value_kind},value_shape={},inferred_value_type={inferred_value_type:?},constant={constant},target={target_kind},target_known={target_known},global_type={:?},known_globals={:?}]", expression_kind(value), function.runtime_global_types.get(name), function.runtime_global_types.keys().collect::<Vec<_>>()));
                 }
                 _ => {}
             }

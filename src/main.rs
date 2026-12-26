@@ -3893,15 +3893,33 @@ fn c_runtime_expression(
                     }
                 }
                 "append" | "prepend" | "push" | "unshift" if c_runtime_expression_is_array(receiver, locals, functions) && !arguments.is_empty() => {
-                    let parser::Expression::Variable(variable) = receiver.as_ref() else {
-                        return Err("Runtime-native array insertion requires a mutable local array receiver".into());
+                    let nested_receiver = matches!(receiver.as_ref(), parser::Expression::Index(_, _));
+                    let (target, global_array, mut declarations) = match receiver.as_ref() {
+                        parser::Expression::Variable(variable) => {
+                            let Some(local) = locals.get(variable).filter(|local| local.starts_with("@array") || local.starts_with("@globalarray")) else {
+                                return Err("Runtime-native array insertion requires a mutable array receiver".into());
+                            };
+                            (strip_runtime_array_marker(local).unwrap_or(variable).to_owned(), local.starts_with("@globalarray"), Vec::new())
+                        }
+                        parser::Expression::Index(parent, index) => {
+                            let parser::Expression::Variable(variable) = parent.as_ref() else {
+                                return Err("Nested runtime-native array mutation requires a named parent array".into());
+                            };
+                            let Some(local) = locals.get(variable).filter(|local| local.starts_with("@array") || local.starts_with("@globalarray")) else {
+                                return Err("Nested runtime-native array mutation requires a mutable parent array".into());
+                            };
+                            let parent_value = c_runtime_expression(parent, parameters, locals, string_parameters, functions)?;
+                            let index_value = c_runtime_numeric_expression(index, parameters, locals, string_parameters, functions)?;
+                            let setup = vec![
+                                format!("char *csc_parent_array = {parent_value};"),
+                                format!("double csc_parent_index = {index_value};"),
+                                "char *csc_nested_array = cs_array_get_dynamic_owned(csc_parent_array, csc_parent_index);".to_owned(),
+                                "if (csc_nested_array == NULL) cs_runtime_fail(\"Nested array insertion receiver is not an array\");".to_owned(),
+                            ];
+                            (strip_runtime_array_marker(local).unwrap_or(variable).to_owned(), local.starts_with("@globalarray"), setup)
+                        }
+                        _ => return Err("Runtime-native array insertion requires a mutable array receiver".into()),
                     };
-                    let Some(local) = locals.get(variable).filter(|local| local.starts_with("@array") || local.starts_with("@globalarray")) else {
-                        return Err("Runtime-native array insertion requires a mutable array receiver".into());
-                    };
-                    let target = strip_runtime_array_marker(local).unwrap_or(variable);
-                    let global_array = local.starts_with("@globalarray");
-                    let mut declarations = Vec::new();
                     let mut items = Vec::new();
                     for (index, argument) in arguments.iter().enumerate() {
                         let value = if matches!(argument, parser::Expression::Null) {
@@ -3922,7 +3940,18 @@ fn c_runtime_expression(
                         items.push(temporary);
                     }
                     let prepend = if matches!(name.as_str(), "prepend" | "unshift") { 1 } else { 0 };
-                    let call = if global_array {
+                    let call = if nested_receiver {
+                        let commit = if global_array {
+                            format!("cs_global_array_splice_owned_ref({variable:?}, csc_parent_index, 1, (char *[]){{ csc_nested_array }}, 1)")
+                        } else {
+                            format!("cs_array_splice_owned_ref(&{target}, csc_parent_index, 1, (char *[]){{ csc_nested_array }}, 1)")
+                        };
+                        format!(
+                            "double csc_nested_length = cs_array_insert_owned_ref(&csc_nested_array, (char *[]){{{}}}, {}, {prepend}); if (!isfinite(csc_nested_length)) {{ free(csc_nested_array); cs_runtime_fail(\"Nested array insertion failed\"); }} csc_nested_array = cs_array_mark_nested_owned(csc_nested_array); if (csc_nested_array == NULL) cs_runtime_fail(\"Nested array allocation failed\"); char *csc_removed_nested = {commit}; if (csc_removed_nested == NULL) cs_runtime_fail(\"Nested array update failed\"); free(csc_removed_nested); csc_nested_length;",
+                            items.join(", "),
+                            items.len()
+                        )
+                    } else if global_array {
                         format!("cs_global_array_insert_owned_ref({variable:?}, (char *[]){{{}}}, {}, {prepend})", items.join(", "), items.len())
                     } else {
                         format!("cs_array_insert_owned_ref(&{target}, (char *[]){{{}}}, {}, {prepend})", items.join(", "), items.len())

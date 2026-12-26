@@ -965,6 +965,25 @@ print report(next(), next());
     fs::remove_dir_all(directory).unwrap();
 }
 #[test]
+fn builtin_arguments_are_evaluated_left_to_right() {
+    let directory = temporary_directory("runtime-builtin-argument-order");
+    let executable = compile(&directory, r#"
+counter = 0;
+fn next {
+    counter++;
+    return counter;
+    exit;
+}
+print pow(next(), next());
+print counter;
+"#);
+    let result = Command::new(&executable).output().unwrap();
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    assert_eq!(stdout_text(&result), "1\\n2\\n");
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
 fn functions_can_be_called_before_declaration_and_aliases_can_chain() {
     let directory = temporary_directory("runtime-function-forward-declaration");
     let executable = compile(

@@ -1149,7 +1149,6 @@ void cs_global_set_number(const char *name, double value) {
     if (slot == NULL) return;
     if (slot->is_constant) { cs_global_reassignment_error(name); return; }
     if (slot->type == CS_GLOBAL_STRING || slot->type == CS_GLOBAL_ARRAY) free(slot->value.string);
-    slot->value.string = NULL;
     slot->value.number = value;
     slot->type = CS_GLOBAL_NUMBER;
 }
@@ -1159,12 +1158,35 @@ void cs_global_set_boolean(const char *name, int32_t value) {
     if (slot == NULL) return;
     if (slot->is_constant) { cs_global_reassignment_error(name); return; }
     if (slot->type == CS_GLOBAL_STRING || slot->type == CS_GLOBAL_ARRAY) free(slot->value.string);
-    slot->value.string = NULL;
     slot->value.boolean = value != 0;
     slot->type = CS_GLOBAL_BOOLEAN;
 }
 
+void cs_global_set_null(const char *name) {
+    cs_global_value *slot = cs_global_slot(name, 1);
+    if (slot == NULL) return;
+    if (slot->is_constant) { cs_global_reassignment_error(name); return; }
+    if (slot->type == CS_GLOBAL_STRING || slot->type == CS_GLOBAL_ARRAY) free(slot->value.string);
+    memset(&slot->value, 0, sizeof(slot->value));
+    slot->type = CS_GLOBAL_NULL;
+}
+
+void cs_global_set_resource(const char *name, intptr_t handle) {
+    cs_global_value *slot = cs_global_slot(name, 1);
+    if (slot == NULL) return;
+    if (slot->is_constant) { cs_global_reassignment_error(name); return; }
+    if (slot->type == CS_GLOBAL_STRING || slot->type == CS_GLOBAL_ARRAY) free(slot->value.string);
+    slot->value.resource = handle;
+    slot->type = CS_GLOBAL_RESOURCE;
+}
+
 static void cs_global_read_error(const char *name, const char *expected);
+
+intptr_t cs_global_get_resource(const char *name) {
+    cs_global_value *slot = cs_global_slot(name, 0);
+    if (slot == NULL || slot->type != CS_GLOBAL_RESOURCE) cs_global_read_error(name, "resource handle");
+    return slot->value.resource;
+}
 
 char *cs_global_get_string_owned(const char *name) {
     cs_global_value *slot = cs_global_slot(name, 0);
@@ -1177,6 +1199,11 @@ char *cs_global_get_string_owned(const char *name) {
     }
     if (slot->type == CS_GLOBAL_BOOLEAN) return cs_duplicate_text(slot->value.boolean ? "true" : "false");
     if (slot->type == CS_GLOBAL_ARRAY) cs_global_read_error(name, "string");
+    if (slot->type == CS_GLOBAL_RESOURCE) {
+        char buffer[64];
+        (void)snprintf(buffer, sizeof(buffer), "%.0f", (double)slot->value.resource);
+        return cs_duplicate_text(buffer);
+    }
     return cs_duplicate_text("null");
 }
 
@@ -1193,8 +1220,8 @@ static void cs_global_read_error(const char *name, const char *expected) {
 
 double cs_global_get_number(const char *name) {
     cs_global_value *slot = cs_global_slot(name, 0);
-    if (slot == NULL || slot->type != CS_GLOBAL_NUMBER && slot->type != CS_GLOBAL_RESOURCE) cs_global_read_error(name, "number");
-    return slot->value.number;
+    if (slot == NULL || (slot->type != CS_GLOBAL_NUMBER && slot->type != CS_GLOBAL_RESOURCE)) cs_global_read_error(name, "number");
+    return slot->type == CS_GLOBAL_RESOURCE ? (double)slot->value.resource : slot->value.number;
 }
 
 int32_t cs_global_get_boolean(const char *name) {

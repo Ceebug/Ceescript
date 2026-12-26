@@ -2628,11 +2628,16 @@ fn infer_runtime_function_kinds(functions: &mut HashMap<String, UserFunction>, s
     }
     let (callsite_types, conflicting_calls) = infer_callsite_parameter_types(statements, functions);
     let array_parameter_depths = infer_callsite_array_parameter_depths(statements, functions);
+    let known_return_types = functions.iter()
+        .filter_map(|(name, function)| function.runtime_kind.map(|kind| (name.clone(), kind)))
+        .collect::<HashMap<_, _>>();
+    let boolean_parameter_types = infer_callsite_boolean_parameters(statements, functions, &known_return_types);
     for (name, function) in functions.iter_mut() {
         function.runtime_global_types = global_types.clone();
         function.runtime_global_arrays = global_arrays.clone();
         function.runtime_array_parameter_depths = array_parameter_depths.get(name).cloned().unwrap_or_else(|| vec![0; function.parameters.len()]);
         function.runtime_array_parameters = function.runtime_array_parameter_depths.iter().map(|depth| *depth > 0).collect();
+        function.runtime_boolean_parameters = boolean_parameter_types.get(name).cloned().unwrap_or_else(|| vec![false; function.parameters.len()]);
         if let Some(string_parameters) = infer_runtime_string_parameters(
             function,
             callsite_types.get(name),
@@ -2727,6 +2732,52 @@ fn infer_runtime_function_kinds(functions: &mut HashMap<String, UserFunction>, s
         }
         if !changed { break; }
     }
+
+    let refined_boolean_parameters = infer_callsite_boolean_parameters(statements, functions, &inferred);
+    for (name, function) in functions.iter_mut() {
+        function.runtime_boolean_parameters = refined_boolean_parameters.get(name).cloned().unwrap_or_else(|| vec![false; function.parameters.len()]);
+    }
+    let mut refined_inferred = global_types.clone();
+    for _ in 0..functions.len().max(1) {
+        let mut snapshot = refined_inferred.clone();
+        for name in &known_arrays {
+            snapshot.entry(name.clone()).or_insert(FunctionReturnKind::String);
+        }
+        for function in functions.values() {
+            for (global, kind) in &function.runtime_global_types {
+                snapshot.entry(global.clone()).or_insert(*kind);
+            }
+        }
+        let mut changed = false;
+        for (name, function) in functions.iter() {
+            if refined_inferred.contains_key(name) { continue; }
+            let mut locals = collect_runtime_private_names(&function.body);
+            for (index, parameter) in function.parameters.iter().enumerate() {
+                if function.runtime_array_parameters.get(index).copied().unwrap_or(false) {
+                    locals.insert(format!("@array:{parameter}"));
+                }
+                if function.runtime_boolean_parameters.get(index).copied().unwrap_or(false) {
+                    locals.insert(format!("@boolean:{parameter}"));
+                }
+            }
+            for local in collect_runtime_string_private_names(&function.body, &function.parameters, &function.runtime_string_parameters, &snapshot) {
+                locals.insert(format!("@string:{local}"));
+            }
+            for local in collect_runtime_boolean_private_names(&function.body, &snapshot) {
+                locals.insert(format!("@boolean:{local}"));
+            }
+            for local in collect_runtime_array_private_names(&function.body, &function.parameters, &function.runtime_string_parameters, &snapshot, &known_arrays) {
+                locals.insert(format!("@array:{local}"));
+            }
+            add_runtime_global_locals(&mut locals, &function.runtime_global_types, &function.runtime_global_arrays, &function.parameters);
+            if let Some(kind) = infer_function_return_kind(&function.body, &function.parameters, &locals, &function.runtime_string_parameters, &snapshot) {
+                refined_inferred.insert(name.clone(), kind);
+                changed = true;
+            }
+        }
+        if !changed { break; }
+    }
+    inferred = refined_inferred;
 
     loop {
         let mut rejected = Vec::new();

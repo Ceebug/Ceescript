@@ -1460,6 +1460,47 @@ fn standard_input_and_output_stream_functions_work() {
 }
 
 #[test]
+fn warn_and_info_emit_runtime_diagnostics_to_stderr() {
+    let directory = temporary_directory("warn-info");
+    let executable = compile(
+        &directory,
+        r#"
+warn("check this");
+info("startup complete");
+"#,
+    );
+    let result = Command::new(&executable).output().unwrap();
+    assert!(result.status.success());
+    assert_eq!(stdout_text(&result), "");
+    assert_eq!(
+        String::from_utf8(result.stderr).unwrap(),
+        "Warning: check this\nInfo: startup complete\n"
+    );
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn error_statement_raises_a_runtime_error_and_stops_execution() {
+    let directory = temporary_directory("error-statement");
+    let executable = compile(
+        &directory,
+        r#"
+error "configuration invalid";
+print "must not execute";
+"#,
+    );
+    let result = Command::new(&executable).output().unwrap();
+    assert_eq!(result.status.code(), Some(1));
+    assert_eq!(stdout_text(&result), "");
+    assert!(
+        String::from_utf8_lossy(&result.stderr).contains("configuration invalid"),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
 fn stdout_and_stderr_write_emit_text_without_adding_newlines() {
     let directory = temporary_directory("stream-write");
     let executable = compile(

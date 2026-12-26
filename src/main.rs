@@ -1973,7 +1973,65 @@ fn infer_runtime_string_parameters(
         }
     }
 
-    visit_statements(&function.body, &function.parameters, &mut string_parameters, &mut other_parameters);
+    fn string_slice_receiver(expression: &parser::Expression) -> Option<String> {
+        match expression {
+            parser::Expression::MethodCall { receiver, name, .. } if name == "slice" => match receiver.as_ref() { parser::Expression::Variable(name) => Some(name.clone()), _ => None },
+            parser::Expression::Call { name, arguments } => runtime_dotted_method_expression(name, arguments).and_then(|method| match method { parser::Expression::MethodCall { receiver, name, .. } if name == "slice" => match *receiver { parser::Expression::Variable(name) => Some(name), _ => None }, _ => None }),
+            _ => None,
+        }
+    }
+    fn collect_string_slice_receivers(expression: &parser::Expression, receivers: &mut HashSet<String>) {
+        match expression {
+            parser::Expression::Binary { left, op, right } => {
+                if matches!(op, parser::BinaryOp::Equal | parser::BinaryOp::NotEqual | parser::BinaryOp::Greater | parser::BinaryOp::Less | parser::BinaryOp::GreaterEqual | parser::BinaryOp::LessEqual) {
+                    if matches!(right.as_ref(), parser::Expression::String(_)) { if let Some(name) = string_slice_receiver(left) { receivers.insert(name); } }
+                    if matches!(left.as_ref(), parser::Expression::String(_)) { if let Some(name) = string_slice_receiver(right) { receivers.insert(name); } }
+                }
+                collect_string_slice_receivers(left, receivers);
+                collect_string_slice_receivers(right, receivers);
+            }
+            parser::Expression::MethodCall { receiver, arguments, .. } => { collect_string_slice_receivers(receiver, receivers); for argument in arguments { collect_string_slice_receivers(argument, receivers); } }
+            parser::Expression::Call { name, arguments } => {
+                if let Some(method) = runtime_dotted_method_expression(name, arguments) { collect_string_slice_receivers(&method, receivers); }
+                else { for argument in arguments { collect_string_slice_receivers(argument, receivers); } }
+            }
+            _ => {}
+        }
+    }
+    fn propagate_string_slice_parameters(
+        statements: &[parser::Statement], receivers: &HashSet<String>, parameters: &[String], string_parameters: &mut HashSet<String>,
+    ) {
+        for statement in statements {
+            match statement {
+                parser::Statement::Assign { name, value, .. } | parser::Statement::PrivateAssign { name, value } if receivers.contains(name) => {
+                    if let parser::Expression::Variable(source) = value { if parameters.contains(source) { string_parameters.insert(source.clone()); } }
+                }
+                parser::Statement::If { condition, then_branch, else_branch } => {
+                    let mut nested = HashSet::new(); collect_string_slice_receivers(condition, &mut nested);
+                    propagate_string_slice_parameters(then_branch, &nested, parameters, string_parameters);
+                    propagate_string_slice_parameters(else_branch, &nested, parameters, string_parameters);
+                }
+                parser::Statement::While { condition, body } => {
+                    let mut nested = HashSet::new(); collect_string_slice_receivers(condition, &mut nested);
+                    propagate_string_slice_parameters(body, &nested, parameters, string_parameters);
+                }
+                _ => {}
+            }
+        }
+    }
+    let mut slice_receivers = HashSet::new();
+    fn collect_statement_slice_receivers(statements: &[parser::Statement], receivers: &mut HashSet<String>) {
+        for statement in statements {
+            match statement {
+                parser::Statement::If { condition, then_branch, else_branch } => { collect_string_slice_receivers(condition, receivers); collect_statement_slice_receivers(then_branch, receivers); collect_statement_slice_receivers(else_branch, receivers); }
+                parser::Statement::While { condition, body } => { collect_string_slice_receivers(condition, receivers); collect_statement_slice_receivers(body, receivers); }
+                _ => {}
+            }
+        }
+    }
+    collect_statement_slice_receivers(&function.body, &mut slice_receivers);
+    for receiver in &slice_receivers { if function.parameters.contains(receiver) { string_parameters.insert(receiver.clone()); } }
+    propagate_string_slice_parameters(&function.body, &slice_receivers, &function.parameters, &mut string_parameters);
     let mut parameter_types = Vec::with_capacity(function.parameters.len());
     for (index, parameter) in function.parameters.iter().enumerate() {
         let body_has_type = string_parameters.contains(parameter) || other_parameters.contains(parameter);

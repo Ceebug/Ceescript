@@ -4866,7 +4866,10 @@ fn c_runtime_statements(
                 output.push_str(&format!("{pad}{target} += ({amount:?});\n"));
             }
             parser::Statement::CompoundAssign { name, op, value } => {
-                if locals.get(name).is_some_and(|local| local.starts_with("@globalstring:") || local.starts_with("@globalarray")) {
+                if locals.get(name).is_some_and(|local| local.starts_with("@array") || local.starts_with("@globalarray")) {
+                    return Err("Array compound assignment is not supported by the runtime-native backend".into());
+                }
+                if locals.get(name).is_some_and(|local| local.starts_with("@globalstring:")) {
                     if *op != parser::BinaryOp::Add { return Err("String globals only support += in runtime-native functions".into()); }
                     let (right_value, right_owned) = c_runtime_string_coercion(value, parameters, locals, string_parameters, functions)?;
                     let concat = if right_owned { "cs_string_concat_owned" } else { "cs_string_concat_left_owned" };

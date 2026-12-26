@@ -2709,6 +2709,39 @@ fn infer_runtime_function_kinds(functions: &mut HashMap<String, UserFunction>, s
         }
         if !changed { break; }
     }
+    let mut global_array_depths = collect_runtime_global_array_depths(statements, functions);
+    for (name, depth) in &global_array_depths {
+        array_return_depths
+            .entry(name.clone())
+            .and_modify(|known| *known = (*known).max(*depth))
+            .or_insert(*depth);
+    }
+    for _ in 0..functions.len().max(1) {
+        let mut changed = false;
+        for (name, function) in functions.iter() {
+            if !function.runtime_array_return { continue; }
+            let depth = infer_function_array_return_depth(function, &array_return_depths);
+            let previous = array_return_depths.get(name).copied().unwrap_or(1);
+            if depth > previous {
+                array_return_depths.insert(name.clone(), depth);
+                changed = true;
+            }
+        }
+        for (name, function) in functions.iter_mut() {
+            function.runtime_array_return_depth = array_return_depths.get(name).copied().unwrap_or(0);
+        }
+        if !changed { break; }
+    }
+    global_array_depths = collect_runtime_global_array_depths(statements, functions);
+    for (name, depth) in &global_array_depths {
+        array_return_depths
+            .entry(name.clone())
+            .and_modify(|known| *known = (*known).max(*depth))
+            .or_insert(*depth);
+    }
+    for function in functions.values_mut() {
+        function.runtime_global_array_depths = global_array_depths.clone();
+    }
     known_arrays.extend(global_arrays.iter().cloned());
 
     let mut inferred = global_types.clone();

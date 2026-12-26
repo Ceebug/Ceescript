@@ -2953,7 +2953,7 @@ fn runtime_function_body_supported(
                 let method = runtime_dotted_method_expression(name, arguments).unwrap();
                 expression_supported(&method, parameters, locals, string_parameters, known)
             }
-            parser::Expression::Call { name, arguments } if known.get(name) == Some(&FunctionReturnKind::String) =>
+            parser::Expression::Call { name, arguments } if known.contains_key(name) =>
                 arguments.iter().all(|argument| expression_supported(argument, parameters, locals, string_parameters, known)),
             parser::Expression::Call { name, arguments } if matches!(name.as_str(), "stdin.read" | "system.info" | "terminal.info" | "cursor.hide" | "cursor.show" | "cls" | "clear") => arguments.is_empty(),
             parser::Expression::Call { name, arguments } if name == "stringtonumber" || name == "hexstringtonumber" =>

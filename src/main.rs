@@ -4993,7 +4993,10 @@ fn generate_runtime_function_source(program: &parser::Program) -> Result<String,
         let mut array_return_depths = functions.iter()
             .filter_map(|(function_name, function)| (function.runtime_array_return_depth > 0).then_some((function_name.clone(), function.runtime_array_return_depth)))
             .collect::<HashMap<_, _>>();
-        for global in &function.runtime_global_arrays { array_return_depths.entry(global.clone()).or_insert(1); }
+        for global in &function.runtime_global_arrays {
+            let depth = function.runtime_global_array_depths.get(global).copied().unwrap_or(1);
+            array_return_depths.entry(global.clone()).and_modify(|known| *known = (*known).max(depth)).or_insert(depth);
+        }
         let mut array_local_names = collect_runtime_array_private_names(
             &function.body, &function.parameters, &function.runtime_string_parameters, &known, &array_return_names,
         );

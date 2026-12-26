@@ -10368,7 +10368,7 @@ fn c_runtime_statements(
                         output.push_str(&format!("{pad}{{ char *next_global = {value_code}; cs_global_set_string({name:?}, next_global);{mark_constant} {} }}\n",
                             if owned { "free(next_global);" } else { "" }));
                     } else {
-                        let value_code = c_runtime_expression(value, parameters, locals, string_parameters, functions)?;
+                        let value_code = if global_type.starts_with("@globalboolean:") { c_runtime_expression(value, parameters, locals, string_parameters, functions)? } else { c_runtime_numeric_expression(value, parameters, locals, string_parameters, functions)? };
                         if global_type.starts_with("@globalboolean:") {
                             output.push_str(&format!("{pad}cs_global_set_boolean({name:?}, (int32_t)({value_code}));{}\n",
                                 if matches!(statement, parser::Statement::Assign { constant: true, .. }) { format!(" cs_global_mark_constant({name:?});") } else { String::new() }));
@@ -10382,8 +10382,15 @@ fn c_runtime_statements(
                 let target = parameters.get(name).map(|index| format!("arg{index}"))
                     .or_else(|| c_runtime_local_name(locals, name))
                     .ok_or_else(|| format!("Unsupported runtime-native assignment target '{name}'"))?;
-                let value_code = c_runtime_expression(value, parameters, locals, string_parameters, functions)?;
-                if locals.get(name).is_some_and(|local| local.starts_with("@string:") || local.starts_with("@array")) {
+                let target_is_string = runtime_c_parameter_is_string(parameters, string_parameters, name)
+                    || locals.get(name).is_some_and(|local| local.starts_with("@string:") || local.starts_with("@array"));
+                let target_is_boolean = locals.get(name).is_some_and(|local| local.starts_with("@boolean:"));
+                let value_code = if target_is_string || target_is_boolean {
+                    c_runtime_expression(value, parameters, locals, string_parameters, functions)?
+                } else {
+                    c_runtime_numeric_expression(value, parameters, locals, string_parameters, functions)?
+                };
+                if target_is_string {
                     let value_code = if c_runtime_expression_is_owned_string(value, parameters, locals, string_parameters, functions) {
                         value_code
                     } else {

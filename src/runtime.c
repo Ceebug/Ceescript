@@ -1578,6 +1578,55 @@ char *cs_array_get(const char *encoded, size_t wanted) {
     result[output_length] = '\0';
     return result;
 }
+
+char *cs_array_to_display(const char *encoded) {
+    size_t count = cs_array_count(encoded);
+    char **items = count == 0 ? NULL : (char **)calloc(count, sizeof(char *));
+    if (count != 0 && items == NULL) return NULL;
+    size_t total = 3;
+    for (size_t index = 0; index < count; index++) {
+        items[index] = cs_array_get(encoded, index);
+        if (items[index] == NULL) {
+            for (size_t cleanup = 0; cleanup < index; cleanup++) free(items[cleanup]);
+            free(items);
+            return NULL;
+        }
+        size_t length = strlen(items[index]);
+        size_t separator = index == 0 ? 0u : 2u;
+        if (separator > SIZE_MAX - total || length > SIZE_MAX - total - separator) {
+            for (size_t cleanup = 0; cleanup <= index; cleanup++) free(items[cleanup]);
+            free(items);
+            return NULL;
+        }
+        total += separator + length;
+    }
+    char *result = (char *)malloc(total);
+    if (result == NULL) {
+        for (size_t index = 0; index < count; index++) free(items[index]);
+        free(items);
+        return NULL;
+    }
+    size_t offset = 0;
+    result[offset++] = '[';
+    for (size_t index = 0; index < count; index++) {
+        if (index != 0) { result[offset++] = ','; result[offset++] = ' '; }
+        size_t length = strlen(items[index]);
+        memcpy(result + offset, items[index], length);
+        offset += length;
+        free(items[index]);
+    }
+    result[offset++] = ']';
+    result[offset] = '\0';
+    free(items);
+    return result;
+}
+
+char *cs_array_to_display_owned(char *encoded) {
+    char *result = cs_array_to_display(encoded);
+    free(encoded);
+    return result;
+}
+
 int64_t cs_array_index_of(const char *encoded, const char *needle) {
     if (needle == NULL) return -1;
     size_t count = cs_array_count(encoded);

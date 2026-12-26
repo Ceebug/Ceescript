@@ -2419,12 +2419,16 @@ double cs_hex_to_number(const char *text) {
 }
 
 char *cs_number_to_hex(double value) {
-    if (!isfinite(value) || value < 0.0 || floor(value) != value || value > 18446744073709551615.0) return NULL;
+    if (!isfinite(value) || value < 0.0 || floor(value) != value || value > 18446744073709551615.0) {
+        cs_runtime_fail("numberToHexString expects a non-negative whole number");
+    }
     char buffer[32];
-    snprintf(buffer, sizeof(buffer), "%llx", (unsigned long long)value);
-    size_t length = strlen(buffer);
+    int written = snprintf(buffer, sizeof(buffer), "%llx", (unsigned long long)value);
+    if (written < 0 || (size_t)written >= sizeof(buffer)) cs_runtime_fail("numberToHexString failed");
+    size_t length = (size_t)written;
     char *result = (char *)malloc(length + 1);
-    if (result != NULL) memcpy(result, buffer, length + 1);
+    if (result == NULL) cs_runtime_fail("numberToHexString failed");
+    memcpy(result, buffer, length + 1);
     return result;
 }
 
@@ -2473,9 +2477,9 @@ char *cs_file_read_owned_path(char *path) {
 char *cs_number_to_string(double value) {
     char buffer[128];
     int length = snprintf(buffer, sizeof(buffer), "%.17g", value);
-    if (length < 0 || (size_t)length >= sizeof(buffer)) return NULL;
+    if (length < 0 || (size_t)length >= sizeof(buffer)) cs_runtime_fail("numberToString failed");
     char *result = (char *)malloc((size_t)length + 1);
-    if (result == NULL) return NULL;
+    if (result == NULL) cs_runtime_fail("numberToString failed");
     memcpy(result, buffer, (size_t)length + 1);
     return result;
 }

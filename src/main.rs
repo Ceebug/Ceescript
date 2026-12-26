@@ -4828,7 +4828,7 @@ fn c_runtime_statements(
             parser::Statement::Expression(expression @ parser::Expression::Call { name, .. })
                 if name == "stdout.write" || name == "stderr.write" => {
                 let value = c_runtime_expression(expression, parameters, locals, string_parameters, functions)?;
-                output.push_str(&format!("{pad}(void){value};\\n"));
+                output.push_str(&format!("{pad}(void){value};\n"));
             }
             parser::Statement::Expression(expression @ parser::Expression::Call { name, .. })
                 if matches!(name.as_str(), "rpls" | "replacescreen" | "rplacescreen" | "signal.wait") => {

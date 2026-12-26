@@ -4664,7 +4664,7 @@ fn c_runtime_statements(
                     if let Some(local) = locals.get(name).filter(|local| !local.starts_with("@global")) {
                         let local_name = local.strip_prefix("@string:").or_else(|| strip_runtime_array_marker(local)).or_else(|| local.strip_prefix("@boolean:")).unwrap_or(local);
                         let escaped_name = name.replace('\\', "\\\\").replace('"', "\\\"");
-                        output.push_str(&format!("{pad}if ({local_name}_initialized) {{ (void)cs_stderr_write(\"Ceescript runtime error: constant '{escaped_name}' cannot be reassigned\\n\"); exit(EXIT_FAILURE); }} {local_name}_initialized = 1;\n"));
+                        output.push_str(&format!("{pad}if ({local_name}_initialized) cs_runtime_fail(\"Cannot reassign constant '{escaped_name}'\"); {local_name}_initialized = 1;\n"));
                     }
                 }
                 if let Some(global_type) = locals.get(name).filter(|local| local.starts_with("@globalstring:") || local.starts_with("@globalarray") || local.starts_with("@globalnumber:") || local.starts_with("@globalboolean:")) {

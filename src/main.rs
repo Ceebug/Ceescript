@@ -908,6 +908,7 @@ fn runtime_function_shape(statements: &[parser::Statement]) -> String {
                 parser::Statement::CompoundAssign { value, .. } => { features.push("compound_assign".into()); expression_shape(value, features); }
                 parser::Statement::While { condition, body } => { features.push("while".into()); expression_shape(condition, features); visit(body, features); }
                 parser::Statement::If { condition, then_branch, else_branch } => { features.push("if".into()); expression_shape(condition, features); visit(then_branch, features); visit(else_branch, features); }
+                parser::Statement::Located { .. } => unreachable!("located statements are unwrapped before feature analysis"),
             }
         }
     }

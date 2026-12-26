@@ -56,6 +56,16 @@ fn compile(directory: &Path, source: &str) -> PathBuf {
 }
 
 #[test]
+fn declarations_conflicting_with_functions_are_rejected_without_executing_branches() {
+    let directory = temporary_directory("runtime-static-symbol-conflict");
+    let (_, output) = compile_with_flags(&directory, r#"
+if false { sharedName = 1; }
+fn sharedName { return 2; exit; }
+"#, &[]);
+    assert!(!output.status.success(), "variable/function name conflict was not detected statically");
+    fs::remove_dir_all(directory).unwrap();
+}
+#[test]
 fn private_variables_shadow_public_values_and_are_scoped_to_function_calls() {
     let directory = temporary_directory("private-variables");
     let executable = compile(&directory, r#"

@@ -964,8 +964,8 @@ fn nested_array_elements_can_be_mutated_in_place() {
     let directory = temporary_directory("runtime-nested-array-mutation");
     let executable = compile(&directory, r#"
 nested = [[1, 2], [3, 4]];
-nested[0].append(9);
-nested[1].prepend(0);
+ignored = nested[0].append(9);
+ignored = nested[1].prepend(0);
 print nested;
 "#);
     let output = Command::new(&executable).output().unwrap();

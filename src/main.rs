@@ -2789,6 +2789,42 @@ fn infer_runtime_function_kinds(functions: &mut HashMap<String, UserFunction>, s
             _ => false,
         })
     }
+    fn contains_recursive_call(function_name: &str, statements: &[parser::Statement]) -> bool {
+        fn expression_calls(expression: &parser::Expression, function_name: &str) -> bool {
+            match expression {
+                parser::Expression::Call { name, arguments } => name == function_name || arguments.iter().any(|argument| expression_calls(argument, function_name)),
+                parser::Expression::Binary { left, right, .. } => expression_calls(left, function_name) || expression_calls(right, function_name),
+                parser::Expression::UnaryMinus(value) | parser::Expression::FileRead(value) | parser::Expression::Property { receiver: value, .. } => expression_calls(value, function_name),
+                parser::Expression::MethodCall { receiver, arguments, .. } => expression_calls(receiver, function_name) || arguments.iter().any(|argument| expression_calls(argument, function_name)),
+                parser::Expression::Array(items) => items.iter().any(|item| expression_calls(item, function_name)),
+                parser::Expression::Index(receiver, index) => expression_calls(receiver, function_name) || expression_calls(index, function_name),
+                _ => false,
+            }
+        }
+        statements.iter().any(|statement| match statement {
+            parser::Statement::Assign { value, .. } | parser::Statement::PrivateAssign { value, .. } | parser::Statement::CompoundAssign { value, .. }
+            | parser::Statement::Return(value) | parser::Statement::Expression(value) | parser::Statement::Print(value) => expression_calls(value, function_name),
+            parser::Statement::If { condition, then_branch, else_branch } => expression_calls(condition, function_name) || contains_recursive_call(function_name, then_branch) || contains_recursive_call(function_name, else_branch),
+            parser::Statement::While { condition, body } => expression_calls(condition, function_name) || contains_recursive_call(function_name, body),
+            _ => false,
+        })
+    }
+    fn has_numeric_base_return(statements: &[parser::Statement]) -> bool {
+        statements.iter().any(|statement| match statement {
+            parser::Statement::Return(parser::Expression::Number(_)) => true,
+            parser::Statement::If { then_branch, else_branch, .. } => has_numeric_base_return(then_branch) || has_numeric_base_return(else_branch),
+            parser::Statement::While { body, .. } => has_numeric_base_return(body),
+            _ => false,
+        })
+    }
+    fn has_numeric_operation_return(statements: &[parser::Statement]) -> bool {
+        statements.iter().any(|statement| match statement {
+            parser::Statement::Return(parser::Expression::Binary { op, .. }) => matches!(op, parser::BinaryOp::Add | parser::BinaryOp::Subtract | parser::BinaryOp::Multiply | parser::BinaryOp::Divide | parser::BinaryOp::Remainder),
+            parser::Statement::If { then_branch, else_branch, .. } => has_numeric_operation_return(then_branch) || has_numeric_operation_return(else_branch),
+            parser::Statement::While { body, .. } => has_numeric_operation_return(body),
+            _ => false,
+        })
+    }
     fn recursive_numeric_assignments(function_name: &str, statements: &[parser::Statement]) -> HashSet<String> {
         fn visit_expression(expression: &parser::Expression, numeric_context: bool, numeric_uses: &mut HashSet<String>) {
             match expression {
@@ -2935,6 +2971,7 @@ fn infer_runtime_function_kinds(functions: &mut HashMap<String, UserFunction>, s
             }
             add_runtime_global_locals(&mut locals, &function.runtime_global_types, &function.runtime_global_arrays, &function.parameters);
             let kind = infer_function_return_kind(&function.body, &function.parameters, &locals, &function.runtime_string_parameters, &snapshot)
+                .or_else(|| (contains_recursive_call(name, &function.body) && has_numeric_base_return(&function.body) && has_numeric_operation_return(&function.body)).then_some(FunctionReturnKind::Number))
                 .or_else(|| (!has_return(&function.body) && has_function_exit(&function.body)).then_some(FunctionReturnKind::Number));
             if let Some(kind) = kind {
                 inferred.insert(name.clone(), kind);
@@ -2983,6 +3020,7 @@ fn infer_runtime_function_kinds(functions: &mut HashMap<String, UserFunction>, s
             }
             add_runtime_global_locals(&mut locals, &function.runtime_global_types, &function.runtime_global_arrays, &function.parameters);
             let kind = infer_function_return_kind(&function.body, &function.parameters, &locals, &function.runtime_string_parameters, &snapshot)
+                .or_else(|| (contains_recursive_call(name, &function.body) && has_numeric_base_return(&function.body) && has_numeric_operation_return(&function.body)).then_some(FunctionReturnKind::Number))
                 .or_else(|| (!has_return(&function.body) && has_function_exit(&function.body)).then_some(FunctionReturnKind::Number));
             if let Some(kind) = kind {
                 refined_inferred.insert(name.clone(), kind);

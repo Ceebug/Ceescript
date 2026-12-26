@@ -3949,6 +3949,32 @@ fn c_runtime_expression(
                 return Ok(format!("({{ __auto_type csc_left = {left_value}; (csc_left {operator} ({right_value})); }})"));
             }
 
+            if *op == parser::BinaryOp::Add
+                && (c_runtime_expression_is_string(left, parameters, locals, string_parameters, functions)
+                    || c_runtime_expression_is_string(right, parameters, locals, string_parameters, functions))
+            {
+                let (left_value, left_owned) = c_runtime_string_coercion(left, parameters, locals, string_parameters, functions)?;
+                let (right_value, right_owned) = c_runtime_string_coercion(right, parameters, locals, string_parameters, functions)?;
+                let helper = match (left_owned, right_owned) {
+                    (true, true) => "cs_string_concat_owned",
+                    (true, false) => "cs_string_concat_left_owned",
+                    (false, true) => "cs_string_concat_right_owned",
+                    (false, false) => "cs_string_concat",
+                };
+                return Ok(format!(
+                    "({{ __auto_type csc_left = {left_value}; __auto_type csc_right = {right_value}; {helper}(csc_left, csc_right); }})"
+                ));
+            }
+
+            if matches!(op, parser::BinaryOp::Add | parser::BinaryOp::Subtract | parser::BinaryOp::Multiply | parser::BinaryOp::Divide | parser::BinaryOp::Remainder) {
+                if !c_runtime_expression_is_numeric(left, parameters, locals, string_parameters, functions)
+                    || !c_runtime_expression_is_numeric(right, parameters, locals, string_parameters, functions)
+                {
+                    return Err("Arithmetic operators require numeric operands".into());
+                }
+                return c_runtime_numeric_expression(expression, parameters, locals, string_parameters, functions);
+            }
+
             let left_is_plain_string = c_runtime_expression_is_plain_string(left, parameters, locals, string_parameters, functions);
             let right_is_plain_string = c_runtime_expression_is_plain_string(right, parameters, locals, string_parameters, functions);
             let left_is_array = c_runtime_expression_is_array(left, locals, functions);

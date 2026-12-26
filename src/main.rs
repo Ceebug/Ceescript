@@ -1396,7 +1396,7 @@ fn runtime_expression_is_string_for_function(
             if let Some(method) = runtime_dotted_method_expression(name, arguments) {
                 runtime_expression_is_string_for_function(&method, parameters, parameter_types, string_locals, known)
             } else {
-                matches!(name.as_str(), "input" | "args.get" | "env.get" | "getconsolesize" | "stdin.read" | "rpls" | "replacescreen" | "rplacescreen" | "numbertostring" | "numbertohexstring" | "random.secure" | "system.info" | "terminal.info" | "cursor.hide" | "cursor.show" | "cls" | "clear" | "warn" | "info" | "listinput" | "file.list" | "getkey" | "file.watch" | "serial.read" | "serial.write" | "bluetooth.scan" | "bluetooth.pair" | "signal.wait" | "net.receive" | "net.udp.receive" | "env.set" | "env.remove")
+                matches!(name.as_str(), "input" | "args.get" | "env.get" | "getconsolesize" | "stdin.read" | "rpls" | "replacescreen" | "rplacescreen" | "numbertostring" | "numbertohexstring" | "random.secure" | "system.info" | "terminal.info" | "getconsolesize" | "cursor.hide" | "cursor.show" | "cls" | "clear" | "warn" | "info" | "listinput" | "file.list" | "getkey" | "file.watch" | "serial.read" | "serial.write" | "bluetooth.scan" | "bluetooth.pair" | "signal.wait" | "net.receive" | "net.udp.receive" | "env.set" | "env.remove")
                     || known.get(name) == Some(&FunctionReturnKind::String)
             }
         },

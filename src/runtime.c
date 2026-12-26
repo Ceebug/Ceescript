@@ -423,14 +423,6 @@ int32_t cs_print(const char *text) {
     return cs_write_bytes(stdout, "\n", 1);
 }
 
-int32_t cs_stdout_write(const char *text) {
-    return cs_write_styled(stdout, text);
-}
-
-int32_t cs_stderr_write(const char *text) {
-    return cs_write_styled(stderr, text);
-}
-
 char *cs_random_secure(uint32_t byte_count) {
     if (byte_count == 0 || byte_count > 1048576U) return NULL;
     unsigned char *bytes = (unsigned char *)malloc((size_t)byte_count);

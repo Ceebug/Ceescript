@@ -3689,28 +3689,38 @@ fn c_runtime_expression(
         parser::Expression::Number(value) if value.is_finite() => Ok(format!("{value:?}")),
         parser::Expression::Null => Ok("cs_duplicate_text(\"null\")".into()),
         parser::Expression::Array(items) => {
-            let values = items.iter().map(|item| {
-                if matches!(item, parser::Expression::Null) {
-                    return Ok("cs_duplicate_text(\"null\")".to_owned());
-                }
-                let value = c_runtime_expression(item, parameters, locals, string_parameters, functions)?;
-                if c_runtime_expression_is_boolean(item, locals, functions) {
-                    Ok(format!("cs_boolean_to_string({value})"))
-                } else if c_runtime_expression_is_string(item, parameters, locals, string_parameters, functions) {
-                    if c_runtime_expression_is_owned_string(item, parameters, locals, string_parameters, functions) {
-                        Ok(value)
-                    } else {
-                        Ok(format!("cs_duplicate_text({value})"))
-                    }
-                } else {
-                    Ok(format!("cs_number_to_string({value})"))
-                }
-            }).collect::<Result<Vec<_>, String>>()?;
-            if values.is_empty() {
-                Ok("cs_array_build_owned(NULL, 0)".into())
-            } else {
-                Ok(format!("cs_array_build_owned((char *[]){{{}}}, {})", values.join(", "), values.len()))
+            if items.is_empty() {
+                return Ok("cs_array_build_owned(NULL, 0)".into());
             }
+            let mut declarations = Vec::new();
+            let mut values = Vec::new();
+            for (index, item) in items.iter().enumerate() {
+                let value = if matches!(item, parser::Expression::Null) {
+                    "cs_duplicate_text(\"null\")".to_owned()
+                } else {
+                    let value = c_runtime_expression(item, parameters, locals, string_parameters, functions)?;
+                    if c_runtime_expression_is_boolean(item, locals, functions) {
+                        format!("cs_boolean_to_string({value})")
+                    } else if c_runtime_expression_is_string(item, parameters, locals, string_parameters, functions) {
+                        if c_runtime_expression_is_owned_string(item, parameters, locals, string_parameters, functions) {
+                            value
+                        } else {
+                            format!("cs_duplicate_text({value})")
+                        }
+                    } else {
+                        format!("cs_number_to_string({value})")
+                    }
+                };
+                let temporary = format!("csc_array_value_{index}");
+                declarations.push(format!("char *{temporary} = {value};"));
+                values.push(temporary);
+            }
+            Ok(format!(
+                "({{ {} cs_array_build_owned((char *[]){{{}}}, {}); }})",
+                declarations.join(" "),
+                values.join(", "),
+                values.len()
+            ))
         }
         parser::Expression::Index(array, index) => {
             let array_value = c_runtime_expression(array, parameters, locals, string_parameters, functions)?;

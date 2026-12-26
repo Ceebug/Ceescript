@@ -3775,14 +3775,21 @@ fn c_runtime_expression(
                     let end = if arguments.len() == 2 {
                         c_runtime_expression(&arguments[1], parameters, locals, string_parameters, functions)?
                     } else { "NAN".to_owned() };
-                    if c_runtime_expression_is_array(receiver, locals, functions) {
-                        if receiver_owned { Ok(format!("cs_array_slice_owned({receiver_value}, {start}, {end})")) }
-                        else { Ok(format!("cs_array_slice({receiver_value}, {start}, {end})")) }
+                    let receiver_type = if receiver_owned { "char *" } else { "const char *" };
+                    let call = if c_runtime_expression_is_array(receiver, locals, functions) {
+                        if receiver_owned {
+                            "cs_array_slice_owned(csc_slice_receiver, csc_slice_start, csc_slice_end)"
+                        } else {
+                            "cs_array_slice(csc_slice_receiver, csc_slice_start, csc_slice_end)"
+                        }
                     } else if receiver_owned {
-                        Ok(format!("cs_utf8_substring_dynamic_owned({receiver_value}, {start}, {end})"))
+                        "cs_utf8_substring_dynamic_owned(csc_slice_receiver, csc_slice_start, csc_slice_end)"
                     } else {
-                        Ok(format!("cs_utf8_substring_dynamic({receiver_value}, {start}, {end})"))
-                    }
+                        "cs_utf8_substring_dynamic(csc_slice_receiver, csc_slice_start, csc_slice_end)"
+                    };
+                    Ok(format!(
+                        "({{ {receiver_type} csc_slice_receiver = {receiver_value}; double csc_slice_start = {start}; double csc_slice_end = {end}; {call}; }})"
+                    ))
                 }
                 "tolowercase" | "touppercase" if arguments.is_empty() => {
                     let uppercase = if name == "touppercase" { 1 } else { 0 };

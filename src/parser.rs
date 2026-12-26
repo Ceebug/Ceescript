@@ -60,6 +60,18 @@ pub enum Statement {
         then_branch: Vec<Statement>,
         else_branch: Vec<Statement>,
     },
+    Located {
+        line: usize,
+        column: usize,
+        statement: Box<Statement>,
+    },
+}
+
+pub fn unwrap_statement(mut statement: &Statement) -> &Statement {
+    while let Statement::Located { statement: inner, .. } = statement {
+        statement = inner;
+    }
+    statement
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -163,7 +175,7 @@ pub fn parse(source: &str) -> Result<Program, String> {
         let mut statements = Vec::new();
         while !matches!(parser.peek(), Token::End) {
             let statement = parser.statement()?;
-            let ends_program = matches!(statement, Statement::Exit(_) | Statement::ExitApp(_));
+            let ends_program = matches!(unwrap_statement(&statement), Statement::Exit(_) | Statement::ExitApp(_));
             statements.push(statement);
             if ends_program {
                 break;
@@ -205,6 +217,12 @@ impl Parser {
         }
     }
     fn statement(&mut self) -> Result<Statement, String> {
+        let (line, column) = self.positions.get(self.cursor).copied().unwrap_or((1, 1));
+        let statement = self.statement_inner()?;
+        Ok(Statement::Located { line, column, statement: Box::new(statement) })
+    }
+
+    fn statement_inner(&mut self) -> Result<Statement, String> {
         let keyword = match self.take() {
             Token::Identifier(name) => name,
             other => return Err(format!("Expected a statement, found {other:?}")),

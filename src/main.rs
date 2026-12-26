@@ -2271,6 +2271,78 @@ fn collect_runtime_global_arrays(statements: &[parser::Statement]) -> HashSet<St
     arrays
 }
 
+fn collect_runtime_global_array_depths(
+    statements: &[parser::Statement],
+    functions: &HashMap<String, UserFunction>,
+) -> HashMap<String, usize> {
+    fn collect(
+        statements: &[parser::Statement],
+        in_function: bool,
+        assignments: &mut Vec<(String, parser::Expression)>,
+    ) {
+        for statement in statements {
+            match statement {
+                parser::Statement::Assign { name, value, .. } => assignments.push((name.clone(), value.clone())),
+                parser::Statement::PrivateAssign { name, value } if !in_function => assignments.push((name.clone(), value.clone())),
+                parser::Statement::Function { body, .. } => collect(body, true, assignments),
+                parser::Statement::If { then_branch, else_branch, .. } => {
+                    collect(then_branch, in_function, assignments);
+                    collect(else_branch, in_function, assignments);
+                }
+                parser::Statement::While { body, .. } => collect(body, in_function, assignments),
+                _ => {}
+            }
+        }
+    }
+    fn expression_depth(
+        expression: &parser::Expression,
+        depths: &HashMap<String, usize>,
+        functions: &HashMap<String, UserFunction>,
+    ) -> usize {
+        match expression {
+            parser::Expression::Array(items) => {
+                if items.is_empty() { return 1; }
+                1 + items.iter()
+                    .map(|item| expression_depth(item, depths, functions))
+                    .max()
+                    .unwrap_or(0)
+            }
+            parser::Expression::Variable(name) => depths.get(name).copied().unwrap_or(0),
+            parser::Expression::Index(receiver, _) =>
+                expression_depth(receiver, depths, functions).saturating_sub(1),
+            parser::Expression::MethodCall { receiver, name, .. }
+                if matches!(name.as_str(), "slice" | "splice") =>
+                expression_depth(receiver, depths, functions),
+            parser::Expression::Call { name, arguments } => {
+                if let Some(method) = runtime_dotted_method_expression(name, arguments) {
+                    expression_depth(&method, depths, functions)
+                } else if matches!(name.as_str(), "file.list" | "getkey") {
+                    1
+                } else {
+                    functions.get(name).map(|function| function.runtime_array_return_depth).unwrap_or(0)
+                }
+            }
+            _ => 0,
+        }
+    }
+    let mut assignments = Vec::new();
+    collect(statements, false, &mut assignments);
+    let mut depths = HashMap::<String, usize>::new();
+    for _ in 0..assignments.len().max(1) {
+        let mut changed = false;
+        for (name, expression) in &assignments {
+            let depth = expression_depth(expression, &depths, functions);
+            if depth > depths.get(name).copied().unwrap_or(0) {
+                depths.insert(name.clone(), depth);
+                changed = true;
+            }
+        }
+        if !changed { break; }
+    }
+    depths
+}
+
+
 
 fn infer_function_array_return_depth(
     function: &UserFunction,

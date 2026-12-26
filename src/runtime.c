@@ -2475,7 +2475,9 @@ char *cs_number_to_string(double value) {
 
 int32_t cs_sleep_milliseconds(double milliseconds) {
     if (!isfinite(milliseconds) || milliseconds < 0.0 ||
-        milliseconds > 4294967295.0 || trunc(milliseconds) != milliseconds) return 1;
+        milliseconds > 4294967295.0 || trunc(milliseconds) != milliseconds) {
+        cs_runtime_fail("time.sleep expects a non-negative whole number of milliseconds that fits in 32 bits");
+    }
 #ifdef _WIN32
     Sleep((DWORD)milliseconds);
 #else
@@ -2484,7 +2486,7 @@ int32_t cs_sleep_milliseconds(double milliseconds) {
         .tv_nsec = (long)fmod(milliseconds, 1000.0) * 1000000L
     };
     while (nanosleep(&remaining, &remaining) != 0) {
-        if (errno != EINTR) return 1;
+        if (errno != EINTR) cs_runtime_fail("time.sleep failed");
     }
 #endif
     return 0;
@@ -2981,14 +2983,20 @@ char *cs_native_call_owned3(uint32_t operation, char *argument1, char *argument2
 }
 
 char *cs_native_env_set_owned(char *name, char *value) {
-    if (name == NULL || value == NULL) { free(name); free(value); return NULL; }
+    if (name == NULL || value == NULL) {
+        free(name);
+        free(value);
+        cs_runtime_fail("env.set received a null name or value");
+    }
 #ifdef _WIN32
     int status = _putenv_s(name, value);
 #else
     int status = setenv(name, value, 1);
 #endif
-    free(name); free(value);
-    return status == 0 ? cs_duplicate_text("") : NULL;
+    free(name);
+    free(value);
+    if (status != 0) cs_runtime_fail("env.set failed");
+    return cs_duplicate_text("");
 }
 
 char *cs_native_env_remove_owned(char *name) {

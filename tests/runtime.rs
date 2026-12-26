@@ -1491,6 +1491,28 @@ print items[0];
 }
 
 #[test]
+fn variadic_array_mutation_arguments_are_evaluated_left_to_right() {
+    let directory = temporary_directory("runtime-array-mutation-argument-order");
+    let executable = compile(&directory, r#"
+counter = 0;
+fn next {
+    counter++;
+    return counter;
+    exit;
+}
+items = [0];
+items.append(next(), next());
+print items;
+items.splice(1, 1, next(), next());
+print items;
+"#);
+    let result = Command::new(&executable).output().unwrap();
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    assert_eq!(stdout_text(&result), "[0, 1, 2]\\n[0, 3, 4, 2]\\n");
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
 fn numeric_array_elements_participate_in_runtime_arithmetic() {
     let directory = temporary_directory("runtime-numeric-array-indexing");
     let executable = compile(&directory, r#"

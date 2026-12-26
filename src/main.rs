@@ -9254,13 +9254,13 @@ fn c_runtime_expression(
             Ok(format!("{helper}({array_value}, {index_value})"))
         }
         parser::Expression::FileRead(path) => match &**path {
-            parser::Expression::String(value) => Ok(format!("cs_file_read_text({value:?})")),
+            parser::Expression::String(value) => Ok(format!("cs_file_read_text_checked({value:?})")),
             parser::Expression::Variable(name) if runtime_c_parameter_is_string(parameters, string_parameters, name) => {
-                Ok(format!("cs_file_read_text(arg{})", parameters[name]))
+                Ok(format!("cs_file_read_text_checked(arg{})", parameters[name]))
             }
             _ => {
                 let path_value = c_runtime_expression(path, parameters, locals, string_parameters, functions)?;
-                Ok(format!("cs_file_read_owned_path({path_value})"))
+                Ok(format!("cs_file_read_checked_owned_path({path_value})"))
             }
         },
         parser::Expression::String(value) => {
@@ -10166,6 +10166,11 @@ fn c_runtime_statements(
                 } else {
                     output.push_str(&format!("{pad}(void){writer}({value});\n"));
                 }
+            }
+            parser::Statement::Expression(expression @ parser::Expression::Call { name, .. })
+                if matches!(name.as_str(), "rpls" | "replacescreen" | "rplacescreen" | "signal.wait") => {
+                let value = c_runtime_expression(expression, parameters, locals, string_parameters, functions)?;
+                output.push_str(&format!("{pad}{{ char *result_text = {value}; if (result_text != NULL) {{ (void)cs_print(result_text); free(result_text); }} }}\\n"));
             }
             parser::Statement::Expression(expression @ parser::Expression::Call { name, .. })
                 if matches!(name.as_str(), "rpls" | "replacescreen" | "rplacescreen" | "signal.wait") => {

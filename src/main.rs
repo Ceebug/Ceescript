@@ -4100,19 +4100,30 @@ fn c_runtime_expression(
             if !c_runtime_expression_is_string(&arguments[0], parameters, locals, string_parameters, functions) {
                 return Err("process.start executable path must be a string".into());
             }
-            let path = if path_owned { path } else { format!("cs_duplicate_text({path})") };
+            let mut declarations = vec![format!(
+                "char *csc_process_path = {};",
+                if path_owned { path } else { format!("cs_duplicate_text({path})") }
+            )];
             let mut argument_values = Vec::new();
-            for argument in arguments.iter().skip(1) {
+            for (index, argument) in arguments.iter().skip(1).enumerate() {
                 if !c_runtime_expression_is_string(argument, parameters, locals, string_parameters, functions) {
                     return Err("process.start arguments must be strings".into());
                 }
                 let (value, owned) = c_runtime_string_coercion(argument, parameters, locals, string_parameters, functions)?;
-                argument_values.push(if owned { value } else { format!("cs_duplicate_text({value})") });
+                let temporary = format!("csc_process_arg_{index}");
+                declarations.push(format!(
+                    "char *{temporary} = {};",
+                    if owned { value } else { format!("cs_duplicate_text({value})") }
+                ));
+                argument_values.push(temporary);
             }
             let count = argument_values.len();
             let array = if count == 0 { "(char *[]) { NULL }".to_owned() }
                 else { format!("(char *[]) {{ {} }}", argument_values.join(", ")) };
-            Ok(format!("((double)cs_process_start_with_args_owned({path}, {array}, {count}u))"))
+            Ok(format!(
+                "({{ {} (double)cs_process_start_with_args_owned(csc_process_path, {array}, {count}u); }})",
+                declarations.join(" ")
+            ))
         }
         parser::Expression::Call { name, arguments } if name == "process.wait" || name == "process.kill" => {
             if arguments.len() != 1 { return Err(format!("{name} expects exactly one process handle")); }

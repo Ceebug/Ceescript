@@ -4423,10 +4423,16 @@ fn c_runtime_expression(
         }
         parser::Expression::Call { name, arguments } if name == "stdout.write" || name == "stderr.write" => {
             if arguments.len() != 1 { return Err(format!("{name} expects exactly one string argument")); }
-            let (value, owned) = c_runtime_string_coercion(
-                &arguments[0], parameters, locals, string_parameters, functions
-            )?;
-            let value = if owned { value } else { format!("cs_duplicate_text({value})") };
+            let argument = &arguments[0];
+            if !c_runtime_expression_is_string(argument, parameters, locals, string_parameters, functions) {
+                return Err(format!("{name} argument must be a string"));
+            }
+            let value = c_runtime_expression(argument, parameters, locals, string_parameters, functions)?;
+            let value = if c_runtime_expression_is_owned_string(argument, parameters, locals, string_parameters, functions) {
+                value
+            } else {
+                format!("cs_duplicate_text({value})")
+            };
             let stream = if name == "stderr.write" { 1 } else { 0 };
             Ok(format!("cs_native_stream_write_owned({stream}, {value})"))
         }

@@ -1693,3 +1693,38 @@ while count > 0 {
     assert_eq!(stdout_text(&output), "3\n3\n2\n2\n1\n1\n");
     fs::remove_dir_all(directory).unwrap();
 }
+
+#[test]
+fn nested_loop_control_targets_the_innermost_loop_and_function_exit_stays_local() {
+    let directory = temporary_directory("runtime-nested-loop-control");
+    let executable = compile(&directory, r#"
+fn worker {
+    pvar outer = 0;
+    while outer < 2 {
+        outer++;
+        pvar inner = 0;
+        while inner < 4 {
+            inner++;
+            if inner = 2 {
+                continue;
+            }
+            if inner = 4 {
+                break;
+            }
+            print "loop (outer):(inner)";
+        }
+    }
+    print "worker finished";
+    exit;
+}
+worker();
+print "caller continued";
+"#);
+    let output = Command::new(&executable).output().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(
+        stdout_text(&output),
+        "loop 1:1\\nloop 1:3\\nloop 2:1\\nloop 2:3\\nworker finished\\ncaller continued\\n"
+    );
+    fs::remove_dir_all(directory).unwrap();
+}

@@ -1724,7 +1724,7 @@ print "caller continued";
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     assert_eq!(
         stdout_text(&output),
-        "loop 1:1\\nloop 1:3\\nloop 2:1\\nloop 2:3\\nworker finished\\ncaller continued\\n"
+        "loop 1:1\nloop 1:3\nloop 2:1\nloop 2:3\nworker finished\ncaller continued\n"
     );
     fs::remove_dir_all(directory).unwrap();
 }

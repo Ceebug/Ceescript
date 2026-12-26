@@ -1806,6 +1806,47 @@ fn stream_write_functions_reject_non_string_arguments() {
 }
 
 #[test]
+fn equality_does_not_coerce_values_across_runtime_types() {
+    let directory = temporary_directory("typed-equality");
+    let executable = compile(
+        &directory,
+        r#"
+print "1" == 1;
+print true == 1;
+print null == "null";
+print [1] == "[1]";
+"#,
+    );
+    let result = Command::new(&executable).output().unwrap();
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    assert_eq!(stdout_text(&result), "false\nfalse\nfalse\nfalse\n");
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn boolean_and_relational_operators_reject_incompatible_types() {
+    let directory = temporary_directory("typed-operators");
+    for (label, source_text, expected) in [
+        ("and-number", "print 1 && true;", "Boolean operators require true or false values"),
+        ("or-string", "print \"yes\" || false;", "Boolean operators require true or false values"),
+        ("relational-string-number", "print \"1\" > 0;", "Comparison requires values of the same comparable type"),
+        ("relational-booleans", "print true < false;", "Comparison requires values of the same comparable type"),
+    ] {
+        let case_directory = directory.join(label);
+        fs::create_dir_all(&case_directory).unwrap();
+        let executable = compile(&case_directory, source_text);
+        let result = Command::new(&executable).output().unwrap();
+        assert_eq!(result.status.code(), Some(1), "{label}");
+        assert!(
+            String::from_utf8_lossy(&result.stderr).contains(expected),
+            "{label}: {}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+    }
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
 fn conditions_require_boolean_values_without_truthy_or_falsy_coercion() {
     let directory = temporary_directory("boolean-only-conditions");
     for (label, source_text, expected) in [

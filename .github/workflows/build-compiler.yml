@@ -266,6 +266,8 @@ jobs:
             export PATH="$HOME/.local/bin:$PATH"
             csc --version
             clang --version
+            csc tests/testfile.ces -o /tmp/csc-installer-compile-test
+            test -s /tmp/csc-installer-compile-test
           '
       - name: Upload Linux installer
         uses: actions/upload-artifact@v7
@@ -335,6 +337,12 @@ jobs:
           if (-not (Get-Command llvm-rc -ErrorAction SilentlyContinue)) {
             throw 'llvm-rc was not found on PATH.'
           }
+          $compileOutput = Join-Path $env:TEMP 'csc-installer-compile-test.exe'
+          & csc tests/testfile.ces -o $compileOutput
+          if ($LASTEXITCODE -ne 0) { throw 'CSC failed to compile tests/testfile.ces.' }
+          if (-not (Test-Path $compileOutput) -or (Get-Item $compileOutput).Length -eq 0) {
+            throw 'CSC did not create the compiled test executable.'
+          }
       - name: Upload Windows installer
         uses: actions/upload-artifact@v7
         with:
@@ -385,6 +393,8 @@ jobs:
           sudo installer -pkg CSC-Installer-macOS.pkg -target /
           /usr/local/bin/csc --version
           /usr/bin/clang --version
+          /usr/local/bin/csc tests/testfile.ces -o /tmp/csc-installer-compile-test
+          test -s /tmp/csc-installer-compile-test
       - name: Upload macOS installer
         uses: actions/upload-artifact@v7
         with:

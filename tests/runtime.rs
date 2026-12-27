@@ -783,6 +783,14 @@ if score => 12 & true {
 } else {
     print "wrong-else";
 }
+if true && false {
+    print "wrong-double-and";
+} else {
+    print "double-and";
+}
+if false || true {
+    print "double-or";
+}
 print abs(-12);
 print round(3.5);
 print floor(3.9);
@@ -798,7 +806,7 @@ print pow(2, 3);
 "#);
     let output = Command::new(&executable).output().unwrap();
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    assert_eq!(stdout_text(&output), "13\ngreater-equal-alias-and\n12\n4\n3\n4\n0\n1\n0\n0\n0\n0\n4\n8\n");
+    assert_eq!(stdout_text(&output), "13\ngreater-equal-alias-and\ndouble-and\ndouble-or\n12\n4\n3\n4\n0\n1\n0\n0\n0\n0\n4\n8\n");
     fs::remove_dir_all(directory).unwrap();
 }
 

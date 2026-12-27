@@ -1899,6 +1899,20 @@ if null {
 } else {
     print "null was falsy";
 }
+if [] {
+    print "empty array was truthy";
+} else {
+    print "empty array was falsy";
+}
+if [1] {
+    print "non-empty array";
+}
+if true {
+    print "true boolean";
+}
+if false {
+    print "false boolean was truthy";
+}
 counter = stringToNumber(args.get(1));
 while counter {
     print "while ran";
@@ -1906,8 +1920,8 @@ while counter {
 }
 "#);
     for (arguments, expected) in [
-        (["hello", "2"], "non-empty string\nnon-zero number\nnull was falsy\nwhile ran\n"),
-        (["", "0"], "empty string\nzero number\nnull was falsy\n"),
+        (["hello", "2"], "non-empty string\nnon-zero number\nnull was falsy\nempty array was falsy\nnon-empty array\ntrue boolean\nwhile ran\n"),
+        (["", "0"], "empty string\nzero number\nnull was falsy\nempty array was falsy\nnon-empty array\ntrue boolean\n"),
     ] {
         let output = Command::new(&executable).args(arguments).output().unwrap();
         assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));

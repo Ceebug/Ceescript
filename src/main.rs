@@ -4021,6 +4021,8 @@ fn c_runtime_expression(
             if *op == parser::BinaryOp::Add
                 && (c_runtime_expression_is_string(left, parameters, locals, string_parameters, functions)
                     || c_runtime_expression_is_string(right, parameters, locals, string_parameters, functions))
+                && !(c_runtime_expression_is_numeric(left, parameters, locals, string_parameters, functions)
+                    && c_runtime_expression_is_numeric(right, parameters, locals, string_parameters, functions))
             {
                 let (left_value, left_owned) = c_runtime_string_coercion(left, parameters, locals, string_parameters, functions)?;
                 let (right_value, right_owned) = c_runtime_string_coercion(right, parameters, locals, string_parameters, functions)?;

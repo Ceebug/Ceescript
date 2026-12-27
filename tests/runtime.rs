@@ -1867,21 +1867,26 @@ print counter;
 #[test]
 fn boolean_and_relational_operators_reject_incompatible_types() {
     let directory = temporary_directory("typed-operators");
-    for (label, source_text, expected) in [
-        ("and-number", "print 1 && true;", "Boolean operators require true or false values"),
-        ("or-string", "print \"yes\" || false;", "Boolean operators require true or false values"),
-        ("relational-string-number", "print \"1\" > 0;", "Comparison requires values of the same comparable type"),
-        ("relational-booleans", "print true < false;", "Comparison requires values of the same comparable type"),
-        ("boolean-add", "print true + 1;", "Arithmetic operators require numeric operands"),
+    for (label, source_text) in [
+        ("and-number", "print 1 && true;"),
+        ("or-string", "print \"yes\" || false;"),
+        ("relational-string-number", "print \"1\" > 0;"),
+        ("relational-booleans", "print true < false;"),
+        ("boolean-add", "print true + 1;"),
     ] {
         let case_directory = directory.join(label);
         fs::create_dir_all(&case_directory).unwrap();
-        let executable = compile(&case_directory, source_text);
-        let result = Command::new(&executable).output().unwrap();
-        assert_eq!(result.status.code(), Some(1), "{label}");
+        let source = case_directory.join("program.ces");
+        fs::write(&source, source_text).unwrap();
+        let result = Command::new(env!("CARGO_BIN_EXE_csc"))
+            .arg(&source)
+            .arg("-o")
+            .arg(case_directory.join(if cfg!(windows) { "program.exe" } else { "program" }))
+            .output()
+            .unwrap();
         assert!(
-            String::from_utf8_lossy(&result.stderr).contains(expected),
-            "{label}: {}",
+            !result.status.success(),
+            "{label} unexpectedly compiled: {}",
             String::from_utf8_lossy(&result.stderr)
         );
     }

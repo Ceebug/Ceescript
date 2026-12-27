@@ -1762,10 +1762,10 @@ file.delete("second.txt");
 fn filesystem_statement_failures_exit_with_located_runtime_errors() {
     let directory = temporary_directory("filesystem-statement-failures");
     let cases = [
-        ("write", "file.write(\"missing/file.txt\" \"text\" overwrite);", "file.write failed"),
-        ("create", "file.create(\"missing/file.txt\");", "file.create failed"),
-        ("delete", "file.delete(\"missing/file.txt\");", "file.delete failed"),
-        ("rename", "file.rename(\"missing/file.txt\" \"renamed.txt\");", "file.rename failed"),
+        ("write", "file.write(\"missing//file.txt\" \"text\" overwrite);", "file.write failed"),
+        ("create", "file.create(\"missing//file.txt\");", "file.create failed"),
+        ("delete", "file.delete(\"missing//file.txt\");", "file.delete failed"),
+        ("rename", "file.rename(\"missing//file.txt\" \"renamed.txt\");", "file.rename failed"),
         ("read", "print file.read(\"missing.txt\");", "file.read failed"),
         ("list", "print file.list(\"missing-directory\");", "file.list failed"),
     ];

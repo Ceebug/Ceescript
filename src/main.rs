@@ -2996,6 +2996,7 @@ fn runtime_function_body_supported(
             || expression_returns_boolean(expression, locals, known)
             || numeric_expression_supported(expression, parameters, locals, string_parameters, known)
             || printable_string_expression(expression, parameters, locals, string_parameters, known)
+            || contains_string_expression(expression, known)
     }
 
     fn printable_string_expression(expression: &parser::Expression, parameters: &[String], locals: &HashSet<String>, string_parameters: &[bool], known: &HashMap<String, FunctionReturnKind>) -> bool {

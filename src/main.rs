@@ -2985,6 +2985,19 @@ fn runtime_function_body_supported(
         }
     }
 
+    fn truthy_expression_supported(
+        expression: &parser::Expression,
+        parameters: &[String],
+        locals: &HashSet<String>,
+        string_parameters: &[bool],
+        known: &HashMap<String, FunctionReturnKind>,
+    ) -> bool {
+        matches!(expression, parser::Expression::Null)
+            || expression_returns_boolean(expression, locals, known)
+            || numeric_expression_supported(expression, parameters, locals, string_parameters, known)
+            || printable_string_expression(expression, parameters, locals, string_parameters, known)
+    }
+
     fn printable_string_expression(expression: &parser::Expression, parameters: &[String], locals: &HashSet<String>, string_parameters: &[bool], known: &HashMap<String, FunctionReturnKind>) -> bool {
         match expression {
             parser::Expression::Null => true,
@@ -3305,12 +3318,12 @@ parser::Expression::Call { name, arguments } if name == "numbertostring" || name
         parser::Statement::Break | parser::Statement::Continue => true,
         parser::Statement::If { condition, then_branch, else_branch } =>
             expression_supported(condition, parameters, locals, string_parameters, known)
-                && expression_returns_boolean(condition, locals, known)
+                && truthy_expression_supported(condition, parameters, locals, string_parameters, known)
                 && runtime_function_body_supported(then_branch, parameters, locals, string_parameters, known)
                 && runtime_function_body_supported(else_branch, parameters, locals, string_parameters, known),
         parser::Statement::While { condition, body } =>
             expression_supported(condition, parameters, locals, string_parameters, known)
-                && expression_returns_boolean(condition, locals, known)
+                && truthy_expression_supported(condition, parameters, locals, string_parameters, known)
                 && runtime_function_body_supported(body, parameters, locals, string_parameters, known),
         parser::Statement::Expression(parser::Expression::Call { name, arguments }) if name == "error" =>
             arguments.len() == 1 && printable_string_expression(&arguments[0], parameters, locals, string_parameters, known),

@@ -1881,30 +1881,37 @@ fn boolean_and_relational_operators_reject_incompatible_types() {
 }
 
 #[test]
-fn conditions_require_boolean_values_without_truthy_or_falsy_coercion() {
-    let directory = temporary_directory("boolean-only-conditions");
-    for (label, source_text, expected) in [
-        ("numeric-if", "if 1 { print \"bad\"; }", "if condition must be a boolean"),
-        ("string-if", "if \"yes\" { print \"bad\"; }", "if condition must be a boolean"),
-        ("numeric-while", "while 1 { break; }", "while condition must be a boolean"),
-        ("string-while", "while \"yes\" { break; }", "while condition must be a boolean"),
+fn if_and_while_use_runtime_ceescript_truthiness() {
+    let directory = temporary_directory("runtime-condition-truthiness");
+    let executable = compile(&directory, r#"
+if args.get(0) {
+    print "non-empty string";
+} else {
+    print "empty string";
+}
+if stringToNumber(args.get(1)) {
+    print "non-zero number";
+} else {
+    print "zero number";
+}
+if null {
+    print "null was truthy";
+} else {
+    print "null was falsy";
+}
+counter = stringToNumber(args.get(1));
+while counter {
+    print "while ran";
+    counter = 0;
+}
+"#);
+    for (arguments, expected) in [
+        (["hello", "2"], "non-empty string\nnon-zero number\nnull was falsy\nwhile ran\n"),
+        (["", "0"], "empty string\nzero number\nnull was falsy\n"),
     ] {
-        let case_directory = directory.join(label);
-        fs::create_dir_all(&case_directory).unwrap();
-        let source = case_directory.join("program.ces");
-        fs::write(&source, source_text).unwrap();
-        let result = Command::new(env!("CARGO_BIN_EXE_csc"))
-            .arg(&source)
-            .arg("-o")
-            .arg(case_directory.join(if cfg!(windows) { "program.exe" } else { "program" }))
-            .output()
-            .unwrap();
-        assert!(!result.status.success(), "{label} unexpectedly compiled");
-        assert!(
-            String::from_utf8_lossy(&result.stderr).contains(expected),
-            "{label}: {}",
-            String::from_utf8_lossy(&result.stderr)
-        );
+        let output = Command::new(&executable).args(arguments).output().unwrap();
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        assert_eq!(stdout_text(&output), expected);
     }
     fs::remove_dir_all(directory).unwrap();
 }

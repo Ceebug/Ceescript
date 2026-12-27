@@ -239,7 +239,7 @@ char *cs_stdin_read(void) {
         size_t capacity = 128;
         size_t length = 0;
         wchar_t *wide = (wchar_t *)malloc(capacity * sizeof(wchar_t));
-        if (wide == NULL) cs_runtime_fail("stdin.read failed"); return NULL;
+        if (wide == NULL) { cs_runtime_fail("stdin.read failed"); return NULL; }
         int complete = 0;
         while (!complete) {
             wchar_t chunk[128];
@@ -295,7 +295,7 @@ char *cs_stdin_read(void) {
     size_t capacity = 128;
     size_t length = 0;
     char *buffer = (char *)malloc(capacity);
-    if (buffer == NULL) cs_runtime_fail("stdin.read failed"); return NULL;
+    if (buffer == NULL) { cs_runtime_fail("stdin.read failed"); return NULL; }
     int character;
     while ((character = getchar()) != EOF && character != '\n') {
         if (length + 1 >= capacity) {

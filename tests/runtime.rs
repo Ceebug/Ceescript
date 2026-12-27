@@ -1907,6 +1907,11 @@ if stringToNumber(args.get(1)) {
 } else {
     print "zero number";
 }
+if stringToNumber("not a number") {
+    print "NaN was truthy";
+} else {
+    print "NaN was falsy";
+}
 if null {
     print "null was truthy";
 } else {
@@ -1933,8 +1938,8 @@ while counter {
 }
 "#);
     for (arguments, expected) in [
-        (["hello", "2"], "non-empty string\nnon-zero number\nnull was falsy\nempty array was falsy\nnon-empty array\ntrue boolean\nwhile ran\n"),
-        (["", "0"], "empty string\nzero number\nnull was falsy\nempty array was falsy\nnon-empty array\ntrue boolean\n"),
+        (["hello", "2"], "non-empty string\nnon-zero number\nNaN was falsy\nnull was falsy\nempty array was falsy\nnon-empty array\ntrue boolean\nwhile ran\n"),
+        (["", "0"], "empty string\nzero number\nNaN was falsy\nnull was falsy\nempty array was falsy\nnon-empty array\ntrue boolean\n"),
     ] {
         let output = Command::new(&executable).args(arguments).output().unwrap();
         assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));

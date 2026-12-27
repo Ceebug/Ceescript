@@ -3547,7 +3547,7 @@ fn c_runtime_truthy_expression(
         ));
     }
     if c_runtime_expression_is_numeric(expression, parameters, locals, string_parameters, functions) {
-        return Ok(format!("(({value}) != 0.0)"));
+        return Ok(format!("({{ double csc_truth_number = {value}; !isnan(csc_truth_number) && csc_truth_number != 0.0; }})"));
     }
     Err("Condition must be a supported value".into())
 }

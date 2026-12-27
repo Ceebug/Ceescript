@@ -254,6 +254,19 @@ jobs:
           cat installers/linux/installer.sh compiler-payload.tar.gz > CSC-Installer-Linux.sh
           chmod +x CSC-Installer-Linux.sh
           test -s CSC-Installer-Linux.sh
+      - name: Test Linux installer in Ubuntu 24.04
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --rm -v "$PWD:/work" -w /work ubuntu:24.04 bash -euc '
+            apt-get update
+            apt-get install -y ca-certificates tar gzip
+            chmod +x CSC-Installer-Linux.sh
+            ./CSC-Installer-Linux.sh
+            export PATH="$HOME/.local/bin:$PATH"
+            csc --version
+            clang --version
+          '
       - name: Upload Linux installer
         uses: actions/upload-artifact@v7
         with:
@@ -266,28 +279,6 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: CSC-Installer-Linux.sh
-
-  test-linux-installer:
-    name: Test Linux installer
-    needs: installer-linux
-    runs-on: ubuntu-latest
-    container: ubuntu:24.04
-    steps:
-      - name: Download Linux installer
-        uses: actions/download-artifact@v8
-        with:
-          name: CSC-Installer-Linux.sh
-      - name: Install and verify CSC and Clang
-        shell: bash
-        run: |
-          set -euo pipefail
-          apt-get update
-          apt-get install -y ca-certificates tar gzip
-          chmod +x CSC-Installer-Linux.sh
-          ./CSC-Installer-Linux.sh
-          export PATH="$HOME/.local/bin:$PATH"
-          csc --version
-          clang --version
 
   installer-windows:
     name: Package Windows installer
@@ -328,32 +319,10 @@ jobs:
           if (-not (Test-Path installers/windows/CSC-Installer-Windows.exe)) {
             throw 'The Windows installer artifact was not created.'
           }
-      - name: Upload Windows installer
-        uses: actions/upload-artifact@v7
-        with:
-          name: CSC-Installer-Windows
-          path: installers/windows/CSC-Installer-Windows.exe
-          if-no-files-found: error
-          archive: false
-      - name: Attach Windows installer to GitHub release
-        if: github.event_name == 'release'
-        uses: softprops/action-gh-release@v2
-        with:
-          files: installers/windows/CSC-Installer-Windows.exe
-
-  test-windows-installer:
-    name: Test Windows installer
-    needs: installer-windows
-    runs-on: windows-latest
-    steps:
-      - name: Download Windows installer
-        uses: actions/download-artifact@v8
-        with:
-          name: CSC-Installer-Windows.exe
-      - name: Install and verify CSC and Clang
+      - name: Install and verify Windows installer, CSC, Clang, and llvm-rc
         shell: pwsh
         run: |
-          $installer = Join-Path $PWD 'CSC-Installer-Windows.exe'
+          $installer = Join-Path $PWD 'installers/windows/CSC-Installer-Windows.exe'
           $process = Start-Process -FilePath $installer -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-' -Wait -PassThru
           if ($process.ExitCode -ne 0) { throw "The installer exited with code $($process.ExitCode)." }
           $installDirectory = Join-Path $env:LOCALAPPDATA 'Programs\CSC'
@@ -366,6 +335,18 @@ jobs:
           if (-not (Get-Command llvm-rc -ErrorAction SilentlyContinue)) {
             throw 'llvm-rc was not found on PATH.'
           }
+      - name: Upload Windows installer
+        uses: actions/upload-artifact@v7
+        with:
+          name: CSC-Installer-Windows
+          path: installers/windows/CSC-Installer-Windows.exe
+          if-no-files-found: error
+          archive: false
+      - name: Attach Windows installer to GitHub release
+        if: github.event_name == 'release'
+        uses: softprops/action-gh-release@v2
+        with:
+          files: installers/windows/CSC-Installer-Windows.exe
 
   installer-macos:
     name: Package macOS installer

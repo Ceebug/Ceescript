@@ -1681,7 +1681,7 @@ info("startup complete");
     assert!(result.status.success());
     assert_eq!(stdout_text(&result), "");
     assert_eq!(
-        String::from_utf8(result.stderr).unwrap(),
+        String::from_utf8(normalized_text(&result.stderr)).unwrap(),
         "Warning: check this\nInfo: startup complete\n"
     );
     fs::remove_dir_all(directory).unwrap();

@@ -361,7 +361,7 @@ if score => 5 {
 
 ### 7.4 Boolean operators
 
-Use `|` or `or` for logical OR. Use `&` or `and` for logical AND.
+Use `|`, `||`, or `or` for logical OR. Use `&`, `&&`, or `and` for logical AND.
 
 ```ces
 if loggedIn = true and hasPermission = true {
@@ -373,7 +373,17 @@ print "Supported mode";
 }
 ```
 
-Conditions must evaluate to the Boolean values `true` or `false`. Other values are not implicitly treated as true or false.
+Boolean operators (`&`, `&&`, `and`, `|`, `||`, and `or`) require Boolean operands. They do not convert strings, numbers, or other values to Booleans.
+
+Conditions in `if`, `elif`, `else if`, and `while` use Ceescript truthiness:
+
+- `true` is truthy and `false` is falsy.
+- A non-empty string is truthy; an empty string is falsy.
+- A non-zero number is truthy; zero and NaN are falsy.
+- `null` is falsy.
+- An array is truthy when it contains at least one item.
+
+This is Ceescript's language-level behaviour, not C's implicit conversion rules.
 
 ## 8. Conditional statements
 
@@ -385,7 +395,7 @@ if score >= 10 {
 }
 ```
 
-The block runs only when its condition evaluates to `true`.
+The block runs when its condition is truthy according to the rules above.
 
 ### 8.2 Else
 
@@ -419,7 +429,7 @@ Only the first matching branch is executed.
 
 ### 9.1 While
 
-A `while` loop repeats while its condition is `true`:
+A `while` loop repeats while its condition is truthy according to the rules above:
 
 ```ces
 count = 0;

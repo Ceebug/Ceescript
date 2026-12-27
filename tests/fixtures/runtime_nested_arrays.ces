@@ -1,0 +1,5 @@
+nested = [[1, 2], [3, 4]];
+firstRow = nested[0];
+nestedValue = nested[0][1];
+print firstRow;
+print nestedValue;

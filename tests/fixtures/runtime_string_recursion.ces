@@ -1,0 +1,11 @@
+fn repeatText text count {
+    if count <= 0 {
+        return "";
+    } else {
+        return text + repeatText(text, count - 1);
+    }
+    exit;
+}
+
+repeatedText = repeatText(args.get(0), stringToNumber(args.get(1)));
+print repeatedText;

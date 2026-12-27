@@ -3481,6 +3481,60 @@ fn c_runtime_expression_is_boolean(
     }
 }
 
+fn c_runtime_expression_supports_truthiness(
+    expression: &parser::Expression,
+    parameters: &HashMap<String, usize>,
+    locals: &HashMap<String, String>,
+    string_parameters: &[bool],
+    functions: &HashMap<String, UserFunction>,
+) -> bool {
+    matches!(expression, parser::Expression::Null)
+        || c_runtime_expression_is_boolean(expression, locals, functions)
+        || c_runtime_expression_is_numeric(expression, parameters, locals, string_parameters, functions)
+        || c_runtime_expression_is_array(expression, locals, functions)
+        || c_runtime_expression_is_string(expression, parameters, locals, string_parameters, functions)
+}
+
+fn c_runtime_truthy_expression(
+    expression: &parser::Expression,
+    parameters: &HashMap<String, usize>,
+    locals: &HashMap<String, String>,
+    string_parameters: &[bool],
+    functions: &HashMap<String, UserFunction>,
+) -> Result<String, String> {
+    if matches!(expression, parser::Expression::Null) {
+        return Ok("0".into());
+    }
+    let value = c_runtime_expression(expression, parameters, locals, string_parameters, functions)?;
+    if c_runtime_expression_is_boolean(expression, locals, functions) {
+        return Ok(value);
+    }
+    if c_runtime_expression_is_array(expression, locals, functions) {
+        let cleanup = if c_runtime_expression_is_owned_string(expression, parameters, locals, string_parameters, functions) {
+            "free(csc_truth_value);"
+        } else {
+            ""
+        };
+        return Ok(format!(
+            "({{ char *csc_truth_value = {value}; int csc_truth_result = csc_truth_value != NULL && cs_array_length(csc_truth_value) != 0; {cleanup} csc_truth_result; }})"
+        ));
+    }
+    if c_runtime_expression_is_string(expression, parameters, locals, string_parameters, functions) {
+        let cleanup = if c_runtime_expression_is_owned_string(expression, parameters, locals, string_parameters, functions) {
+            "free(csc_truth_value);"
+        } else {
+            ""
+        };
+        return Ok(format!(
+            "({{ char *csc_truth_value = {value}; int csc_truth_result = csc_truth_value != NULL && csc_truth_value[0] != '\\0'; {cleanup} csc_truth_result; }})"
+        ));
+    }
+    if c_runtime_expression_is_numeric(expression, parameters, locals, string_parameters, functions) {
+        return Ok(format!("(({value}) != 0.0)"));
+    }
+    Err("Condition must be a supported value".into())
+}
+
 fn c_runtime_string_literal(value: &str) -> Result<String, String> {
     if value.as_bytes().contains(&0) {
         return Err("Runtime-native strings cannot contain embedded NUL bytes".into());
@@ -4708,10 +4762,10 @@ fn c_runtime_statements(
     for statement in statements {
         if let parser::Statement::Located { line, column, statement: inner } = statement {
             if let parser::Statement::While { condition, body } = inner.as_ref() {
-                if !c_runtime_expression_is_boolean(condition, locals, functions) {
-                    return Err("while condition must be a boolean".into());
+                if !c_runtime_expression_supports_truthiness(condition, parameters, locals, string_parameters, functions) {
+                    return Err("while condition must be a supported value".into());
                 }
-                let condition = c_runtime_expression(condition, parameters, locals, string_parameters, functions)?;
+                let condition = c_runtime_truthy_expression(condition, parameters, locals, string_parameters, functions)?;
                 output.push_str(&format!(
                     "{pad}while ((cs_runtime_set_location({line}, {column}), ({condition}))) {{\n"
                 ));
@@ -5016,10 +5070,10 @@ fn c_runtime_statements(
                 ));
             }
             parser::Statement::If { condition, then_branch, else_branch } => {
-                if !c_runtime_expression_is_boolean(condition, locals, functions) {
-                    return Err("if condition must be a boolean".into());
+                if !c_runtime_expression_supports_truthiness(condition, parameters, locals, string_parameters, functions) {
+                    return Err("if condition must be a supported value".into());
                 }
-                output.push_str(&format!("{pad}if ({}) {{\n", c_runtime_expression(condition, parameters, locals, string_parameters, functions)?));
+                output.push_str(&format!("{pad}if ({}) {{\n", c_runtime_truthy_expression(condition, parameters, locals, string_parameters, functions)?));
                 output.push_str(&c_runtime_statements(then_branch, parameters, locals, string_parameters, functions, string_return, program_entry, indent + 1)?);
                 if else_branch.is_empty() {
                     output.push_str(&format!("{pad}}}\n"));
@@ -5030,10 +5084,10 @@ fn c_runtime_statements(
                 }
             }
             parser::Statement::While { condition, body } => {
-                if !c_runtime_expression_is_boolean(condition, locals, functions) {
-                    return Err("while condition must be a boolean".into());
+                if !c_runtime_expression_supports_truthiness(condition, parameters, locals, string_parameters, functions) {
+                    return Err("while condition must be a supported value".into());
                 }
-                output.push_str(&format!("{pad}while ({}) {{\n", c_runtime_expression(condition, parameters, locals, string_parameters, functions)?));
+                output.push_str(&format!("{pad}while ({}) {{\n", c_runtime_truthy_expression(condition, parameters, locals, string_parameters, functions)?));
                 output.push_str(&c_runtime_statements(body, parameters, locals, string_parameters, functions, string_return, program_entry, indent + 1)?);
                 output.push_str(&format!("{pad}}}\n"));
             }

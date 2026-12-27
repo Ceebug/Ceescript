@@ -379,7 +379,7 @@ Conditions in `if`, `elif`, `else if`, and `while` use Ceescript truthiness:
 
 - `true` is truthy and `false` is falsy.
 - A non-empty string is truthy; an empty string is falsy.
-- A non-zero number is truthy; zero is falsy.
+- A non-zero number is truthy; zero and NaN are falsy.
 - `null` is falsy.
 - An array is truthy when it contains at least one item.
 

@@ -361,7 +361,7 @@ if score => 5 {
 
 ### 7.4 Boolean operators
 
-Use `|` or `or` for logical OR. Use `&` or `and` for logical AND.
+Use `|`, `||`, or `or` for logical OR. Use `&`, `&&`, or `and` for logical AND.
 
 ```ces
 if loggedIn = true and hasPermission = true {

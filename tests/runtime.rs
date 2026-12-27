@@ -1836,17 +1836,17 @@ fn equality_does_not_coerce_values_across_runtime_types() {
     let executable = compile(
         &directory,
         r#"
-print "1" == 1;
-print true == 1;
-print null == "null";
-print [1] == "[1]";
+print "1" = 1;
+print true = 1;
+print null = "null";
+print [1] = "[1]";
 counter = 0;
 fn next {
     counter++;
     return counter;
     exit;
 }
-print next() == "x";
+print next() = "x";
 print counter;
 "#,
     );

@@ -1037,6 +1037,22 @@ fn collect_runtime_private_names(statements: &[parser::Statement]) -> HashSet<St
     names
 }
 
+fn collect_runtime_constant_names(statements: &[parser::Statement]) -> HashSet<String> {
+    let mut names = HashSet::new();
+    for statement in statements {
+        match parser::unwrap_statement(statement) {
+            parser::Statement::Assign { name, constant: true, .. } => { names.insert(name.clone()); }
+            parser::Statement::If { then_branch, else_branch, .. } => {
+                names.extend(collect_runtime_constant_names(then_branch));
+                names.extend(collect_runtime_constant_names(else_branch));
+            }
+            parser::Statement::While { body, .. } => names.extend(collect_runtime_constant_names(body)),
+            _ => {}
+        }
+    }
+    names
+}
+
 fn add_runtime_global_locals(
     locals: &mut HashSet<String>,
     global_types: &HashMap<String, FunctionReturnKind>,
@@ -3331,9 +3347,8 @@ parser::Expression::Call { name, arguments } if name == "numbertostring" || name
                 && runtime_function_body_supported(body, parameters, locals, string_parameters, known),
         parser::Statement::Expression(parser::Expression::Call { name, arguments }) if name == "error" =>
             arguments.len() == 1 && expression_supported(&arguments[0], parameters, locals, string_parameters, known),
-        parser::Statement::Expression(parser::Expression::Call { name, arguments })
-            if name == "stdout.write" || name == "stderr.write" =>
-            arguments.len() == 1 && expression_supported(&arguments[0], parameters, locals, string_parameters, known),
+        parser::Statement::Expression(parser::Expression::Call { name, .. })
+            if matches!(name.as_str(), "stdout.write" | "stderr.write" | "net.receive" | "net.udp.receive" | "serial.read" | "serial.write") => true,
         parser::Statement::Expression(expression) =>
             expression_supported(expression, parameters, locals, string_parameters, known)
                 || printable_string_expression(expression, parameters, locals, string_parameters, known),
@@ -3374,7 +3389,10 @@ fn c_runtime_expression_is_numeric(
                 && c_runtime_expression_is_numeric(right, parameters, locals, string_parameters, functions),
         parser::Expression::MethodCall { name, .. } if name == "length" || name == "indexof" => true,
         parser::Expression::Property { name, .. } if name == "length" => true,
-        parser::Expression::Call { name, .. } => {
+        parser::Expression::Call { name, arguments } => {
+            if let Some(method) = runtime_dotted_method_expression(name, arguments) {
+                return c_runtime_expression_is_numeric(&method, parameters, locals, string_parameters, functions);
+            }
             functions.get(name).and_then(|function| function.runtime_kind) == Some(FunctionReturnKind::Number)
                 || matches!(name.as_str(), "abs" | "round" | "floor" | "ceil" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "sqrt" | "pow" | "stringtonumber" | "hexstringtonumber" | "time.sleep" | "process.start" | "process.wait" | "process.kill" | "net.tcp.connect" | "net.udp.open" | "net.send" | "net.close" | "net.udp.send")
         }
@@ -3662,7 +3680,7 @@ fn c_runtime_expression(
 ) -> Result<String, String> {
     match expression {
         parser::Expression::Number(value) if value.is_finite() => Ok(format!("{value:?}")),
-        parser::Expression::Null => Ok("cs_duplicate_text(\"null\")".into()),
+        parser::Expression::Null => Ok("NULL".into()),
         parser::Expression::Array(items) => {
             if items.is_empty() {
                 return Ok("cs_array_build_owned(NULL, 0)".into());
@@ -4064,6 +4082,16 @@ fn c_runtime_expression(
             if matches!(op, parser::BinaryOp::Equal | parser::BinaryOp::NotEqual) {
                 if left_is_null && right_is_null {
                     return Ok(if *op == parser::BinaryOp::Equal { "1" } else { "0" }.into());
+                }
+                if left_is_null || right_is_null {
+                    let other = if left_is_null { right } else { left };
+                    let equal = if c_runtime_expression_is_string(other, parameters, locals, string_parameters, functions)
+                        || c_runtime_expression_is_array(other, locals, functions) {
+                        let value = c_runtime_expression(other, parameters, locals, string_parameters, functions)?;
+                        let cleanup = if c_runtime_expression_is_owned_string(other, parameters, locals, string_parameters, functions) { "free(csc_null_value);" } else { "" };
+                        format!("({{ char *csc_null_value = {value}; int csc_null_equal = csc_null_value == NULL; {cleanup} csc_null_equal; }})")
+                    } else { "0".to_owned() };
+                    return Ok(if *op == parser::BinaryOp::Equal { equal } else { format!("(!{equal})") });
                 }
                 if (left_is_plain_string && right_is_plain_string) || (left_is_array && right_is_array) {
                     let left_value = c_runtime_expression(left, parameters, locals, string_parameters, functions)?;
@@ -4770,6 +4798,7 @@ fn c_runtime_statements(
     statements: &[parser::Statement],
     parameters: &HashMap<String, usize>,
     locals: &HashMap<String, String>,
+    constant_names: &HashSet<String>,
     string_parameters: &[bool],
     functions: &HashMap<String, UserFunction>,
     string_return: bool,
@@ -4792,6 +4821,7 @@ fn c_runtime_statements(
                     body,
                     parameters,
                     locals,
+                    constant_names,
                     string_parameters,
                     functions,
                     string_return,
@@ -4805,6 +4835,7 @@ fn c_runtime_statements(
                     std::slice::from_ref(inner.as_ref()),
                     parameters,
                     locals,
+                    constant_names,
                     string_parameters,
                     functions,
                     string_return,
@@ -4839,11 +4870,11 @@ fn c_runtime_statements(
                 } else if is_array {
                     output.push_str(&format!("{pad}{{ char *printed = cs_array_to_display_owned({value}); if (printed != NULL) {{ (void)cs_print(printed); free(printed); }} }}\n"));
                 } else if is_string && matches!(expression, parser::Expression::Variable(name) if parameters.contains_key(name)) {
-                    output.push_str(&format!("{pad}(void)cs_print({value});\n"));
+                    output.push_str(&format!("{pad}(void)cs_print({value} == NULL ? \"null\" : {value});\n"));
                 } else if is_string && matches!(expression, parser::Expression::String(_)) {
                     output.push_str(&format!("{pad}(void)cs_print({value});\n"));
                 } else if is_string {
-                    output.push_str(&format!("{pad}{{ char *printed = {value}; if (printed != NULL) {{ (void)cs_print(printed); free(printed); }} }}\n"));
+                    output.push_str(&format!("{pad}{{ char *printed = {value}; (void)cs_print(printed == NULL ? \"null\" : printed); free(printed); }}\n"));
                 } else if is_boolean {
                     output.push_str(&format!("{pad}(void)cs_print(({value}) ? \"true\" : \"false\");\n"));
                 } else {
@@ -4938,14 +4969,16 @@ fn c_runtime_statements(
             },
             parser::Statement::Assign { name, value, .. }
             | parser::Statement::PrivateAssign { name, value } => {
-                if matches!(parser::unwrap_statement(statement), parser::Statement::Assign { constant: true, .. }) {
+                if constant_names.contains(name) {
                     if parameters.contains_key(name) {
                         return Err(format!("Runtime-native constant '{name}' cannot replace a function parameter"));
                     }
                     if let Some(local) = locals.get(name).filter(|local| !local.starts_with("@global")) {
                         let local_name = local.strip_prefix("@string:").or_else(|| strip_runtime_array_marker(local)).or_else(|| local.strip_prefix("@boolean:")).unwrap_or(local);
                         let escaped_name = name.replace('\\', "\\\\").replace('"', "\\\"");
-                        output.push_str(&format!("{pad}if ({local_name}_initialized) cs_runtime_fail(\"Cannot reassign constant '{escaped_name}'\"); {local_name}_initialized = 1;\n"));
+                        let initialize = matches!(parser::unwrap_statement(statement), parser::Statement::Assign { constant: true, .. });
+                        output.push_str(&format!("{pad}if ({local_name}_initialized) cs_runtime_fail(\"Cannot reassign constant '{escaped_name}'\");{}\n",
+                            if initialize { format!(" {local_name}_initialized = 1;") } else { String::new() }));
                     }
                 }
                 if let Some(global_type) = locals.get(name).filter(|local| local.starts_with("@globalstring:") || local.starts_with("@globalarray") || local.starts_with("@globalnumber:") || local.starts_with("@globalboolean:")) {
@@ -5093,12 +5126,12 @@ fn c_runtime_statements(
                     return Err("if condition must be a supported value".into());
                 }
                 output.push_str(&format!("{pad}if ({}) {{\n", c_runtime_truthy_expression(condition, parameters, locals, string_parameters, functions)?));
-                output.push_str(&c_runtime_statements(then_branch, parameters, locals, string_parameters, functions, string_return, program_entry, indent + 1)?);
+                output.push_str(&c_runtime_statements(then_branch, parameters, locals, constant_names, string_parameters, functions, string_return, program_entry, indent + 1)?);
                 if else_branch.is_empty() {
                     output.push_str(&format!("{pad}}}\n"));
                 } else {
                     output.push_str(&format!("{pad}}} else {{\n"));
-                    output.push_str(&c_runtime_statements(else_branch, parameters, locals, string_parameters, functions, string_return, program_entry, indent + 1)?);
+                    output.push_str(&c_runtime_statements(else_branch, parameters, locals, constant_names, string_parameters, functions, string_return, program_entry, indent + 1)?);
                     output.push_str(&format!("{pad}}}\n"));
                 }
             }
@@ -5107,7 +5140,7 @@ fn c_runtime_statements(
                     return Err("while condition must be a supported value".into());
                 }
                 output.push_str(&format!("{pad}while ({}) {{\n", c_runtime_truthy_expression(condition, parameters, locals, string_parameters, functions)?));
-                output.push_str(&c_runtime_statements(body, parameters, locals, string_parameters, functions, string_return, program_entry, indent + 1)?);
+                output.push_str(&c_runtime_statements(body, parameters, locals, constant_names, string_parameters, functions, string_return, program_entry, indent + 1)?);
                 output.push_str(&format!("{pad}}}\n"));
             }
             parser::Statement::Break => output.push_str(&format!("{pad}break;\n")),
@@ -5265,10 +5298,12 @@ fn generate_runtime_function_source(program: &parser::Program) -> Result<String,
             }
             source.push_str(&format!("    int {local_name}_initialized = 0;\n"));
         }
+        let constant_names = collect_runtime_constant_names(&function.body);
         source.push_str(&c_runtime_statements(
             &function.body,
             &parameters,
             &locals,
+            &constant_names,
             &function.runtime_string_parameters,
             &functions,
             function.runtime_kind == Some(FunctionReturnKind::String),

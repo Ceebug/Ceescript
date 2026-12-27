@@ -1907,7 +1907,7 @@ if stringToNumber(args.get(1)) {
 } else {
     print "zero number";
 }
-if stringToNumber("not a number") {
+if 0 / 0 {
     print "NaN was truthy";
 } else {
     print "NaN was falsy";

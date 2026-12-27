@@ -2955,8 +2955,8 @@ fn runtime_function_body_supported(
                 arguments.len() == 1 && expression_supported(&arguments[0], parameters, locals, string_parameters, known),
             parser::Expression::Call { name, arguments } if name == "process.start" =>
                 !arguments.is_empty()
-                    && printable_string_expression(&arguments[0], parameters, locals, string_parameters, known)
-                    && arguments[1..].iter().all(|argument| printable_string_expression(argument, parameters, locals, string_parameters, known)),
+                    && expression_supported(&arguments[0], parameters, locals, string_parameters, known)
+                    && arguments[1..].iter().all(|argument| expression_supported(argument, parameters, locals, string_parameters, known)),
             parser::Expression::Call { name, arguments } if name == "net.tcp.connect" =>
                 arguments.len() == 2
                     && printable_string_expression(&arguments[0], parameters, locals, string_parameters, known)
@@ -3029,6 +3029,8 @@ fn runtime_function_body_supported(
             parser::Expression::Call { name, arguments } if matches!(name.as_str(), "stdin.read" | "system.info" | "terminal.info" | "cursor.hide" | "cursor.show" | "cls" | "clearscreen" | "clear") =>
                 arguments.is_empty(),
 
+            parser::Expression::Call { name, arguments } if name == "stdout.write" || name == "stderr.write" =>
+                arguments.len() == 1 && expression_supported(&arguments[0], parameters, locals, string_parameters, known),
             parser::Expression::Call { name, arguments } if name == "error" =>
                 arguments.len() == 1 && expression_supported(&arguments[0], parameters, locals, string_parameters, known),
             parser::Expression::Call { name, arguments } if name == "args.get" =>
@@ -3228,8 +3230,8 @@ parser::Expression::Call { name, arguments } if name == "numbertostring" || name
                 arguments.len() == 1 && expression_supported(&arguments[0], parameters, locals, string_parameters, known),
             parser::Expression::Call { name, arguments } if name == "process.start" =>
                 !arguments.is_empty()
-                    && printable_string_expression(&arguments[0], parameters, locals, string_parameters, known)
-                    && arguments[1..].iter().all(|argument| printable_string_expression(argument, parameters, locals, string_parameters, known)),
+                    && expression_supported(&arguments[0], parameters, locals, string_parameters, known)
+                    && arguments[1..].iter().all(|argument| expression_supported(argument, parameters, locals, string_parameters, known)),
             parser::Expression::Call { name, arguments } if name == "process.wait" || name == "process.kill" =>
                 arguments.len() == 1 && expression_supported(&arguments[0], parameters, locals, string_parameters, known),
             parser::Expression::Call { name, arguments } if name == "file.isdir" || name == "input" || name == "env.get" || name == "warn" || name == "info" =>

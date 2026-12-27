@@ -23,6 +23,8 @@
 #ifdef _WIN32
 #include <conio.h>
 #include <io.h>
+#include <winsock2.h>
+#include <ws2tcpip.h>
 #include <windows.h>
 #include <shellapi.h>
 #define cs_isatty(fd) _isatty(fd)
@@ -35,8 +37,6 @@
 #endif
 
 #ifdef _WIN32
-#include <winsock2.h>
-#include <ws2tcpip.h>
 #include <windows.h>
 #include <wchar.h>
 #include <bcrypt.h>

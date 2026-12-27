@@ -798,6 +798,8 @@ fn token_positions(source: &str) -> Vec<(usize, usize)> {
                             | ('-', '-')
                             | ('+', '=')
                             | ('-', '=')
+                            | ('&', '&')
+                            | ('|', '|')
                     )
                 {
                     i += 1;
@@ -935,11 +937,19 @@ fn lex(source: &str) -> Result<Vec<Token>, (String, usize)> {
             }
             '&' => {
                 tokens.push(Token::And);
-                i += 1;
+                if i + 1 < chars.len() && chars[i + 1] == '&' {
+                    i += 2;
+                } else {
+                    i += 1;
+                }
             }
             '|' => {
                 tokens.push(Token::Or);
-                i += 1;
+                if i + 1 < chars.len() && chars[i + 1] == '|' {
+                    i += 2;
+                } else {
+                    i += 1;
+                }
             }
             '+' => {
                 if i + 1 < chars.len() && chars[i + 1] == '+' {

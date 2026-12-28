@@ -282,9 +282,32 @@ impl CompilationTarget {
         Ok(())
     }
 
+    fn uses_zig(&self) -> bool {
+        self.triple.is_some() && !self.is_macos()
+    }
+
     fn apply_to(&self, command: &mut Command) {
-        if let Some(triple) = &self.triple { command.arg(format!("--target={triple}")); }
-        if let Some(sysroot) = &self.sysroot { command.arg(format!("--sysroot={}", sysroot.display())); }
+        if self.uses_zig() {
+            command.arg("cc");
+        }
+        if let Some(triple) = &self.triple {
+            if self.uses_zig() {
+                command.arg("-target").arg(triple);
+            } else {
+                command.arg(format!("--target={triple}"));
+            }
+        }
+        if let Some(sysroot) = &self.sysroot {
+            command.arg(format!("--sysroot={}", sysroot.display()));
+        }
+    }
+
+    fn compiler_command(&self) -> Command {
+        if self.uses_zig() {
+            Command::new("zig")
+        } else {
+            Command::new("clang")
+        }
     }
 }
 
@@ -5605,8 +5628,7 @@ fn compile_runtime_support(object: &Path, program: &parser::Program, opt_level: 
     ));
     fs::write(&source_path, &runtime_source)
         .map_err(|e| format!("Could not write native runtime support source: {e}"))?;
-    let compiler = "clang";
-    let mut command = Command::new(compiler);
+    let mut command = target.compiler_command();
     target.apply_to(&mut command);
     let result = command
         .arg(format!("-O{opt_level}"))
@@ -5642,10 +5664,9 @@ fn link_object(
     runtime: Option<&Path>,
     target: &CompilationTarget,
 ) -> Result<(), String> {
-    let linker = "clang";
-    let mut command = Command::new(linker);
+    let mut command = target.compiler_command();
     target.apply_to(&mut command);
-    if target.triple.is_some() && !target.is_macos() {
+    if target.triple.is_some() && !target.is_macos() && !target.uses_zig() {
         command.arg("-fuse-ld=lld");
     }
     command.arg(object);

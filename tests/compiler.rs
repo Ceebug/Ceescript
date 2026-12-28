@@ -4,11 +4,25 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-#[cfg(not(all(windows, target_arch = "aarch64")))]
 use std::fs;
 
+fn host_target_triple() -> &'static str {
+    #[cfg(all(target_os = "windows", target_arch = "aarch64"))]
+    { "aarch64-pc-windows-msvc" }
+    #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+    { "x86_64-w64-windows-gnu" }
+    #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+    { "aarch64-unknown-linux-gnu" }
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    { "x86_64-unknown-linux-gnu" }
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    { "aarch64-apple-darwin" }
+    #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+    { "x86_64-apple-darwin" }
+}
+
 #[test]
-fn comprehensive_source_file_compiles_without_running_it() {
+fn comprehensive_source_file_compiles_for_the_host_target() {
     let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests")
         .join("testfile.ces");
@@ -19,39 +33,28 @@ fn comprehensive_source_file_compiles_without_running_it() {
     let output = env::temp_dir().join(format!(
         "ceescript-comprehensive-{}-{nonce}{}",
         std::process::id(),
-        if cfg!(windows) { ".exe" } else { "" }
+        if cfg!(target_os = "windows") { ".exe" } else { "" }
     ));
 
     let result = Command::new(env!("CARGO_BIN_EXE_csc"))
         .arg(&source)
+        .arg("--target")
+        .arg(host_target_triple())
         .arg("-o")
         .arg(&output)
         .output()
         .expect("failed to start Ceescript compiler");
 
-    #[cfg(all(windows, target_arch = "aarch64"))]
-    {
-        assert!(
-            !result.status.success(),
-            "Windows ARM64 application compilation must be rejected explicitly"
-        );
-        assert!(
-            String::from_utf8_lossy(&result.stderr)
-                .contains("Compiling Ceescript applications for Windows ARM64 is not supported yet."),
-            "compiler should explain the unsupported target; output:\n{}",
-            String::from_utf8_lossy(&result.stderr)
-        );
-        assert!(!output.exists(), "compiler must not create an application output");
-    }
-
-    #[cfg(not(all(windows, target_arch = "aarch64")))]
-    {
-        assert!(
-            result.status.success(),
-            "tests/testfile.ces must compile successfully; compiler output:\n{}",
-            String::from_utf8_lossy(&result.stderr)
-        );
-        assert!(output.is_file(), "compiler did not create its output executable");
-        fs::remove_file(output).unwrap();
-    }
+    assert!(
+        result.status.success(),
+        "tests/testfile.ces must compile for target {}; compiler output:\n{}",
+        host_target_triple(),
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert!(output.is_file(), "compiler did not create its output executable");
+    assert!(
+        fs::metadata(&output).unwrap().len() > 0,
+        "compiler created an empty output executable"
+    );
+    fs::remove_file(output).unwrap();
 }

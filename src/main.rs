@@ -279,36 +279,34 @@ impl CompilationTarget {
         if self.os() == "unsupported" {
             return Err(format!("Target triple '{triple}' does not identify a supported target OS (Linux, Windows, or macOS)."));
         }
+        if self.is_linux() && !triple.split('-').any(|part| part == "musl") {
+            return Err("Linux targets must use the musl ABI; use a target such as 'x86_64-linux-musl'.".into());
+        }
         Ok(())
-    }
-
-    fn uses_zig(&self) -> bool {
-        self.triple.is_some() && !self.is_macos() && !self.is_host()
     }
 
     fn zig_target_triple(&self) -> Option<String> {
         let triple = self.triple.as_deref()?;
-        let parts = triple.split('-').collect::<Vec<_>>();
-        let architecture = *parts.first()?;
-        let abi = *parts.last()?;
+        let architecture = triple.split('-').next()?;
         let operating_system = match self.os() {
             "linux" => "linux",
             "windows" => "windows",
+            "macos" => "macos",
             _ => return None,
+        };
+        let abi = match operating_system {
+            "linux" => "musl",
+            "windows" => "gnu",
+            "macos" => return Some(format!("{architecture}-macos")),
+            _ => unreachable!(),
         };
         Some(format!("{architecture}-{operating_system}-{abi}"))
     }
 
     fn apply_to(&self, command: &mut Command) {
-        if self.uses_zig() {
-            command.arg("cc");
-        }
+        command.arg("cc");
         if let Some(triple) = &self.triple {
-            if self.uses_zig() {
-                command.arg("-target").arg(self.zig_target_triple().as_deref().unwrap_or(triple));
-            } else {
-                command.arg(format!("--target={triple}"));
-            }
+            command.arg("-target").arg(self.zig_target_triple().as_deref().unwrap_or(triple));
         }
         if let Some(sysroot) = &self.sysroot {
             command.arg(format!("--sysroot={}", sysroot.display()));
@@ -316,11 +314,7 @@ impl CompilationTarget {
     }
 
     fn compiler_command(&self) -> Command {
-        if self.uses_zig() {
-            Command::new("zig")
-        } else {
-            Command::new("clang")
-        }
+        Command::new("zig")
     }
 }
 
@@ -681,21 +675,12 @@ fn compile_windows_resources(output: &Path, metadata: &AppMetadata) -> Result<Pa
     }
     fs::write(&rc_path, rc).map_err(|e| format!("Could not write Windows resource script: {e}"))?;
 
-    let (tool, args, output_file) = if command_exists("llvm-rc") {
-        (
-            "llvm-rc",
-            vec![
-                "/fo".into(),
-                resource_path.as_os_str().to_owned(),
-                rc_path.as_os_str().to_owned(),
-            ],
-            resource_path.clone(),
-        )
-    } else {
-        return Err("Windows metadata needs LLVM MinGW's llvm-rc on PATH. Install the LLVM MinGW/UCRT package and add its bin directory to PATH.".into());
-    };
+    let tool = "zig";
     let result = Command::new(tool)
-        .args(&args)
+        .arg("rc")
+        .arg("/fo")
+        .arg(&resource_path)
+        .arg(&rc_path)
         .output()
         .map_err(|e| format!("Could not start Windows resource compiler '{tool}': {e}"))?;
     if !result.status.success() {
@@ -706,14 +691,6 @@ fn compile_windows_resources(output: &Path, metadata: &AppMetadata) -> Result<Pa
     }
     let _ = fs::remove_file(&rc_path);
     Ok(output_file)
-}
-
-#[cfg(target_os = "windows")]
-fn command_exists(command: &str) -> bool {
-    Command::new("where.exe")
-        .arg(command)
-        .output()
-        .is_ok_and(|result| result.status.success())
 }
 
 #[cfg(target_os = "windows")]
@@ -5641,7 +5618,7 @@ fn compile_runtime_support(object: &Path, program: &parser::Program, opt_level: 
     ));
     fs::write(&source_path, &runtime_source)
         .map_err(|e| format!("Could not write native runtime support source: {e}"))?;
-    let compiler = if target.uses_zig() { "zig cc" } else { "clang" };
+    let compiler = "zig cc";
     let mut command = target.compiler_command();
     target.apply_to(&mut command);
     let result = command
@@ -5678,12 +5655,9 @@ fn link_object(
     runtime: Option<&Path>,
     target: &CompilationTarget,
 ) -> Result<(), String> {
-    let linker = if target.uses_zig() { "zig cc" } else { "clang" };
+    let linker = "zig cc";
     let mut command = target.compiler_command();
     target.apply_to(&mut command);
-    if target.triple.is_some() && !target.is_macos() && !target.uses_zig() {
-        command.arg("-fuse-ld=lld");
-    }
     command.arg(object);
     if let Some(resource) = resource {
         command.arg(resource);
@@ -5700,7 +5674,7 @@ fn link_object(
         .arg("-o")
         .arg(output)
         .output()
-        .map_err(|e| format!("Could not start linker '{linker}': {e}. Install LLVM/Clang and ensure clang is on PATH."))?;
+        .map_err(|e| format!("Could not start linker '{linker}': {e}. Install Zig and ensure zig is on PATH."))?;
     if !result.status.success() {
         return Err(format!(
             "Native linker failed:\n{}",
@@ -5770,7 +5744,7 @@ mod compilation_target_tests {
     #[test]
     fn recognizes_supported_target_operating_systems() {
         let windows = CompilationTarget { triple: Some("x86_64-pc-windows-gnu".into()), sysroot: None };
-        let linux = CompilationTarget { triple: Some("aarch64-unknown-linux-gnu".into()), sysroot: None };
+        let linux = CompilationTarget { triple: Some("aarch64-unknown-linux-musl".into()), sysroot: None };
         let macos = CompilationTarget { triple: Some("aarch64-apple-darwin".into()), sysroot: None };
         assert!(windows.validate().is_ok() && windows.is_windows());
         assert!(linux.validate().is_ok() && linux.is_linux());
@@ -5779,12 +5753,14 @@ mod compilation_target_tests {
 
     #[test]
     fn converts_clang_target_triples_to_zig_target_syntax() {
-        let linux = CompilationTarget { triple: Some("aarch64-unknown-linux-gnu".into()), sysroot: None };
+        let linux = CompilationTarget { triple: Some("aarch64-unknown-linux-musl".into()), sysroot: None };
         let windows = CompilationTarget { triple: Some("x86_64-w64-windows-gnu".into()), sysroot: None };
         let windows_arm64 = CompilationTarget { triple: Some("aarch64-w64-windows-gnu".into()), sysroot: None };
-        assert_eq!(linux.zig_target_triple().as_deref(), Some("aarch64-linux-gnu"));
+        let macos = CompilationTarget { triple: Some("aarch64-apple-darwin".into()), sysroot: None };
+        assert_eq!(linux.zig_target_triple().as_deref(), Some("aarch64-linux-musl"));
         assert_eq!(windows.zig_target_triple().as_deref(), Some("x86_64-windows-gnu"));
         assert_eq!(windows_arm64.zig_target_triple().as_deref(), Some("aarch64-windows-gnu"));
+        assert_eq!(macos.zig_target_triple().as_deref(), Some("aarch64-macos"));
     }
 
     #[test]

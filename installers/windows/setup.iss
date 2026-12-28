@@ -77,3 +77,4 @@ end;
 
 [Messages]
 SetupWindowTitle=Setup - CSC {#AppVersion}
+FinishedLabel=Setup has finished installing [name] on your computer. Please close and reopen any open terminals for the updated PATH to take effect.

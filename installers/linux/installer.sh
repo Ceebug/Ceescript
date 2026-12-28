@@ -45,8 +45,35 @@ install_clang() {
     fi
 }
 
+install_lld() {
+    if command -v ld.lld >/dev/null 2>&1; then return 0; fi
+    printf 'LLD is missing. Installing it with the system package manager...\\n'
+
+    if command -v apt-get >/dev/null 2>&1; then
+        if [ "$(id -u)" -eq 0 ]; then apt-get update && apt-get install -y lld
+        else command -v sudo >/dev/null 2>&1 || fail "sudo is required to install LLD."; sudo apt-get update && sudo apt-get install -y lld
+        fi
+    elif command -v dnf >/dev/null 2>&1; then
+        if [ "$(id -u)" -eq 0 ]; then dnf install -y lld
+        else command -v sudo >/dev/null 2>&1 || fail "sudo is required to install LLD."; sudo dnf install -y lld
+        fi
+    elif command -v pacman >/dev/null 2>&1; then
+        if [ "$(id -u)" -eq 0 ]; then pacman -Sy --needed --noconfirm lld
+        else command -v sudo >/dev/null 2>&1 || fail "sudo is required to install LLD."; sudo pacman -Sy --needed --noconfirm lld
+        fi
+    elif command -v zypper >/dev/null 2>&1; then
+        if [ "$(id -u)" -eq 0 ]; then zypper --non-interactive install lld
+        else command -v sudo >/dev/null 2>&1 || fail "sudo is required to install LLD."; sudo zypper --non-interactive install lld
+        fi
+    else
+        fail "No supported package manager was found. Install LLD (ld.lld) with apt, dnf, pacman, or zypper."
+    fi
+}
+
 install_clang
+install_lld
 clang --version >/dev/null 2>&1 || fail "Clang installation did not produce a working clang command."
+command -v ld.lld >/dev/null 2>&1 || fail "LLD installation did not produce a working ld.lld command."
 
 install_directory="$HOME/.local/bin"
 mkdir -p "$install_directory"

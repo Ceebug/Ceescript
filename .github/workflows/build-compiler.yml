@@ -409,8 +409,32 @@ jobs:
           if (-not ($pathEntries | Where-Object { $_.TrimEnd('\') -ieq $zigDirectory.TrimEnd('\') })) {
             throw "Zig's installation directory '$zigDirectory' is missing from the persistent user PATH."
           }
-          # A running terminal keeps its inherited environment; refresh this test process
-          # from the persisted user PATH to model a newly opened terminal.
+          # Start a separate PowerShell process to model a newly opened terminal.
+          # It reads the persisted user and machine PATH values, rather than relying
+          # on the runner shell's environment inherited before installation.
+          $freshTerminalCheck = @'
+          $ErrorActionPreference = 'Stop'
+          $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+          $machinePath = [Environment]::GetEnvironmentVariable('Path', 'Machine')
+          $env:Path = "$userPath;$machinePath"
+          $zigCommand = Get-Command zig -CommandType Application -ErrorAction Stop
+          $zigVersion = (& $zigCommand.Source version).Trim()
+          if ($LASTEXITCODE -ne 0 -or $zigVersion -ne '0.17.1') {
+            throw "A newly opened terminal resolved Zig but reported version '$zigVersion'."
+          }
+          $cscCommand = Get-Command csc -CommandType Application -ErrorAction Stop
+          & $cscCommand.Source --version
+          if ($LASTEXITCODE -ne 0) { throw 'A newly opened terminal could not run csc --version.' }
+          '@
+          $encodedCheck = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($freshTerminalCheck))
+          $powerShell = (Get-Command pwsh -CommandType Application -ErrorAction Stop).Source
+          $freshTerminal = Start-Process -FilePath $powerShell -ArgumentList @(
+            '-NoProfile', '-NonInteractive', '-EncodedCommand', $encodedCheck
+          ) -Wait -PassThru -NoNewWindow
+          if ($freshTerminal.ExitCode -ne 0) {
+            throw "The newly opened PowerShell process failed with exit code $($freshTerminal.ExitCode)."
+          }
+          # Keep the installer test process able to run the full compilation checks too.
           $env:Path = "$userPath;$env:Path"
           & csc --version
           if ($LASTEXITCODE -ne 0) { throw 'csc --version failed.' }

@@ -104,6 +104,6 @@ csc hello.ces --target aarch64-unknown-linux-gnu --sysroot /path/to/aarch64-sysr
 
 The target triple must identify Linux, Windows, or macOS. The required Clang backend, target headers, libraries, linker, and (where needed) SDK/sysroot must be installed separately. CSC does not download or configure cross toolchains. Target support therefore depends on the installed Clang toolchain and its ability to compile and link the selected target. Application metadata options are currently limited to native host builds.
 
-The CI compiler matrix exercises native application compilation for all six supported host combinations: Linux, Windows, and macOS on x86-64 and ARM64. This includes Windows ARM64, which uses the C runtime and Clang toolchain like the other supported targets.
+The CI compiler matrix exercises native application compilation for all six supported host combinations: Linux, Windows, and macOS on x86-64 and ARM64. Installer verification also exercises cross-architecture builds and a Linux-to-Windows cross-OS build. Cross-OS compilation requires a Clang-compatible target toolchain, headers, libraries, linker, and (where needed) SDK/sysroot for the requested target; a host compiler alone cannot provide those target dependencies.
 
 For details about how the installers package compiler binaries and toolchains, see the [installer implementation notes](../installers/README.md).

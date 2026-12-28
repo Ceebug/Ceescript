@@ -31,13 +31,7 @@ Each installer contains the matching compiler binaries for both supported archit
 
 ## Required toolchain
 
-CSC uses LLVM Clang to compile and link the native runtime used by generated programs. The installers check for the required tools and install a toolchain when needed:
-
-- **Windows:** LLVM-MinGW/UCRT, including `clang` and `llvm-rc`.
-- **macOS:** Apple's Xcode Command Line Tools.
-- **Linux:** Clang through the available distribution package manager (apt, dnf, pacman, or zypper). Administrator privileges may be required.
-
-Windows application-resource compilation also requires `llvm-rc`.
+CSC uses Zig's bundled Clang/LLVM compiler, LLD linker, and target C libraries. Each installer installs CSC and a checksum-verified Zig toolchain; a separate Clang, LLD, or LLVM-MinGW installation is not required. On Linux, the installer may need to install `curl` and `xz` if they are missing so it can download and extract Zig.
 
 ## Verify the installation
 
@@ -45,13 +39,7 @@ Open a new terminal after installation and run:
 
 ```sh
 csc --version
-clang --version
-```
-
-On Windows, you can also verify the resource compiler:
-
-```powershell
-llvm-rc --version
+zig version
 ```
 
 If a command is not found, reopen the terminal so it can load the updated PATH. If it is still unavailable, consult the installer's output and your operating system's toolchain installation instructions.

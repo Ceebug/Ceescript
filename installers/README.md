@@ -28,13 +28,11 @@ The installers contain both native compiler binaries and select one during insta
 
 32-bit x86 is not supported.
 
-## Clang installation
+## Zig installation
 
-- **Windows:** installs the matching LLVM-MinGW/UCRT toolchain when either `clang` or `llvm-rc` is unavailable, then adds its `bin` directory to the current user's PATH.
-- **macOS:** uses Apple's Xcode Command Line Tools. The package post-install script requests installation through Software Update when Clang is missing and verifies that `clang` becomes available before finishing.
-- **Linux:** installs Clang through apt, dnf, pacman, or zypper when it is missing. The package manager may require administrator privileges.
+Each installer installs the matching Zig 0.17.1 toolchain and verifies its SHA-256 checksum before extraction. Zig supplies the C compiler, LLD linker, and cross-target C libraries, so no separate Clang, LLD, or LLVM-MinGW package is installed. Linux may install `curl` and `xz` through the system package manager when needed to download and extract Zig.
 
-The compiler is installed to a standard executable location for each operating system, and that location is added to PATH using the operating system's normal mechanism.
+CSC and Zig are added to the normal executable search path for the operating system.
 
 ## CI verification
 
@@ -42,9 +40,9 @@ Each installer is installed on both supported architectures for its operating sy
 
 ```sh
 csc --version
-clang --version
+zig version
 ```
 
-Windows also verifies `llvm-rc --version`, which is required for Windows application-resource compilation.
+Windows application resources are compiled through Zig's resource compiler.
 
 The tests install the generated installer artifact itself, not a separately reconstructed copy of the compiler.

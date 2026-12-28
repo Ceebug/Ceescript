@@ -152,7 +152,7 @@ fn run() -> Result<(), String> {
 
     target.validate()?;
     if target.triple.is_some() && metadata.has_values() {
-        return Err("Application metadata for cross-target builds is not supported yet; compile without --app-* or --icon options.".into());
+        return Err("Application metadata is not supported with an explicit --target yet; compile without --app-* or --icon options.".into());
     }
     if cfg!(all(target_os = "windows", target_arch = "aarch64")) && target.is_host() {
         return Err("Compiling Ceescript applications for Windows ARM64 is not supported yet.".into());
@@ -253,7 +253,8 @@ impl Default for CompilationTarget {
 impl CompilationTarget {
     fn os(&self) -> &'static str {
         let Some(triple) = self.triple.as_deref() else { return env::consts::OS; };
-        if triple.contains("windows") { "windows" }
+        if triple.contains("windows") || triple.contains("mingw") { "windows" }
+        else if triple.contains("android") { "unsupported" }
         else if triple.contains("darwin") || triple.contains("apple") { "macos" }
         else if triple.contains("linux") { "linux" }
         else { "unsupported" }

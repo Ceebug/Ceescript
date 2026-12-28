@@ -255,7 +255,7 @@ impl CompilationTarget {
         let Some(triple) = self.triple.as_deref() else { return env::consts::OS; };
         if triple.contains("windows") || triple.contains("mingw") { "windows" }
         else if triple.contains("android") { "unsupported" }
-        else if triple.contains("darwin") || triple.contains("apple") { "macos" }
+        else if triple.contains("darwin") || triple.contains("macos") { "macos" }
         else if triple.contains("linux") { "linux" }
         else { "unsupported" }
     }

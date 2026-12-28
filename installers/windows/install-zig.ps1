@@ -1,5 +1,10 @@
 $ErrorActionPreference = "Stop"
 
+$installLog = Join-Path $env:TEMP "CSC-Zig-install.log"
+Start-Transcript -Path $installLog -Force | Out-Null
+Write-Host "Zig installer process: $([Environment]::ProcessPath)"
+Write-Host "Local application data: $env:LOCALAPPDATA"
+
 $architecture = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString()
 $zigArchitecture = switch ($architecture) {
     "X64" { "x86_64" }
@@ -76,3 +81,4 @@ if ($LASTEXITCODE -ne 0 -or $actualVersion -ne $zigVersion) {
     throw "Zig verification failed. Expected $zigVersion, got $actualVersion."
 }
 Write-Host "Zig $actualVersion installed at '$zigExecutable' and added to the user PATH."
+Stop-Transcript | Out-Null

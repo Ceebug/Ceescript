@@ -5645,7 +5645,7 @@ fn link_object(
     let linker = "clang";
     let mut command = Command::new(linker);
     target.apply_to(&mut command);
-    if target.triple.is_some() {
+    if target.triple.is_some() && !target.is_macos() {
         command.arg("-fuse-ld=lld");
     }
     command.arg(object);

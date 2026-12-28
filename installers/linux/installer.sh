@@ -70,6 +70,30 @@ install_lld() {
     fi
 }
 
+install_curl() {
+    if command -v curl >/dev/null 2>&1; then return 0; fi
+    printf 'curl is missing. Installing it with the system package manager...\n'
+    if command -v apt-get >/dev/null 2>&1; then
+        if [ "$(id -u)" -eq 0 ]; then apt-get update && apt-get install -y curl
+        else command -v sudo >/dev/null 2>&1 || fail "sudo is required to install curl."; sudo apt-get update && sudo apt-get install -y curl
+        fi
+    elif command -v dnf >/dev/null 2>&1; then
+        if [ "$(id -u)" -eq 0 ]; then dnf install -y curl
+        else command -v sudo >/dev/null 2>&1 || fail "sudo is required to install curl."; sudo dnf install -y curl
+        fi
+    elif command -v pacman >/dev/null 2>&1; then
+        if [ "$(id -u)" -eq 0 ]; then pacman -Sy --needed --noconfirm curl
+        else command -v sudo >/dev/null 2>&1 || fail "sudo is required to install curl."; sudo pacman -Sy --needed --noconfirm curl
+        fi
+    elif command -v zypper >/dev/null 2>&1; then
+        if [ "$(id -u)" -eq 0 ]; then zypper --non-interactive install curl
+        else command -v sudo >/dev/null 2>&1 || fail "sudo is required to install curl."; sudo zypper --non-interactive install curl
+        fi
+    else
+        fail "No supported package manager was found. Install curl to download the Zig toolchain."
+    fi
+}
+
 install_zig() {
     zig_version="0.17.1"
     case "$(uname -m)" in
@@ -98,14 +122,16 @@ install_zig() {
             fail "Zig archive SHA-256 verification failed."
         tar -xJf "$zig_archive" --strip-components=1 -C "$zig_extract" ||
             fail "Could not extract the Zig toolchain."
-        mkdir -p "$(dirname "$zig_directory")" "$HOME/.local/bin"
+        mkdir -p "$(dirname "$zig_directory")"
         mv "$zig_extract" "$zig_directory"
-        ln -sf "$zig_directory/zig" "$HOME/.local/bin/zig"
     fi
+    mkdir -p "$HOME/.local/bin"
+    ln -sf "$zig_directory/zig" "$HOME/.local/bin/zig"
     "$zig_directory/zig" version | grep -Fx "$zig_version" >/dev/null ||
         fail "The installed Zig version is not $zig_version."
 }
 
+install_curl
 install_clang
 install_lld
 clang --version >/dev/null 2>&1 || fail "Clang installation did not produce a working clang command."

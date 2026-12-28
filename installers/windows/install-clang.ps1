@@ -2,10 +2,12 @@ $ErrorActionPreference = "Stop"
 
 # CSC needs LLVM-MinGW's target headers, libraries, and LLD even when
 # another Clang distribution (for example Visual Studio's) is already installed.
+$architecture = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString()
 $installRoot = Join-Path $env:LOCALAPPDATA "Programs\LLVM-MinGW"
 $existingToolchain = Get-ChildItem -Path $installRoot -Filter clang.exe -File -Recurse -ErrorAction SilentlyContinue |
     Where-Object { $_.Directory.Name -eq "bin" } |
     Select-Object -First 1
+$skipToolchainInstall = $false
 if ($existingToolchain -and
     (Test-Path (Join-Path $existingToolchain.Directory.FullName "llvm-rc.exe")) -and
     (Test-Path (Join-Path $existingToolchain.Directory.FullName "ld.lld.exe"))) {
@@ -16,10 +18,10 @@ if ($existingToolchain -and
         [Environment]::SetEnvironmentVariable("Path", ((@($entries) + $toolchainDirectory) -join ";"), "User")
     }
     $env:Path = "$toolchainDirectory;$env:Path"
-    exit 0
+    $skipToolchainInstall = $true
 }
 
-$architecture = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString()
+if (-not $skipToolchainInstall) {
 switch ($architecture) {
     "X64"   { $toolchainArchitecture = "x86_64" }
     "Arm64" { $toolchainArchitecture = "aarch64" }
@@ -66,6 +68,8 @@ if ($entries -notcontains $toolchainDirectory) {
     [Environment]::SetEnvironmentVariable("Path", ((@($entries) + $toolchainDirectory) -join ";"), "User")
 }
 $env:Path = "$toolchainDirectory;$env:Path"
+
+}
 
 # Zig bundles a Clang-compatible C compiler and LLD with Linux target headers
 # and libraries, allowing Windows hosts to produce Linux executables.

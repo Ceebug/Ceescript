@@ -535,7 +535,7 @@ impl CompilationSpinner {
                 let _ = stderr.flush();
             }))
         } else {
-            eprintln!("Compiling...");
+            eprintln!("[Insert spinner here (This environment doesn't support it properly)] Compiling...");
             None
         };
 

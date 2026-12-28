@@ -268,6 +268,9 @@ jobs:
             clang --version
             csc tests/testfile.ces -o /tmp/csc-installer-compile-test
             test -s /tmp/csc-installer-compile-test
+            apt-get install -y gcc-aarch64-linux-gnu
+            csc tests/testfile.ces --target aarch64-unknown-linux-gnu --sysroot /usr/aarch64-linux-gnu -o /tmp/csc-installer-cross-compile-test
+            test -s /tmp/csc-installer-cross-compile-test
           '
       - name: Upload Linux installer
         uses: actions/upload-artifact@v7
@@ -343,6 +346,12 @@ jobs:
           if (-not (Test-Path $compileOutput) -or (Get-Item $compileOutput).Length -eq 0) {
             throw 'CSC did not create the compiled test executable.'
           }
+          $crossCompileOutput = Join-Path $env:TEMP 'csc-installer-cross-compile-test-arm64.exe'
+          & csc tests/testfile.ces --target aarch64-w64-windows-gnu -o $crossCompileOutput
+          if ($LASTEXITCODE -ne 0) { throw 'CSC failed to cross-compile tests/testfile.ces for Windows ARM64.' }
+          if (-not (Test-Path $crossCompileOutput) -or (Get-Item $crossCompileOutput).Length -eq 0) {
+            throw 'CSC did not create the Windows ARM64 cross-compiled executable.'
+          }
       - name: Upload Windows installer
         uses: actions/upload-artifact@v7
         with:
@@ -395,6 +404,8 @@ jobs:
           /usr/bin/clang --version
           /usr/local/bin/csc tests/testfile.ces -o /tmp/csc-installer-compile-test
           test -s /tmp/csc-installer-compile-test
+          /usr/local/bin/csc tests/testfile.ces --target x86_64-apple-darwin -o /tmp/csc-installer-cross-compile-test-x86_64
+          test -s /tmp/csc-installer-cross-compile-test-x86_64
       - name: Upload macOS installer
         uses: actions/upload-artifact@v7
         with:

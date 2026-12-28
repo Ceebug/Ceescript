@@ -51,7 +51,11 @@ if (-not (Test-Path -LiteralPath $zigExecutable -PathType Leaf) -or
             throw "Zig archive SHA-256 verification failed. Expected $($zigHashes[$zigArchitecture]), got $actualHash."
         }
 
-        Expand-Archive -LiteralPath $zigArchive -DestinationPath $zigExtract
+        # Use the .NET Framework ZIP API already present in Windows PowerShell 5.1.
+        # Expand-Archive's module implementation can call a newer three-argument
+        # overload that is unavailable in this installer environment.
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        [System.IO.Compression.ZipFile]::ExtractToDirectory($zigArchive, $zigExtract)
         $zigBinary = Get-ChildItem -LiteralPath $zigExtract -Filter zig.exe -File -Recurse |
             Select-Object -First 1
         if (-not $zigBinary) { throw "zig.exe was not found in the downloaded archive." }

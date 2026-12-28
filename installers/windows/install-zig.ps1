@@ -33,7 +33,20 @@ if (-not (Test-Path -LiteralPath $zigExecutable -PathType Leaf) -or
         $zigUrl = "https://ziglang.org/download/$zigVersion/$zigFile"
         Write-Host "Downloading Zig $zigVersion..."
         Invoke-WebRequest -Uri $zigUrl -OutFile $zigArchive
-        $actualHash = (Get-FileHash -Path $zigArchive -Algorithm SHA256).Hash
+        $sha256 = [System.Security.Cryptography.SHA256]::Create()
+        try {
+            $fileStream = [System.IO.File]::OpenRead($zigArchive)
+            try {
+                $hashBytes = $sha256.ComputeHash($fileStream)
+            }
+            finally {
+                $fileStream.Dispose()
+            }
+        }
+        finally {
+            $sha256.Dispose()
+        }
+        $actualHash = ([System.BitConverter]::ToString($hashBytes)).Replace("-", "")
         if ($actualHash -ne $zigHashes[$zigArchitecture]) {
             throw "Zig archive SHA-256 verification failed. Expected $($zigHashes[$zigArchitecture]), got $actualHash."
         }

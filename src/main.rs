@@ -84,6 +84,7 @@ fn run() -> Result<(), String> {
     let mut opt_level = "2".to_owned();
     let mut metadata = AppMetadata::default();
     let mut reload_remote_modules = false;
+    let mut target = CompilationTarget::default();
 
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -102,12 +103,10 @@ fn run() -> Result<(), String> {
                 }
             }
             "--target" | "--t" => {
-                let target = args
-                    .next()
-                    .ok_or("Expected a target triple after --target")?;
-                return Err(format!(
-                    "Cross-target compilation for '{target}' is not implemented yet; this build targets the host platform."
-                ));
+                target.triple = Some(args.next().ok_or("Expected a target triple after --target")?);
+            }
+            "--sysroot" => {
+                target.sysroot = Some(PathBuf::from(args.next().ok_or("Expected a path after --sysroot")?));
             }
             "--app-name" | "--an" => {
                 metadata.name = Some(args.next().ok_or("Expected a value after --app-name")?)
@@ -151,17 +150,15 @@ fn run() -> Result<(), String> {
         }
     }
 
-    #[cfg(all(target_os = "windows", target_arch = "aarch64"))]
-    {
-        let _ = (input, output, opt_level, metadata);
-        return Err(
-            "Compiling Ceescript applications for Windows ARM64 is not supported yet.".into(),
-        );
+    target.validate()?;
+    if target.triple.is_some() && metadata.has_values() {
+        return Err("Application metadata for cross-target builds is not supported yet; compile without --app-* or --icon options.".into());
+    }
+    if cfg!(all(target_os = "windows", target_arch = "aarch64")) && target.is_host() {
+        return Err("Compiling Ceescript applications for Windows ARM64 is not supported yet.".into());
     }
 
-    #[cfg(not(all(target_os = "windows", target_arch = "aarch64")))]
-    {
-        let source_path = input.ok_or_else(usage)?;
+    let source_path = input.ok_or_else(usage)?;
     let spinner = CompilationSpinner::start();
 
     let source = fs::read_to_string(&source_path)
@@ -176,7 +173,7 @@ fn run() -> Result<(), String> {
 
     let requested_output = output.unwrap_or_else(|| {
         let mut path = source_path.with_extension("");
-        path.set_extension(if cfg!(windows) { "exe" } else { "out" });
+        path.set_extension(if target.is_windows() { "exe" } else { "out" });
         path
     });
 
@@ -204,8 +201,8 @@ fn run() -> Result<(), String> {
     #[cfg(not(target_os = "macos"))]
     let (output_path, executable_path) = (requested_output.clone(), requested_output);
 
-    let object_path = executable_path.with_extension(if cfg!(windows) { "obj" } else { "o" });
-    let (runtime_source_path, runtime_object_path) = compile_runtime_support(&object_path, &program, &opt_level)?;
+    let object_path = executable_path.with_extension(if target.is_windows() { "obj" } else { "o" });
+    let (runtime_source_path, runtime_object_path) = compile_runtime_support(&object_path, &program, &opt_level, &target)?;
 
     #[cfg(target_os = "windows")]
     let resource_path = if metadata.has_values() {
@@ -221,6 +218,7 @@ fn run() -> Result<(), String> {
         &executable_path,
         resource_path.as_deref(),
         None,
+        &target,
     )?;
     let _ = fs::remove_file(&object_path);
     let _ = fs::remove_file(&runtime_source_path);
@@ -240,6 +238,56 @@ fn run() -> Result<(), String> {
         output_path.display()
     );
     Ok(())
+}
+
+#[derive(Clone)]
+struct CompilationTarget {
+    triple: Option<String>,
+    sysroot: Option<PathBuf>,
+}
+
+impl Default for CompilationTarget {
+    fn default() -> Self { Self { triple: None, sysroot: None } }
+}
+
+impl CompilationTarget {
+    fn os(&self) -> &'static str {
+        let Some(triple) = self.triple.as_deref() else { return env::consts::OS; };
+        if triple.contains("windows") { "windows" }
+        else if triple.contains("darwin") || triple.contains("apple") { "macos" }
+        else if triple.contains("linux") { "linux" }
+        else { "unsupported" }
+    }
+
+    fn is_windows(&self) -> bool { self.os() == "windows" }
+    fn is_linux(&self) -> bool { self.os() == "linux" }
+    fn is_macos(&self) -> bool { self.os() == "macos" }
+
+    fn is_host(&self) -> bool {
+        let Some(triple) = self.triple.as_deref() else { return true; };
+        let arch = triple.split('-').next().unwrap_or_default();
+        let arch_matches = match env::consts::ARCH {
+            "x86_64" => matches!(arch, "x86_64" | "amd64"),
+            "aarch64" => matches!(arch, "aarch64" | "arm64"),
+            other => arch == other,
+        };
+        arch_matches && self.os() == env::consts::OS
+    }
+
+    fn validate(&self) -> Result<(), String> {
+        let Some(triple) = self.triple.as_deref() else { return Ok(()); };
+        if triple.is_empty() || !triple.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.')) {
+            return Err(format!("Invalid target triple '{triple}'."));
+        }
+        if self.os() == "unsupported" {
+            return Err(format!("Target triple '{triple}' does not identify a supported target OS (Linux, Windows, or macOS)."));
+        }
+        Ok(())
+    }
+
+    fn apply_to(&self, command: &mut Command) {
+        if let Some(triple) = &self.triple { command.arg(format!("--target={triple}")); }
+        if let Some(sysroot) = &self.sysroot { command.arg(format!("--sysroot={}", sysroot.display())); }
     }
 }
 
@@ -5534,7 +5582,7 @@ fn runtime_program_with_entry(program: &parser::Program) -> Result<parser::Progr
     Ok(runtime_program)
 }
 
-fn compile_runtime_support(object: &Path, program: &parser::Program, opt_level: &str) -> Result<(PathBuf, PathBuf), String> {
+fn compile_runtime_support(object: &Path, program: &parser::Program, opt_level: &str, target: &CompilationTarget) -> Result<(PathBuf, PathBuf), String> {
     let source_path = object.with_extension("csc-runtime.c");
     let runtime_object = object.with_extension("csc-runtime.o");
     let mut runtime_source = include_str!("runtime.c").to_owned();
@@ -5561,7 +5609,9 @@ fn compile_runtime_support(object: &Path, program: &parser::Program, opt_level: 
     fs::write(&source_path, &runtime_source)
         .map_err(|e| format!("Could not write native runtime support source: {e}"))?;
     let compiler = "clang";
-    let result = Command::new(compiler)
+    let mut command = Command::new(compiler);
+    target.apply_to(&mut command);
+    let result = command
         .arg(format!("-O{opt_level}"))
         .arg("-c")
         .arg(&source_path)
@@ -5593,9 +5643,11 @@ fn link_object(
     output: &Path,
     resource: Option<&Path>,
     runtime: Option<&Path>,
+    target: &CompilationTarget,
 ) -> Result<(), String> {
     let linker = "clang";
     let mut command = Command::new(linker);
+    target.apply_to(&mut command);
     command.arg(object);
     if let Some(resource) = resource {
         command.arg(resource);
@@ -5603,10 +5655,11 @@ fn link_object(
     if let Some(runtime) = runtime {
         command.arg(runtime);
     }
-    #[cfg(target_os = "windows")]
-    command.args(["-lws2_32", "-lbcrypt", "-lbthprops", "-luser32", "-lshell32"]);
-    #[cfg(not(target_os = "windows"))]
-    command.arg("-lm");
+    match target.os() {
+        "windows" => command.args(["-lws2_32", "-lbcrypt", "-lbthprops", "-luser32", "-lshell32"]),
+        "linux" | "macos" => command.arg("-lm"),
+        _ => unreachable!("target OS was validated before compilation"),
+    };
     let result = command
         .arg("-o")
         .arg(output)
@@ -5661,6 +5714,8 @@ fn usage() -> String {
         "  -o, --output <path>          Set executable output path\n",
         "  -ol, --opt-level <0|1|2|3>  Set optimization level (default: 2)\n",
         "  --reload                    Re-download remote imports instead of using the cache\n",
+        "  --target, --t <triple>      Compile for a target triple using Clang\n",
+        "  --sysroot <path>            Use the target system root for cross-compilation\n",
         "  --an, --app-name <name>     Set application name\n",
         "  --av, --app-version <version> Set application version metadata\n",
         "  --ad, --app-description <text> Set application description metadata\n",

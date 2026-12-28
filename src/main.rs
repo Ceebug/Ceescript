@@ -286,13 +286,26 @@ impl CompilationTarget {
         self.triple.is_some() && !self.is_macos() && !self.is_host()
     }
 
+    fn zig_target_triple(&self) -> Option<String> {
+        let triple = self.triple.as_deref()?;
+        let parts = triple.split('-').collect::<Vec<_>>();
+        let architecture = *parts.first()?;
+        let abi = *parts.last()?;
+        let operating_system = match self.os() {
+            "linux" => "linux",
+            "windows" => "windows",
+            _ => return None,
+        };
+        Some(format!("{architecture}-{operating_system}-{abi}"))
+    }
+
     fn apply_to(&self, command: &mut Command) {
         if self.uses_zig() {
             command.arg("cc");
         }
         if let Some(triple) = &self.triple {
             if self.uses_zig() {
-                command.arg("-target").arg(triple);
+                command.arg("-target").arg(self.zig_target_triple().as_deref().unwrap_or(triple));
             } else {
                 command.arg(format!("--target={triple}"));
             }
@@ -5762,6 +5775,16 @@ mod compilation_target_tests {
         assert!(windows.validate().is_ok() && windows.is_windows());
         assert!(linux.validate().is_ok() && linux.is_linux());
         assert!(macos.validate().is_ok() && macos.is_macos());
+    }
+
+    #[test]
+    fn converts_clang_target_triples_to_zig_target_syntax() {
+        let linux = CompilationTarget { triple: Some("aarch64-unknown-linux-gnu".into()), sysroot: None };
+        let windows = CompilationTarget { triple: Some("x86_64-w64-windows-gnu".into()), sysroot: None };
+        let windows_arm64 = CompilationTarget { triple: Some("aarch64-w64-windows-gnu".into()), sysroot: None };
+        assert_eq!(linux.zig_target_triple().as_deref(), Some("aarch64-linux-gnu"));
+        assert_eq!(windows.zig_target_triple().as_deref(), Some("x86_64-windows-gnu"));
+        assert_eq!(windows_arm64.zig_target_triple().as_deref(), Some("aarch64-windows-gnu"));
     }
 
     #[test]

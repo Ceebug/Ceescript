@@ -268,9 +268,11 @@ jobs:
             clang --version
             csc tests/testfile.ces -o /tmp/csc-installer-compile-test
             test -s /tmp/csc-installer-compile-test
-            apt-get install -y gcc-aarch64-linux-gnu
+            apt-get install -y gcc-aarch64-linux-gnu gcc-mingw-w64-x86-64
             csc tests/testfile.ces --target aarch64-unknown-linux-gnu --sysroot /usr/aarch64-linux-gnu -o /tmp/csc-installer-cross-compile-test
             test -s /tmp/csc-installer-cross-compile-test
+            csc tests/testfile.ces --target x86_64-w64-windows-gnu --sysroot /usr/x86_64-w64-mingw32 -o /tmp/csc-installer-cross-os-test.exe
+            test -s /tmp/csc-installer-cross-os-test.exe
           '
       - name: Upload Linux installer
         uses: actions/upload-artifact@v7

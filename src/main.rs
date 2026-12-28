@@ -5725,3 +5725,37 @@ fn usage() -> String {
         "  -h, --help                   Show this help\n"
     ))
 }
+
+#[cfg(test)]
+mod compilation_target_tests {
+    use super::CompilationTarget;
+    use std::path::PathBuf;
+
+    #[test]
+    fn recognizes_supported_target_operating_systems() {
+        let windows = CompilationTarget { triple: Some("x86_64-pc-windows-gnu".into()), sysroot: None };
+        let linux = CompilationTarget { triple: Some("aarch64-unknown-linux-gnu".into()), sysroot: None };
+        let macos = CompilationTarget { triple: Some("aarch64-apple-darwin".into()), sysroot: None };
+        assert!(windows.validate().is_ok() && windows.is_windows());
+        assert!(linux.validate().is_ok() && linux.is_linux());
+        assert!(macos.validate().is_ok() && macos.is_macos());
+    }
+
+    #[test]
+    fn rejects_target_triples_for_unsupported_operating_systems() {
+        let target = CompilationTarget { triple: Some("x86_64-unknown-freebsd".into()), sysroot: None };
+        assert!(target.validate().unwrap_err().contains("supported target OS"));
+    }
+
+    #[test]
+    fn rejects_malformed_target_triples() {
+        let target = CompilationTarget { triple: Some("x86_64;--help".into()), sysroot: None };
+        assert!(target.validate().unwrap_err().contains("Invalid target triple"));
+    }
+
+    #[test]
+    fn accepts_a_sysroot_without_a_target_override() {
+        let target = CompilationTarget { triple: None, sysroot: Some(PathBuf::from("/toolchain/sysroot")) };
+        assert!(target.validate().is_ok());
+    }
+}

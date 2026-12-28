@@ -260,19 +260,19 @@ jobs:
           set -euo pipefail
           docker run --rm -v "$PWD:/work" -w /work ubuntu:24.04 bash -euc '
             apt-get update
-            apt-get install -y ca-certificates tar gzip
+            apt-get install -y ca-certificates tar gzip curl
             chmod +x CSC-Installer-Linux.sh
             ./CSC-Installer-Linux.sh
             export PATH="$HOME/.local/bin:$PATH"
             csc --version
             clang --version
             ld.lld --version
+            zig version
             csc tests/testfile.ces -o /tmp/csc-installer-compile-test
             test -s /tmp/csc-installer-compile-test
-            apt-get install -y gcc-aarch64-linux-gnu gcc-mingw-w64-x86-64
-            csc tests/testfile.ces --target aarch64-unknown-linux-gnu --sysroot /usr/aarch64-linux-gnu -o /tmp/csc-installer-cross-compile-test
+            csc tests/testfile.ces --target aarch64-unknown-linux-gnu -o /tmp/csc-installer-cross-compile-test
             test -s /tmp/csc-installer-cross-compile-test
-            csc tests/testfile.ces --target x86_64-w64-windows-gnu --sysroot /usr/x86_64-w64-mingw32 -o /tmp/csc-installer-cross-os-test.exe
+            csc tests/testfile.ces --target x86_64-w64-windows-gnu -o /tmp/csc-installer-cross-os-test.exe
             test -s /tmp/csc-installer-cross-os-test.exe
           '
       - name: Upload Linux installer
@@ -348,6 +348,8 @@ jobs:
           }
           & ld.lld --version
           if ($LASTEXITCODE -ne 0) { throw 'ld.lld --version failed.' }
+          & zig version
+          if ($LASTEXITCODE -ne 0) { throw 'zig version failed.' }
           $compileOutput = Join-Path $env:TEMP 'csc-installer-compile-test.exe'
           & csc tests/testfile.ces -o $compileOutput
           if ($LASTEXITCODE -ne 0) { throw 'CSC failed to compile tests/testfile.ces.' }
@@ -359,6 +361,18 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'CSC failed to cross-compile tests/testfile.ces for Windows ARM64.' }
           if (-not (Test-Path $crossCompileOutput) -or (Get-Item $crossCompileOutput).Length -eq 0) {
             throw 'CSC did not create the Windows ARM64 cross-compiled executable.'
+          }
+          $linuxX64Output = Join-Path $env:TEMP 'csc-installer-cross-compile-linux-x64'
+          & csc tests/testfile.ces --target x86_64-unknown-linux-gnu -o $linuxX64Output
+          if ($LASTEXITCODE -ne 0) { throw 'CSC failed to cross-compile tests/testfile.ces for Linux x86-64.' }
+          if (-not (Test-Path $linuxX64Output) -or (Get-Item $linuxX64Output).Length -eq 0) {
+            throw 'CSC did not create the Linux x86-64 cross-compiled executable.'
+          }
+          $linuxArm64Output = Join-Path $env:TEMP 'csc-installer-cross-compile-linux-arm64'
+          & csc tests/testfile.ces --target aarch64-unknown-linux-gnu -o $linuxArm64Output
+          if ($LASTEXITCODE -ne 0) { throw 'CSC failed to cross-compile tests/testfile.ces for Linux ARM64.' }
+          if (-not (Test-Path $linuxArm64Output) -or (Get-Item $linuxArm64Output).Length -eq 0) {
+            throw 'CSC did not create the Linux ARM64 cross-compiled executable.'
           }
       - name: Upload Windows installer
         uses: actions/upload-artifact@v7

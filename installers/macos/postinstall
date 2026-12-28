@@ -19,7 +19,7 @@ mkdir -p "$binary_directory"
 install -m 0755 "$compiler" "$binary_directory/csc"
 
 zig_version="0.17.1"
-if [ "$(uname -m)" = "arm64" ]; then
+if [ "$(sysctl -n hw.optional.arm64 2>/dev/null || printf '0')" = "1" ]; then
     zig_arch="aarch64"
     zig_sha256="75f1bc7a1e9852f17ec9a0c1895f767c4ec56d46bc8a834920eece1d0359dd8d"
 else
@@ -35,7 +35,7 @@ if [ ! -x "$zig_directory/zig" ]; then
     echo "Installing Zig $zig_version..."
     /usr/bin/curl --fail --location --retry 3 --proto '=https' --tlsv1.2 \
         "https://ziglang.org/download/$zig_version/$zig_name.tar.xz" -o "$zig_archive"
-    printf '%s  %s\\n' "$zig_sha256" "$zig_archive" | /usr/bin/shasum -a 256 --check --status || {
+    printf '%s  %s\n' "$zig_sha256" "$zig_archive" | /usr/bin/shasum -a 256 --check --status || {
         echo "CSC installer: Zig archive SHA-256 verification failed." >&2
         exit 1
     }

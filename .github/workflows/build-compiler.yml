@@ -399,6 +399,11 @@ jobs:
           $zigExecutable = Join-Path $zigDirectory 'zig.exe'
           $zigLibrary = Join-Path $zigDirectory 'lib'
           if (-not (Test-Path -LiteralPath $zigExecutable -PathType Leaf)) {
+            $zigInstallLog = Join-Path $env:TEMP 'CSC-Zig-install.log'
+            if (Test-Path -LiteralPath $zigInstallLog) {
+              Write-Host "Zig installer transcript:"
+              Get-Content -LiteralPath $zigInstallLog
+            }
             throw "The installer did not place zig.exe at '$zigExecutable'."
           }
           if (-not (Test-Path -LiteralPath $zigLibrary -PathType Container)) {

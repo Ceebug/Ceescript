@@ -54,7 +54,7 @@ csc hello.ces -o hello \
 
 ### Windows
 
-Application metadata and version information are embedded in the executable as native resources. Icons must use the `.ico` format. CSC uses LLVM's `llvm-rc` to compile the resource script.
+Application metadata and version information are embedded in the executable as native resources. Icons must use the `.ico` format. CSC uses Zig's `zig rc` resource compiler to compile the resource script.
 
 ```powershell
 csc hello.ces -o hello.exe --app-name "My App" --icon app.ico

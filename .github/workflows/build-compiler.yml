@@ -266,6 +266,7 @@ jobs:
             export PATH="$HOME/.local/bin:$PATH"
             csc --version
             clang --version
+            ld.lld --version
             csc tests/testfile.ces -o /tmp/csc-installer-compile-test
             test -s /tmp/csc-installer-compile-test
             apt-get install -y gcc-aarch64-linux-gnu gcc-mingw-w64-x86-64
@@ -342,6 +343,11 @@ jobs:
           if (-not (Get-Command llvm-rc -ErrorAction SilentlyContinue)) {
             throw 'llvm-rc was not found on PATH.'
           }
+          if (-not (Get-Command ld.lld -ErrorAction SilentlyContinue)) {
+            throw 'ld.lld was not found on PATH.'
+          }
+          & ld.lld --version
+          if ($LASTEXITCODE -ne 0) { throw 'ld.lld --version failed.' }
           $compileOutput = Join-Path $env:TEMP 'csc-installer-compile-test.exe'
           & csc tests/testfile.ces -o $compileOutput
           if ($LASTEXITCODE -ne 0) { throw 'CSC failed to compile tests/testfile.ces.' }

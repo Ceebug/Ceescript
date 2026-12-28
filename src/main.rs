@@ -684,7 +684,7 @@ fn compile_windows_resources(output: &Path, metadata: &AppMetadata) -> Result<Pa
         ));
     }
     let _ = fs::remove_file(&rc_path);
-    Ok(output_file)
+    Ok(resource_path)
 }
 
 #[cfg(target_os = "windows")]

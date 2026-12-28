@@ -5628,6 +5628,7 @@ fn compile_runtime_support(object: &Path, program: &parser::Program, opt_level: 
     ));
     fs::write(&source_path, &runtime_source)
         .map_err(|e| format!("Could not write native runtime support source: {e}"))?;
+    let compiler = if target.uses_zig() { "zig cc" } else { "clang" };
     let mut command = target.compiler_command();
     target.apply_to(&mut command);
     let result = command
@@ -5664,6 +5665,7 @@ fn link_object(
     runtime: Option<&Path>,
     target: &CompilationTarget,
 ) -> Result<(), String> {
+    let linker = if target.uses_zig() { "zig cc" } else { "clang" };
     let mut command = target.compiler_command();
     target.apply_to(&mut command);
     if target.triple.is_some() && !target.is_macos() && !target.uses_zig() {

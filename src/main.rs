@@ -5662,6 +5662,11 @@ fn link_object(
     if let Some(runtime) = runtime {
         command.arg(runtime);
     }
+    if target.is_windows() {
+        // Zig emits a PDB by default on Windows. CSC does not currently expose
+        // debug-symbol output, so strip it to keep the output directory clean.
+        command.arg("-s");
+    }
     match target.os() {
         "windows" => command.args(["-lws2_32", "-lbcrypt", "-lbthprops", "-luser32", "-lshell32"]),
         "linux" | "macos" => command.arg("-lm"),

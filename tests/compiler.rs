@@ -12,9 +12,9 @@ fn host_target_triple() -> &'static str {
     #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
     { "x86_64-w64-windows-gnu" }
     #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
-    { "aarch64-unknown-linux-gnu" }
+    { "aarch64-unknown-linux-musl" }
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
-    { "x86_64-unknown-linux-gnu" }
+    { "x86_64-unknown-linux-musl" }
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     { "aarch64-apple-darwin" }
     #[cfg(all(target_os = "macos", target_arch = "x86_64"))]

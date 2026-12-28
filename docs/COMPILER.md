@@ -92,18 +92,18 @@ The compiler executable is:
 - Linux and macOS: `target/release/csc`
 - Windows: `target\\release\\csc.exe`
 
-Cargo builds CSC for the host operating system by default. CSC then uses the Clang executable on `PATH` to compile generated C runtime code and link the program.
+Cargo builds CSC for the host operating system by default. CSC uses Clang for native builds. For explicit cross-OS or cross-architecture targets, CSC uses the installed Zig C compiler (`zig cc`), which provides Clang-compatible compilation and its bundled LLD linker and target libraries.
 
 ## Platform and target support
 
-CSC uses Clang's target support for cross-compilation. For example:
+CSC uses Zig's cross-compiling C toolchain for explicit non-macOS targets. For example:
 
 ```sh
 csc hello.ces --target aarch64-unknown-linux-gnu --sysroot /path/to/aarch64-sysroot -o hello
 ```
 
-The target triple must identify Linux, Windows, or macOS. For non-macOS target triples, CSC selects LLD (`ld.lld`) for linking; the LLD executable and target headers, libraries, and (where needed) SDK/sysroot must be installed. macOS targets use the platform linker and require the appropriate Apple SDK. CSC does not download or configure target SDKs or sysroots. Target support therefore depends on the installed Clang toolchain and its ability to compile and link the selected target. Application metadata options are currently limited to native host builds.
+The target triple must identify Linux, Windows, or macOS. For non-macOS targets that differ from the compiler host, CSC invokes `zig cc`; Zig supplies the target headers, libraries, and LLD linker, so a separately assembled cross sysroot is not normally needed. An explicitly supplied `--sysroot` is still forwarded to the compiler. Native targets continue to use Clang. macOS targets use the platform linker and require the appropriate Apple SDK; macOS cross-OS builds are not part of the supported installer matrix. Application metadata options are currently limited to native host builds.
 
-The CI compiler matrix exercises native application compilation for all six supported host combinations: Linux, Windows, and macOS on x86-64 and ARM64. Installer verification also exercises cross-architecture builds and a Linux-to-Windows cross-OS build. The Linux installer installs LLD alongside Clang. The Windows installer installs LLVM-MinGW, including LLD and its Windows target headers and libraries, even when another Clang distribution is already present. Cross-OS compilation still requires the target-specific headers, libraries, and (where needed) SDK/sysroot; a linker alone cannot provide those target dependencies.
+The CI compiler matrix exercises native application compilation for all six supported host combinations: Linux, Windows, and macOS on x86-64 and ARM64. Both Linux and Windows installer tests exercise cross-OS compilation in both directions: Linux-to-Windows and Windows-to-Linux. They also exercise cross-architecture Linux and Windows targets. The Linux installer installs Clang, LLD, and a checksum-verified Zig toolchain. The Windows installer installs LLVM-MinGW (including `llvm-rc` and LLD) and a checksum-verified Zig toolchain, even when another Clang distribution is already present. Zig provides the cross-target linker and runtime libraries for supported non-macOS targets.
 
 For details about how the installers package compiler binaries and toolchains, see the [installer implementation notes](../installers/README.md).

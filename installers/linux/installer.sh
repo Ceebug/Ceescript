@@ -98,7 +98,7 @@ install_zig() {
             fail "Zig archive SHA-256 verification failed."
         tar -xJf "$zig_archive" --strip-components=1 -C "$zig_extract" ||
             fail "Could not extract the Zig toolchain."
-        mkdir -p "$(dirname "$zig_directory")"
+        mkdir -p "$(dirname "$zig_directory")" "$HOME/.local/bin"
         mv "$zig_extract" "$zig_directory"
         ln -sf "$zig_directory/zig" "$HOME/.local/bin/zig"
     fi

@@ -305,8 +305,10 @@ impl CompilationTarget {
 
     fn apply_to(&self, command: &mut Command) {
         command.arg("cc");
-        let target_triple = self.zig_target_triple().or_else(|| {
-            (env::consts::OS == "linux").then(|| format!("{}-linux-musl", env::consts::ARCH))
+        let target_triple = self.zig_target_triple().or_else(|| match env::consts::OS {
+            "linux" => Some(format!("{}-linux-musl", env::consts::ARCH)),
+            "windows" => Some(format!("{}-windows-gnu", env::consts::ARCH)),
+            _ => None,
         });
         if let Some(triple) = target_triple {
             command.arg("-target").arg(triple);

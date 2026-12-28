@@ -26,7 +26,7 @@ switch ($architecture) {
     default { throw "Unsupported Windows architecture: $architecture" }
 }
 
-Write-Host "Clang and/or llvm-rc is missing. Installing LLVM-MinGW/UCRT for $architecture..."
+Write-Host "Installing LLVM-MinGW/UCRT target toolchain for $architecture..."
 $release = Invoke-RestMethod -Uri "https://api.github.com/repos/mstorsjo/llvm-mingw/releases/latest"
 $assetName = "llvm-mingw-$($release.tag_name)-ucrt-$toolchainArchitecture.zip"
 $asset = $release.assets | Where-Object { $_.name -eq $assetName } | Select-Object -First 1

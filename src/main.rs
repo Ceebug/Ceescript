@@ -154,10 +154,6 @@ fn run() -> Result<(), String> {
     if target.triple.is_some() && metadata.has_values() {
         return Err("Application metadata is not supported with an explicit --target yet; compile without --app-* or --icon options.".into());
     }
-    if cfg!(all(target_os = "windows", target_arch = "aarch64")) && target.is_host() {
-        return Err("Compiling Ceescript applications for Windows ARM64 is not supported yet.".into());
-    }
-
     let source_path = input.ok_or_else(usage)?;
     let spinner = CompilationSpinner::start();
 

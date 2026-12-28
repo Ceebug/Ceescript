@@ -47,7 +47,7 @@ install_clang() {
 
 install_lld() {
     if command -v ld.lld >/dev/null 2>&1; then return 0; fi
-    printf 'LLD is missing. Installing it with the system package manager...\\n'
+    printf 'LLD is missing. Installing it with the system package manager...\n'
 
     if command -v apt-get >/dev/null 2>&1; then
         if [ "$(id -u)" -eq 0 ]; then apt-get update && apt-get install -y lld

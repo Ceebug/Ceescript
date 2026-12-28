@@ -395,11 +395,21 @@ jobs:
           $process = Start-Process -FilePath $installer -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-' -Wait -PassThru
           if ($process.ExitCode -ne 0) { throw "The installer exited with code $($process.ExitCode)." }
           $installDirectory = Join-Path $env:LOCALAPPDATA 'Programs\CSC'
+          $zigExecutable = Join-Path $installDirectory 'zig.exe'
+          $zigLibrary = Join-Path $installDirectory 'lib'
+          if (-not (Test-Path -LiteralPath $zigExecutable -PathType Leaf)) {
+            throw "The installer did not place zig.exe at '$zigExecutable'."
+          }
+          if (-not (Test-Path -LiteralPath $zigLibrary -PathType Container)) {
+            throw "The installer did not place Zig's standard library at '$zigLibrary'."
+          }
           $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
-          $env:Path = "$installDirectory;$userPath;$env:Path"
+          $env:Path = "$userPath;$env:Path"
           & csc --version
           if ($LASTEXITCODE -ne 0) { throw 'csc --version failed.' }
-          & zig version
+          $zigCommand = Get-Command zig -CommandType Application -ErrorAction SilentlyContinue
+          if (-not $zigCommand) { throw "Zig's installation directory is missing from PATH: $env:Path" }
+          & $zigCommand.Source version
           if ($LASTEXITCODE -ne 0) { throw 'zig version failed.' }
           $compileOutput = Join-Path $env:TEMP 'csc-installer-compile-test.exe'
           & csc tests/testfile.ces -o $compileOutput

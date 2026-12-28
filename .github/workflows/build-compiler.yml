@@ -395,8 +395,9 @@ jobs:
           $process = Start-Process -FilePath $installer -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-' -Wait -PassThru
           if ($process.ExitCode -ne 0) { throw "The installer exited with code $($process.ExitCode)." }
           $installDirectory = Join-Path $env:LOCALAPPDATA 'Programs\CSC'
-          $zigExecutable = Join-Path $installDirectory 'zig.exe'
-          $zigLibrary = Join-Path $installDirectory 'lib'
+          $zigDirectory = Join-Path $env:LOCALAPPDATA 'Programs\Zig'
+          $zigExecutable = Join-Path $zigDirectory 'zig.exe'
+          $zigLibrary = Join-Path $zigDirectory 'lib'
           if (-not (Test-Path -LiteralPath $zigExecutable -PathType Leaf)) {
             throw "The installer did not place zig.exe at '$zigExecutable'."
           }
@@ -404,6 +405,12 @@ jobs:
             throw "The installer did not place Zig's standard library at '$zigLibrary'."
           }
           $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+          $pathEntries = @($userPath -split ';' | Where-Object { $_ })
+          if (-not ($pathEntries | Where-Object { $_.TrimEnd('\') -ieq $zigDirectory.TrimEnd('\') })) {
+            throw "Zig's installation directory '$zigDirectory' is missing from the persistent user PATH."
+          }
+          # A running terminal keeps its inherited environment; refresh this test process
+          # from the persisted user PATH to model a newly opened terminal.
           $env:Path = "$userPath;$env:Path"
           & csc --version
           if ($LASTEXITCODE -ne 0) { throw 'csc --version failed.' }

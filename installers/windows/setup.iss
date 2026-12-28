@@ -26,7 +26,7 @@ CloseApplications=no
 [Files]
 Source: "csc-windows-x86_64.exe"; DestDir: "{app}\payload"; Flags: ignoreversion
 Source: "csc-windows-arm64.exe"; DestDir: "{app}\payload"; Flags: ignoreversion
-Source: "install-clang.ps1"; DestDir: "{app}"; Flags: ignoreversion
+Source: "install-zig.ps1"; DestDir: "{app}"; Flags: ignoreversion
 
 [Code]
 procedure AddToUserPath(const Directory: string);
@@ -65,11 +65,11 @@ begin
 
     PowerShell := ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe');
     Parameters := '-NoProfile -ExecutionPolicy Bypass -File "' +
-      ExpandConstant('{app}\install-clang.ps1') + '"';
+      ExpandConstant('{app}\install-zig.ps1') + '"';
     if not Exec(PowerShell, Parameters, '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
-      RaiseException('Could not start the Clang installer.');
+      RaiseException('Could not start the Zig installer.');
     if ResultCode <> 0 then
-      RaiseException('Clang installation failed. See the installer log for details.');
+      RaiseException('Zig installation failed. See the installer log for details.');
 
     AddToUserPath(ExpandConstant('{app}'));
   end;
@@ -77,3 +77,4 @@ end;
 
 [Messages]
 SetupWindowTitle=Setup - CSC {#AppVersion}
+FinishedLabel=Setup has finished installing [name] on your computer. Please close and reopen any open terminals for the updated PATH to take effect.

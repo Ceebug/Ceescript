@@ -49,6 +49,12 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+      - name: Install Zig
+        uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.1
+      - name: Verify Zig
+        run: zig version
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
       - name: Cache Rust dependencies
@@ -101,10 +107,18 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+      - name: Install Zig
+        uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.1
+      - name: Verify Zig
+        run: zig version
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
       - name: Configure Windows C toolchain
         shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           if ($env:RUNNER_ARCH -eq 'ARM64') {
             # ring's aarch64-pc-windows-msvc build needs the Visual Studio
@@ -133,7 +147,50 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw 'Visual Studio Clang cannot find the Windows ARM64 C headers.' }
           }
           else {
-            $release = Invoke-RestMethod -Uri 'https://api.github.com/repos/mstorsjo/llvm-mingw/releases/latest'
+            $headers = @{
+              Accept = 'application/vnd.github+json'
+              Authorization = "Bearer $env:GITHUB_TOKEN"
+              'X-GitHub-Api-Version' = '2022-11-28'
+            }
+            $releaseUri = 'https://api.github.com/repos/mstorsjo/llvm-mingw/releases/latest'
+            $release = $null
+            for ($attempt = 1; $attempt -le 5; $attempt++) {
+              try {
+                $release = Invoke-RestMethod -Uri $releaseUri -Headers $headers
+                break
+              }
+              catch {
+                $response = $_.Exception.Response
+                $statusCode = if ($response) { [int]$response.StatusCode } else { 0 }
+                $rateLimited = $statusCode -eq 429 -or (
+                  $statusCode -eq 403 -and $response.Headers['X-RateLimit-Remaining'] -eq '0'
+                )
+                $transient = $statusCode -eq 0 -or $statusCode -ge 500
+                if ((-not $rateLimited -and -not $transient) -or $attempt -eq 5) {
+                  throw
+                }
+                $delay = [math]::Pow(2, $attempt)
+                if ($rateLimited) {
+                  $retryAfter = $response.Headers['Retry-After']
+                  $rateLimitReset = $response.Headers['X-RateLimit-Reset']
+                  if ($retryAfter) {
+                    $retryAfterSeconds = 0.0
+                    if ([double]::TryParse([string]$retryAfter, [ref]$retryAfterSeconds)) {
+                      $delay = $retryAfterSeconds
+                    }
+                  }
+                  if ($delay -eq [math]::Pow(2, $attempt) -and $rateLimitReset) {
+                    $resetEpoch = 0.0
+                    if ([double]::TryParse([string]$rateLimitReset, [ref]$resetEpoch)) {
+                      $delay = [math]::Max(1, $resetEpoch - [DateTimeOffset]::UtcNow.ToUnixTimeSeconds())
+                    }
+                  }
+                }
+                Write-Warning "GitHub release lookup failed (HTTP $statusCode). Retrying in $([math]::Ceiling($delay)) seconds (attempt $attempt of 5)."
+                Start-Sleep -Seconds ([int][math]::Ceiling($delay))
+              }
+            }
+            if (-not $release) { throw 'Unable to retrieve the latest LLVM-MinGW release after 5 attempts.' }
             $assetName = "llvm-mingw-$($release.tag_name)-ucrt-x86_64.zip"
             $asset = $release.assets | Where-Object { $_.name -eq $assetName } | Select-Object -First 1
             if (-not $asset) { throw "LLVM-MinGW release asset '$assetName' was not found." }
@@ -197,6 +254,12 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+      - name: Install Zig
+        uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.1
+      - name: Verify Zig
+        run: zig version
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
       - name: Cache Rust dependencies
@@ -260,14 +323,18 @@ jobs:
           set -euo pipefail
           docker run --rm -v "$PWD:/work" -w /work ubuntu:24.04 bash -euc '
             apt-get update
-            apt-get install -y ca-certificates tar gzip
+            apt-get install -y ca-certificates tar gzip curl
             chmod +x CSC-Installer-Linux.sh
             ./CSC-Installer-Linux.sh
             export PATH="$HOME/.local/bin:$PATH"
             csc --version
-            clang --version
+            zig version
             csc tests/testfile.ces -o /tmp/csc-installer-compile-test
             test -s /tmp/csc-installer-compile-test
+            csc tests/testfile.ces --target aarch64-unknown-linux-musl -o /tmp/csc-installer-cross-compile-test
+            test -s /tmp/csc-installer-cross-compile-test
+            csc tests/testfile.ces --target x86_64-w64-windows-gnu -o /tmp/csc-installer-cross-os-test.exe
+            test -s /tmp/csc-installer-cross-os-test.exe
           '
       - name: Upload Linux installer
         uses: actions/upload-artifact@v7
@@ -321,27 +388,88 @@ jobs:
           if (-not (Test-Path installers/windows/CSC-Installer-Windows.exe)) {
             throw 'The Windows installer artifact was not created.'
           }
-      - name: Install and verify Windows installer, CSC, Clang, and llvm-rc
+      - name: Install and verify Windows installer, CSC, and Zig
         shell: pwsh
         run: |
           $installer = Join-Path $PWD 'installers/windows/CSC-Installer-Windows.exe'
           $process = Start-Process -FilePath $installer -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-' -Wait -PassThru
           if ($process.ExitCode -ne 0) { throw "The installer exited with code $($process.ExitCode)." }
           $installDirectory = Join-Path $env:LOCALAPPDATA 'Programs\CSC'
+          $zigDirectory = Join-Path $env:LOCALAPPDATA 'Programs\Zig'
+          $zigExecutable = Join-Path $zigDirectory 'zig.exe'
+          $zigLibrary = Join-Path $zigDirectory 'lib'
+          if (-not (Test-Path -LiteralPath $zigExecutable -PathType Leaf)) {
+            $zigInstallLog = Join-Path $env:TEMP 'CSC-Zig-install.log'
+            if (Test-Path -LiteralPath $zigInstallLog) {
+              Write-Host "Zig installer transcript:"
+              Get-Content -LiteralPath $zigInstallLog
+            }
+            throw "The installer did not place zig.exe at '$zigExecutable'."
+          }
+          if (-not (Test-Path -LiteralPath $zigLibrary -PathType Container)) {
+            throw "The installer did not place Zig's standard library at '$zigLibrary'."
+          }
           $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
-          $env:Path = "$installDirectory;$userPath;$env:Path"
+          $pathEntries = @($userPath -split ';' | Where-Object { $_ })
+          if (-not ($pathEntries | Where-Object { $_.TrimEnd('\') -ieq $zigDirectory.TrimEnd('\') })) {
+            throw "Zig's installation directory '$zigDirectory' is missing from the persistent user PATH."
+          }
+          # Start a separate PowerShell process to model a newly opened terminal.
+          # It reads the persisted user and machine PATH values, rather than relying
+          # on the runner shell's environment inherited before installation.
+          $freshTerminalCheck = @'
+          $ErrorActionPreference = 'Stop'
+          $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+          $machinePath = [Environment]::GetEnvironmentVariable('Path', 'Machine')
+          $env:Path = "$userPath;$machinePath"
+          $zigCommand = Get-Command zig -CommandType Application -ErrorAction Stop
+          $zigVersion = (& $zigCommand.Source version).Trim()
+          if ($LASTEXITCODE -ne 0 -or $zigVersion -ne '0.17.1') {
+            throw "A newly opened terminal resolved Zig but reported version '$zigVersion'."
+          }
+          $cscCommand = Get-Command csc -CommandType Application -ErrorAction Stop
+          & $cscCommand.Source --version
+          if ($LASTEXITCODE -ne 0) { throw 'A newly opened terminal could not run csc --version.' }
+          '@
+          $encodedCheck = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($freshTerminalCheck))
+          $powerShell = (Get-Command pwsh -CommandType Application -ErrorAction Stop).Source
+          $freshTerminal = Start-Process -FilePath $powerShell -ArgumentList @(
+            '-NoProfile', '-NonInteractive', '-EncodedCommand', $encodedCheck
+          ) -Wait -PassThru -NoNewWindow
+          if ($freshTerminal.ExitCode -ne 0) {
+            throw "The newly opened PowerShell process failed with exit code $($freshTerminal.ExitCode)."
+          }
+          # Keep the installer test process able to run the full compilation checks too.
+          $env:Path = "$userPath;$env:Path"
           & csc --version
           if ($LASTEXITCODE -ne 0) { throw 'csc --version failed.' }
-          & clang --version
-          if ($LASTEXITCODE -ne 0) { throw 'clang --version failed.' }
-          if (-not (Get-Command llvm-rc -ErrorAction SilentlyContinue)) {
-            throw 'llvm-rc was not found on PATH.'
-          }
+          $zigCommand = Get-Command zig -CommandType Application -ErrorAction SilentlyContinue
+          if (-not $zigCommand) { throw "Zig's installation directory is missing from PATH: $env:Path" }
+          & $zigCommand.Source version
+          if ($LASTEXITCODE -ne 0) { throw 'zig version failed.' }
           $compileOutput = Join-Path $env:TEMP 'csc-installer-compile-test.exe'
           & csc tests/testfile.ces -o $compileOutput
           if ($LASTEXITCODE -ne 0) { throw 'CSC failed to compile tests/testfile.ces.' }
           if (-not (Test-Path $compileOutput) -or (Get-Item $compileOutput).Length -eq 0) {
             throw 'CSC did not create the compiled test executable.'
+          }
+          $crossCompileOutput = Join-Path $env:TEMP 'csc-installer-cross-compile-test-arm64.exe'
+          & csc tests/testfile.ces --target aarch64-w64-windows-gnu -o $crossCompileOutput
+          if ($LASTEXITCODE -ne 0) { throw 'CSC failed to cross-compile tests/testfile.ces for Windows ARM64.' }
+          if (-not (Test-Path $crossCompileOutput) -or (Get-Item $crossCompileOutput).Length -eq 0) {
+            throw 'CSC did not create the Windows ARM64 cross-compiled executable.'
+          }
+          $linuxX64Output = Join-Path $env:TEMP 'csc-installer-cross-compile-linux-x64'
+          & csc tests/testfile.ces --target x86_64-unknown-linux-musl -o $linuxX64Output
+          if ($LASTEXITCODE -ne 0) { throw 'CSC failed to cross-compile tests/testfile.ces for Linux x86-64.' }
+          if (-not (Test-Path $linuxX64Output) -or (Get-Item $linuxX64Output).Length -eq 0) {
+            throw 'CSC did not create the Linux x86-64 cross-compiled executable.'
+          }
+          $linuxArm64Output = Join-Path $env:TEMP 'csc-installer-cross-compile-linux-arm64'
+          & csc tests/testfile.ces --target aarch64-unknown-linux-musl -o $linuxArm64Output
+          if ($LASTEXITCODE -ne 0) { throw 'CSC failed to cross-compile tests/testfile.ces for Linux ARM64.' }
+          if (-not (Test-Path $linuxArm64Output) -or (Get-Item $linuxArm64Output).Length -eq 0) {
+            throw 'CSC did not create the Linux ARM64 cross-compiled executable.'
           }
       - name: Upload Windows installer
         uses: actions/upload-artifact@v7
@@ -386,15 +514,17 @@ jobs:
           chmod +x installers/macos/postinstall
           pkgbuild --root pkgroot --scripts installers/macos --identifier dev.ceebug.csc --version "$version" --install-location / CSC-Installer-macOS.pkg
           test -s CSC-Installer-macOS.pkg
-      - name: Install and verify macOS installer, CSC, and Clang
+      - name: Install and verify macOS installer, CSC, and Zig
         shell: bash
         run: |
           set -euo pipefail
           sudo installer -pkg CSC-Installer-macOS.pkg -target /
           /usr/local/bin/csc --version
-          /usr/bin/clang --version
+          /usr/local/bin/zig version
           /usr/local/bin/csc tests/testfile.ces -o /tmp/csc-installer-compile-test
           test -s /tmp/csc-installer-compile-test
+          /usr/local/bin/csc tests/testfile.ces --target x86_64-apple-darwin -o /tmp/csc-installer-cross-compile-test-x86_64
+          test -s /tmp/csc-installer-cross-compile-test-x86_64
       - name: Upload macOS installer
         uses: actions/upload-artifact@v7
         with:

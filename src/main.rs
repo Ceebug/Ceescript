@@ -84,6 +84,7 @@ fn run() -> Result<(), String> {
     let mut opt_level = "2".to_owned();
     let mut metadata = AppMetadata::default();
     let mut reload_remote_modules = false;
+    let mut target = CompilationTarget::default();
 
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -102,12 +103,10 @@ fn run() -> Result<(), String> {
                 }
             }
             "--target" | "--t" => {
-                let target = args
-                    .next()
-                    .ok_or("Expected a target triple after --target")?;
-                return Err(format!(
-                    "Cross-target compilation for '{target}' is not implemented yet; this build targets the host platform."
-                ));
+                target.triple = Some(args.next().ok_or("Expected a target triple after --target")?);
+            }
+            "--sysroot" => {
+                target.sysroot = Some(PathBuf::from(args.next().ok_or("Expected a path after --sysroot")?));
             }
             "--app-name" | "--an" => {
                 metadata.name = Some(args.next().ok_or("Expected a value after --app-name")?)
@@ -151,17 +150,11 @@ fn run() -> Result<(), String> {
         }
     }
 
-    #[cfg(all(target_os = "windows", target_arch = "aarch64"))]
-    {
-        let _ = (input, output, opt_level, metadata);
-        return Err(
-            "Compiling Ceescript applications for Windows ARM64 is not supported yet.".into(),
-        );
+    target.validate()?;
+    if target.triple.is_some() && metadata.has_values() {
+        return Err("Application metadata is not supported with an explicit --target yet; compile without --app-* or --icon options.".into());
     }
-
-    #[cfg(not(all(target_os = "windows", target_arch = "aarch64")))]
-    {
-        let source_path = input.ok_or_else(usage)?;
+    let source_path = input.ok_or_else(usage)?;
     let spinner = CompilationSpinner::start();
 
     let source = fs::read_to_string(&source_path)
@@ -176,7 +169,7 @@ fn run() -> Result<(), String> {
 
     let requested_output = output.unwrap_or_else(|| {
         let mut path = source_path.with_extension("");
-        path.set_extension(if cfg!(windows) { "exe" } else { "out" });
+        path.set_extension(if target.is_windows() { "exe" } else { "out" });
         path
     });
 
@@ -204,8 +197,8 @@ fn run() -> Result<(), String> {
     #[cfg(not(target_os = "macos"))]
     let (output_path, executable_path) = (requested_output.clone(), requested_output);
 
-    let object_path = executable_path.with_extension(if cfg!(windows) { "obj" } else { "o" });
-    let (runtime_source_path, runtime_object_path) = compile_runtime_support(&object_path, &program, &opt_level)?;
+    let object_path = executable_path.with_extension(if target.is_windows() { "obj" } else { "o" });
+    let (runtime_source_path, runtime_object_path) = compile_runtime_support(&object_path, &program, &opt_level, &target)?;
 
     #[cfg(target_os = "windows")]
     let resource_path = if metadata.has_values() {
@@ -221,6 +214,7 @@ fn run() -> Result<(), String> {
         &executable_path,
         resource_path.as_deref(),
         None,
+        &target,
     )?;
     let _ = fs::remove_file(&object_path);
     let _ = fs::remove_file(&runtime_source_path);
@@ -240,6 +234,81 @@ fn run() -> Result<(), String> {
         output_path.display()
     );
     Ok(())
+}
+
+#[derive(Clone)]
+struct CompilationTarget {
+    triple: Option<String>,
+    sysroot: Option<PathBuf>,
+}
+
+impl Default for CompilationTarget {
+    fn default() -> Self { Self { triple: None, sysroot: None } }
+}
+
+impl CompilationTarget {
+    fn os(&self) -> &'static str {
+        let Some(triple) = self.triple.as_deref() else { return env::consts::OS; };
+        if triple.contains("windows") || triple.contains("mingw") { "windows" }
+        else if triple.contains("android") { "unsupported" }
+        else if triple.contains("darwin") || triple.contains("macos") { "macos" }
+        else if triple.contains("linux") { "linux" }
+        else { "unsupported" }
+    }
+
+    fn is_windows(&self) -> bool { self.os() == "windows" }
+    fn is_linux(&self) -> bool { self.os() == "linux" }
+    fn is_macos(&self) -> bool { self.os() == "macos" }
+
+    fn validate(&self) -> Result<(), String> {
+        let Some(triple) = self.triple.as_deref() else { return Ok(()); };
+        if triple.is_empty() || !triple.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.')) {
+            return Err(format!("Invalid target triple '{triple}'."));
+        }
+        if self.os() == "unsupported" {
+            return Err(format!("Target triple '{triple}' does not identify a supported target OS (Linux, Windows, or macOS)."));
+        }
+        if self.is_linux() && !triple.split('-').any(|part| part == "musl") {
+            return Err("Linux targets must use the musl ABI; use a target such as 'x86_64-linux-musl'.".into());
+        }
+        Ok(())
+    }
+
+    fn zig_target_triple(&self) -> Option<String> {
+        let triple = self.triple.as_deref()?;
+        let architecture = triple.split('-').next()?;
+        let operating_system = match self.os() {
+            "linux" => "linux",
+            "windows" => "windows",
+            "macos" => "macos",
+            _ => return None,
+        };
+        let abi = match operating_system {
+            "linux" => "musl",
+            "windows" => "gnu",
+            "macos" => return Some(format!("{architecture}-macos")),
+            _ => unreachable!(),
+        };
+        Some(format!("{architecture}-{operating_system}-{abi}"))
+    }
+
+    fn apply_to(&self, command: &mut Command) {
+        command.arg("cc");
+        let target_triple = self.zig_target_triple().or_else(|| match env::consts::OS {
+            "linux" => Some(format!("{}-linux-musl", env::consts::ARCH)),
+            "windows" => Some(format!("{}-windows-gnu", env::consts::ARCH)),
+            _ => None,
+        });
+        if let Some(triple) = target_triple {
+            command.arg("-target").arg(triple);
+        }
+        if let Some(sysroot) = &self.sysroot {
+            command.arg(format!("--sysroot={}", sysroot.display()));
+        }
+    }
+
+    fn compiler_command(&self) -> Command {
+        Command::new("zig")
     }
 }
 
@@ -466,7 +535,7 @@ impl CompilationSpinner {
                 let _ = stderr.flush();
             }))
         } else {
-            eprintln!("Compiling...");
+            eprintln!("[Insert spinner here (This environment doesn't support it properly)] Compiling...");
             None
         };
 
@@ -600,21 +669,12 @@ fn compile_windows_resources(output: &Path, metadata: &AppMetadata) -> Result<Pa
     }
     fs::write(&rc_path, rc).map_err(|e| format!("Could not write Windows resource script: {e}"))?;
 
-    let (tool, args, output_file) = if command_exists("llvm-rc") {
-        (
-            "llvm-rc",
-            vec![
-                "/fo".into(),
-                resource_path.as_os_str().to_owned(),
-                rc_path.as_os_str().to_owned(),
-            ],
-            resource_path.clone(),
-        )
-    } else {
-        return Err("Windows metadata needs LLVM MinGW's llvm-rc on PATH. Install the LLVM MinGW/UCRT package and add its bin directory to PATH.".into());
-    };
+    let tool = "zig";
     let result = Command::new(tool)
-        .args(&args)
+        .arg("rc")
+        .arg("/fo")
+        .arg(&resource_path)
+        .arg(&rc_path)
         .output()
         .map_err(|e| format!("Could not start Windows resource compiler '{tool}': {e}"))?;
     if !result.status.success() {
@@ -624,15 +684,7 @@ fn compile_windows_resources(output: &Path, metadata: &AppMetadata) -> Result<Pa
         ));
     }
     let _ = fs::remove_file(&rc_path);
-    Ok(output_file)
-}
-
-#[cfg(target_os = "windows")]
-fn command_exists(command: &str) -> bool {
-    Command::new("where.exe")
-        .arg(command)
-        .output()
-        .is_ok_and(|result| result.status.success())
+    Ok(resource_path)
 }
 
 #[cfg(target_os = "windows")]
@@ -5534,7 +5586,7 @@ fn runtime_program_with_entry(program: &parser::Program) -> Result<parser::Progr
     Ok(runtime_program)
 }
 
-fn compile_runtime_support(object: &Path, program: &parser::Program, opt_level: &str) -> Result<(PathBuf, PathBuf), String> {
+fn compile_runtime_support(object: &Path, program: &parser::Program, opt_level: &str, target: &CompilationTarget) -> Result<(PathBuf, PathBuf), String> {
     let source_path = object.with_extension("csc-runtime.c");
     let runtime_object = object.with_extension("csc-runtime.o");
     let mut runtime_source = include_str!("runtime.c").to_owned();
@@ -5560,8 +5612,10 @@ fn compile_runtime_support(object: &Path, program: &parser::Program, opt_level: 
     ));
     fs::write(&source_path, &runtime_source)
         .map_err(|e| format!("Could not write native runtime support source: {e}"))?;
-    let compiler = "clang";
-    let result = Command::new(compiler)
+    let compiler = "zig cc";
+    let mut command = target.compiler_command();
+    target.apply_to(&mut command);
+    let result = command
         .arg(format!("-O{opt_level}"))
         .arg("-c")
         .arg(&source_path)
@@ -5593,9 +5647,14 @@ fn link_object(
     output: &Path,
     resource: Option<&Path>,
     runtime: Option<&Path>,
+    target: &CompilationTarget,
 ) -> Result<(), String> {
-    let linker = "clang";
-    let mut command = Command::new(linker);
+    let linker = "zig cc";
+    let mut command = target.compiler_command();
+    target.apply_to(&mut command);
+    if target.is_linux() {
+        command.arg("-static");
+    }
     command.arg(object);
     if let Some(resource) = resource {
         command.arg(resource);
@@ -5603,15 +5662,21 @@ fn link_object(
     if let Some(runtime) = runtime {
         command.arg(runtime);
     }
-    #[cfg(target_os = "windows")]
-    command.args(["-lws2_32", "-lbcrypt", "-lbthprops", "-luser32", "-lshell32"]);
-    #[cfg(not(target_os = "windows"))]
-    command.arg("-lm");
+    if target.is_windows() {
+        // Zig emits a PDB by default on Windows. CSC does not currently expose
+        // debug-symbol output, so strip it to keep the output directory clean.
+        command.arg("-s");
+    }
+    match target.os() {
+        "windows" => command.args(["-lws2_32", "-lbcrypt", "-lbthprops", "-luser32", "-lshell32"]),
+        "linux" | "macos" => command.arg("-lm"),
+        _ => unreachable!("target OS was validated before compilation"),
+    };
     let result = command
         .arg("-o")
         .arg(output)
         .output()
-        .map_err(|e| format!("Could not start linker '{linker}': {e}. Install LLVM/Clang and ensure clang is on PATH."))?;
+        .map_err(|e| format!("Could not start linker '{linker}': {e}. Install Zig and ensure zig is on PATH."))?;
     if !result.status.success() {
         return Err(format!(
             "Native linker failed:\n{}",
@@ -5661,6 +5726,8 @@ fn usage() -> String {
         "  -o, --output <path>          Set executable output path\n",
         "  -ol, --opt-level <0|1|2|3>  Set optimization level (default: 2)\n",
         "  --reload                    Re-download remote imports instead of using the cache\n",
+        "  --target, --t <triple>      Compile for a target triple using Clang\n",
+        "  --sysroot <path>            Use the target system root for cross-compilation\n",
         "  --an, --app-name <name>     Set application name\n",
         "  --av, --app-version <version> Set application version metadata\n",
         "  --ad, --app-description <text> Set application description metadata\n",
@@ -5669,4 +5736,56 @@ fn usage() -> String {
         "  --v, --version                Show the compiler version\n",
         "  -h, --help                   Show this help\n"
     ))
+}
+
+#[cfg(test)]
+mod compilation_target_tests {
+    use super::CompilationTarget;
+    use std::path::PathBuf;
+
+    #[test]
+    fn recognizes_supported_target_operating_systems() {
+        let windows = CompilationTarget { triple: Some("x86_64-pc-windows-gnu".into()), sysroot: None };
+        let linux = CompilationTarget { triple: Some("aarch64-unknown-linux-musl".into()), sysroot: None };
+        let macos = CompilationTarget { triple: Some("aarch64-apple-darwin".into()), sysroot: None };
+        assert!(windows.validate().is_ok() && windows.is_windows());
+        assert!(linux.validate().is_ok() && linux.is_linux());
+        assert!(macos.validate().is_ok() && macos.is_macos());
+    }
+
+    #[test]
+    fn converts_clang_target_triples_to_zig_target_syntax() {
+        let linux = CompilationTarget { triple: Some("aarch64-unknown-linux-musl".into()), sysroot: None };
+        let windows = CompilationTarget { triple: Some("x86_64-w64-windows-gnu".into()), sysroot: None };
+        let windows_arm64 = CompilationTarget { triple: Some("aarch64-w64-windows-gnu".into()), sysroot: None };
+        let macos = CompilationTarget { triple: Some("aarch64-apple-darwin".into()), sysroot: None };
+        assert_eq!(linux.zig_target_triple().as_deref(), Some("aarch64-linux-musl"));
+        assert_eq!(windows.zig_target_triple().as_deref(), Some("x86_64-windows-gnu"));
+        assert_eq!(windows_arm64.zig_target_triple().as_deref(), Some("aarch64-windows-gnu"));
+        assert_eq!(macos.zig_target_triple().as_deref(), Some("aarch64-macos"));
+    }
+
+    #[test]
+    fn rejects_glibc_linux_targets() {
+        let target = CompilationTarget { triple: Some("x86_64-unknown-linux-gnu".into()), sysroot: None };
+        assert!(target.validate().unwrap_err().contains("must use the musl ABI"));
+    }
+
+    #[test]
+    fn rejects_target_triples_for_unsupported_operating_systems() {
+        let target = CompilationTarget { triple: Some("x86_64-unknown-freebsd".into()), sysroot: None };
+        assert!(target.validate().unwrap_err().contains("supported target OS"));
+    }
+
+    #[test]
+    fn rejects_malformed_target_triples() {
+        let target = CompilationTarget { triple: Some("x86_64;--help".into()), sysroot: None };
+        assert!(target.validate().unwrap_err().contains("Invalid target triple"));
+    }
+
+    #[test]
+    fn accepts_a_sysroot_without_a_target_override() {
+        let target = CompilationTarget { triple: None, sysroot: Some(PathBuf::from("/toolchain/sysroot")) };
+        assert!(target.validate().is_ok());
+    }
 }

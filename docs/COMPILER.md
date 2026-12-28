@@ -1,6 +1,6 @@
 # CSC compiler reference
 
-CSC is the native compiler for Ceescript. The compiler is written in Rust and uses [Cranelift](https://cranelift.dev/) to generate native machine code. It compiles its C runtime with LLVM Clang and uses the Clang driver to link the final executable.
+CSC is the native compiler for Ceescript. The compiler is written in Rust and lowers programs to native C runtime code. It compiles and links that generated C source with Zig's bundled Clang/LLVM and LLD toolchain.
 
 For installation, see the [installation guide](INSTALLATION.md). For language syntax and program behaviour, see the [language guide](LANGUAGE.md).
 
@@ -26,7 +26,8 @@ The supported optimization levels are `0`, `1`, `2`, and `3`; the default is `2`
 | --- | --- |
 | `-o`, `--output <path>` | Set the output executable path. |
 | `--ol`, `--opt-level <0\|1\|2\|3>` | Set the optimization level (default: `2`). |
-| `--t`, `--target <triple>` | TBI. Will allow you to cross compile. |
+| `--t`, `--target <triple>` | Compile for a Linux, Windows, or macOS target triple. Uses Zig's target support. |
+| `--sysroot <path>` | Pass a target sysroot to Zig for compilation and linking. |
 | `--an`, `--app-name <name>` | Set application name metadata. |
 | `--av`, `--app-version <version>` | Set application version metadata. |
 | `--ad`, `--app-description <text>` | Set application description metadata. |
@@ -53,7 +54,7 @@ csc hello.ces -o hello \
 
 ### Windows
 
-Application metadata and version information are embedded in the executable as native resources. Icons must use the `.ico` format. CSC uses LLVM's `llvm-rc` to compile the resource script.
+Application metadata and version information are embedded in the executable as native resources. Icons must use the `.ico` format. CSC uses Zig's `zig rc` resource compiler to compile the resource script.
 
 ```powershell
 csc hello.ces -o hello.exe --app-name "My App" --icon app.ico
@@ -72,7 +73,7 @@ csc hello.ces -o MyApp.app --app-name "My App" --icon app.icns
 ### Requirements
 
 - Rust stable toolchain
-- LLVM Clang available as `clang` on `PATH`
+- Zig available as `zig` on `PATH`
 
 Build the compiler:
 
@@ -91,12 +92,18 @@ The compiler executable is:
 - Linux and macOS: `target/release/csc`
 - Windows: `target\\release\\csc.exe`
 
-Cargo builds CSC for the host operating system by default.
+Cargo builds CSC for the host operating system by default. CSC uses Zig's C compiler (`zig cc`) for native and cross-target builds. Zig bundles Clang/LLVM, LLD, and target C libraries.
 
 ## Platform and target support
 
-CSC currently builds programs for the operating system and architecture of the machine running the compiler. Cross-compilation of Ceescript programs is not implemented. The `--target` option is reserved and does not enable cross-compilation.
+CSC uses Zig's C toolchain for every target. Linux builds use musl by default, producing standalone Linux executables. For example:
 
-The compiler itself can run on Windows ARM64, but compiling Ceescript applications for Windows ARM64 is not currently supported.
+```sh
+csc hello.ces --target aarch64-unknown-linux-musl -o hello
+```
+
+The target triple must identify Linux, Windows, or macOS. Linux targets must use the musl ABI (for example, `x86_64-linux-musl` or `aarch64-linux-musl`). Windows targets use the GNU ABI (for example, `x86_64-windows-gnu`). CSC translates conventional Clang triples to Zig's target syntax. Zig supplies target headers, libraries, and LLD, so a separate cross sysroot is not normally needed. An explicitly supplied `--sysroot` is forwarded to Zig. macOS targets use Zig's bundled system headers and libraries; applications that use Apple frameworks such as Cocoa, CoreFoundation, or Metal need an external macOS SDK supplied with `--sysroot`. Application metadata options are currently limited to native host builds.
+
+The CI compiler matrix exercises native application compilation for all six supported host combinations: Linux, Windows, and macOS on x86-64 and ARM64. Both Linux and Windows installer tests exercise cross-OS compilation in both directions: Linux-to-Windows and Windows-to-Linux. They also exercise cross-architecture Linux and Windows targets. The Linux, Windows, and macOS installers install CSC and a checksum-verified Zig toolchain. No separate Clang, LLD, or LLVM-MinGW installation is required; Zig bundles the compiler, linker, and target runtime libraries.
 
 For details about how the installers package compiler binaries and toolchains, see the [installer implementation notes](../installers/README.md).

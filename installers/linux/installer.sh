@@ -94,6 +94,31 @@ install_curl() {
     fi
 }
 
+install_xz() {
+    if command -v xz >/dev/null 2>&1; then return 0; fi
+    printf 'xz is missing. Installing it with the system package manager...\n'
+    if command -v apt-get >/dev/null 2>&1; then
+        if [ "$(id -u)" -eq 0 ]; then apt-get update && apt-get install -y xz-utils
+        else command -v sudo >/dev/null 2>&1 || fail "sudo is required to install xz."; sudo apt-get update && sudo apt-get install -y xz-utils
+        fi
+    elif command -v dnf >/dev/null 2>&1; then
+        if [ "$(id -u)" -eq 0 ]; then dnf install -y xz
+        else command -v sudo >/dev/null 2>&1 || fail "sudo is required to install xz."; sudo dnf install -y xz
+        fi
+    elif command -v pacman >/dev/null 2>&1; then
+        if [ "$(id -u)" -eq 0 ]; then pacman -Sy --needed --noconfirm xz
+        else command -v sudo >/dev/null 2>&1 || fail "sudo is required to install xz."; sudo pacman -Sy --needed --noconfirm xz
+        fi
+    elif command -v zypper >/dev/null 2>&1; then
+        if [ "$(id -u)" -eq 0 ]; then zypper --non-interactive install xz
+        else command -v sudo >/dev/null 2>&1 || fail "sudo is required to install xz."; sudo zypper --non-interactive install xz
+        fi
+    else
+        fail "No supported package manager was found. Install xz to extract the Zig toolchain."
+    fi
+    command -v xz >/dev/null 2>&1 || fail "xz installation did not produce an xz command."
+}
+
 install_zig() {
     zig_version="0.17.1"
     case "$(uname -m)" in
@@ -134,6 +159,7 @@ install_zig() {
 install_curl
 install_clang
 install_lld
+install_xz
 clang --version >/dev/null 2>&1 || fail "Clang installation did not produce a working clang command."
 command -v ld.lld >/dev/null 2>&1 || fail "LLD installation did not produce a working ld.lld command."
 install_zig

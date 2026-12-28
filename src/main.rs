@@ -5652,6 +5652,9 @@ fn link_object(
     let linker = "zig cc";
     let mut command = target.compiler_command();
     target.apply_to(&mut command);
+    if target.is_linux() {
+        command.arg("-static");
+    }
     command.arg(object);
     if let Some(resource) = resource {
         command.arg(resource);

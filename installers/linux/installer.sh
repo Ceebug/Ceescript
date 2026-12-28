@@ -70,10 +70,47 @@ install_lld() {
     fi
 }
 
+install_zig() {
+    zig_version="0.17.1"
+    case "$(uname -m)" in
+        x86_64|amd64)
+            zig_arch="x86_64"
+            zig_sha256="3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a"
+            ;;
+        aarch64|arm64)
+            zig_arch="aarch64"
+            zig_sha256="a1546d5646eb184437918d6635ca6b762a0e889eac09cef720ee7a1ed3fe7795"
+            ;;
+        *) fail "Zig cross-compilation toolchain is not available for Linux architecture $(uname -m)." ;;
+    esac
+
+    zig_directory="$HOME/.local/opt/zig-$zig_version"
+    if [ ! -x "$zig_directory/zig" ]; then
+        zig_archive="$(mktemp)"
+        zig_extract="$(mktemp -d)"
+        trap 'rm -rf "$temporary_directory" "$zig_extract"; rm -f "$zig_archive"' EXIT HUP INT TERM
+        zig_name="zig-$zig_arch-linux-$zig_version"
+        printf 'Installing Zig %s cross-compilation toolchain...\n' "$zig_version"
+        curl --fail --location --retry 3 --proto '=https' --tlsv1.2 \
+            "https://ziglang.org/download/$zig_version/$zig_name.tar.xz" -o "$zig_archive" ||
+            fail "Could not download the Zig toolchain."
+        printf '%s  %s\n' "$zig_sha256" "$zig_archive" | sha256sum --check --status ||
+            fail "Zig archive SHA-256 verification failed."
+        tar -xJf "$zig_archive" --strip-components=1 -C "$zig_extract" ||
+            fail "Could not extract the Zig toolchain."
+        mkdir -p "$(dirname "$zig_directory")"
+        mv "$zig_extract" "$zig_directory"
+        ln -sf "$zig_directory/zig" "$HOME/.local/bin/zig"
+    fi
+    "$zig_directory/zig" version | grep -Fx "$zig_version" >/dev/null ||
+        fail "The installed Zig version is not $zig_version."
+}
+
 install_clang
 install_lld
 clang --version >/dev/null 2>&1 || fail "Clang installation did not produce a working clang command."
 command -v ld.lld >/dev/null 2>&1 || fail "LLD installation did not produce a working ld.lld command."
+install_zig
 
 install_directory="$HOME/.local/bin"
 mkdir -p "$install_directory"

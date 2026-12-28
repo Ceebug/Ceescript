@@ -1,17 +1,21 @@
 $ErrorActionPreference = "Stop"
 
-$clang = Get-Command clang -ErrorAction SilentlyContinue
-$llvmRc = Get-Command llvm-rc -ErrorAction SilentlyContinue
-$clangWorks = $false
-$llvmRcWorks = $false
-if ($clang) {
-    & clang --version *> $null
-    $clangWorks = ($LASTEXITCODE -eq 0)
-}
-if ($llvmRc) {
-    $llvmRcWorks = $true
-}
-if ($clangWorks -and $llvmRcWorks) {
+# CSC needs LLVM-MinGW's target headers, libraries, and LLD even when
+# another Clang distribution (for example Visual Studio's) is already installed.
+$installRoot = Join-Path $env:LOCALAPPDATA "Programs\\LLVM-MinGW"
+$existingToolchain = Get-ChildItem -Path $installRoot -Filter clang.exe -File -Recurse -ErrorAction SilentlyContinue |
+    Where-Object { $_.Directory.Name -eq "bin" } |
+    Select-Object -First 1
+if ($existingToolchain -and
+    (Test-Path (Join-Path $existingToolchain.Directory.FullName "llvm-rc.exe")) -and
+    (Test-Path (Join-Path $existingToolchain.Directory.FullName "ld.lld.exe"))) {
+    $toolchainDirectory = $existingToolchain.Directory.FullName
+    $userPath = [Environment]::GetEnvironmentVariable("Path", "User")
+    $entries = @($userPath -split ";" | Where-Object { $_ })
+    if ($entries -notcontains $toolchainDirectory) {
+        [Environment]::SetEnvironmentVariable("Path", ((@($entries) + $toolchainDirectory) -join ";"), "User")
+    }
+    $env:Path = "$toolchainDirectory;$env:Path"
     exit 0
 }
 
@@ -51,6 +55,9 @@ if (-not $clangPath) {
 $toolchainDirectory = $clangPath.Directory.FullName
 if (-not (Test-Path (Join-Path $toolchainDirectory "llvm-rc.exe"))) {
     throw "llvm-rc.exe was not found beside clang.exe."
+}
+if (-not (Test-Path (Join-Path $toolchainDirectory "ld.lld.exe"))) {
+    throw "ld.lld.exe was not found beside clang.exe."
 }
 
 $userPath = [Environment]::GetEnvironmentVariable("Path", "User")

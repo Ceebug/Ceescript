@@ -260,17 +260,6 @@ impl CompilationTarget {
     fn is_linux(&self) -> bool { self.os() == "linux" }
     fn is_macos(&self) -> bool { self.os() == "macos" }
 
-    fn is_host(&self) -> bool {
-        let Some(triple) = self.triple.as_deref() else { return true; };
-        let arch = triple.split('-').next().unwrap_or_default();
-        let arch_matches = match env::consts::ARCH {
-            "x86_64" => matches!(arch, "x86_64" | "amd64"),
-            "aarch64" => matches!(arch, "aarch64" | "arm64"),
-            other => arch == other,
-        };
-        arch_matches && self.os() == env::consts::OS
-    }
-
     fn validate(&self) -> Result<(), String> {
         let Some(triple) = self.triple.as_deref() else { return Ok(()); };
         if triple.is_empty() || !triple.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.')) {
@@ -5766,6 +5755,12 @@ mod compilation_target_tests {
         assert_eq!(windows.zig_target_triple().as_deref(), Some("x86_64-windows-gnu"));
         assert_eq!(windows_arm64.zig_target_triple().as_deref(), Some("aarch64-windows-gnu"));
         assert_eq!(macos.zig_target_triple().as_deref(), Some("aarch64-macos"));
+    }
+
+    #[test]
+    fn rejects_glibc_linux_targets() {
+        let target = CompilationTarget { triple: Some("x86_64-unknown-linux-gnu".into()), sysroot: None };
+        assert!(target.validate().unwrap_err().contains("must use the musl ABI"));
     }
 
     #[test]

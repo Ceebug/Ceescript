@@ -283,7 +283,7 @@ impl CompilationTarget {
     }
 
     fn uses_zig(&self) -> bool {
-        self.triple.is_some() && !self.is_macos()
+        self.triple.is_some() && !self.is_macos() && !self.is_host()
     }
 
     fn apply_to(&self, command: &mut Command) {

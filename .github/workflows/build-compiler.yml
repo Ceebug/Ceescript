@@ -117,6 +117,8 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
       - name: Configure Windows C toolchain
         shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           if ($env:RUNNER_ARCH -eq 'ARM64') {
             # ring's aarch64-pc-windows-msvc build needs the Visual Studio

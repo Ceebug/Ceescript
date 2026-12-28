@@ -305,8 +305,11 @@ impl CompilationTarget {
 
     fn apply_to(&self, command: &mut Command) {
         command.arg("cc");
-        if let Some(triple) = &self.triple {
-            command.arg("-target").arg(self.zig_target_triple().as_deref().unwrap_or(triple));
+        let target_triple = self.zig_target_triple().or_else(|| {
+            (env::consts::OS == "linux").then(|| format!("{}-linux-musl", env::consts::ARCH))
+        });
+        if let Some(triple) = target_triple {
+            command.arg("-target").arg(triple);
         }
         if let Some(sysroot) = &self.sysroot {
             command.arg(format!("--sysroot={}", sysroot.display()));

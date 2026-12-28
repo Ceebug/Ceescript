@@ -265,12 +265,10 @@ jobs:
             ./CSC-Installer-Linux.sh
             export PATH="$HOME/.local/bin:$PATH"
             csc --version
-            clang --version
-            ld.lld --version
             zig version
             csc tests/testfile.ces -o /tmp/csc-installer-compile-test
             test -s /tmp/csc-installer-compile-test
-            csc tests/testfile.ces --target aarch64-unknown-linux-gnu -o /tmp/csc-installer-cross-compile-test
+            csc tests/testfile.ces --target aarch64-unknown-linux-musl -o /tmp/csc-installer-cross-compile-test
             test -s /tmp/csc-installer-cross-compile-test
             csc tests/testfile.ces --target x86_64-w64-windows-gnu -o /tmp/csc-installer-cross-os-test.exe
             test -s /tmp/csc-installer-cross-os-test.exe
@@ -327,7 +325,7 @@ jobs:
           if (-not (Test-Path installers/windows/CSC-Installer-Windows.exe)) {
             throw 'The Windows installer artifact was not created.'
           }
-      - name: Install and verify Windows installer, CSC, Clang, and llvm-rc
+      - name: Install and verify Windows installer, CSC, and Zig
         shell: pwsh
         run: |
           $installer = Join-Path $PWD 'installers/windows/CSC-Installer-Windows.exe'
@@ -338,16 +336,6 @@ jobs:
           $env:Path = "$installDirectory;$userPath;$env:Path"
           & csc --version
           if ($LASTEXITCODE -ne 0) { throw 'csc --version failed.' }
-          & clang --version
-          if ($LASTEXITCODE -ne 0) { throw 'clang --version failed.' }
-          if (-not (Get-Command llvm-rc -ErrorAction SilentlyContinue)) {
-            throw 'llvm-rc was not found on PATH.'
-          }
-          if (-not (Get-Command ld.lld -ErrorAction SilentlyContinue)) {
-            throw 'ld.lld was not found on PATH.'
-          }
-          & ld.lld --version
-          if ($LASTEXITCODE -ne 0) { throw 'ld.lld --version failed.' }
           & zig version
           if ($LASTEXITCODE -ne 0) { throw 'zig version failed.' }
           $compileOutput = Join-Path $env:TEMP 'csc-installer-compile-test.exe'
@@ -363,13 +351,13 @@ jobs:
             throw 'CSC did not create the Windows ARM64 cross-compiled executable.'
           }
           $linuxX64Output = Join-Path $env:TEMP 'csc-installer-cross-compile-linux-x64'
-          & csc tests/testfile.ces --target x86_64-unknown-linux-gnu -o $linuxX64Output
+          & csc tests/testfile.ces --target x86_64-unknown-linux-musl -o $linuxX64Output
           if ($LASTEXITCODE -ne 0) { throw 'CSC failed to cross-compile tests/testfile.ces for Linux x86-64.' }
           if (-not (Test-Path $linuxX64Output) -or (Get-Item $linuxX64Output).Length -eq 0) {
             throw 'CSC did not create the Linux x86-64 cross-compiled executable.'
           }
           $linuxArm64Output = Join-Path $env:TEMP 'csc-installer-cross-compile-linux-arm64'
-          & csc tests/testfile.ces --target aarch64-unknown-linux-gnu -o $linuxArm64Output
+          & csc tests/testfile.ces --target aarch64-unknown-linux-musl -o $linuxArm64Output
           if ($LASTEXITCODE -ne 0) { throw 'CSC failed to cross-compile tests/testfile.ces for Linux ARM64.' }
           if (-not (Test-Path $linuxArm64Output) -or (Get-Item $linuxArm64Output).Length -eq 0) {
             throw 'CSC did not create the Linux ARM64 cross-compiled executable.'
@@ -417,13 +405,13 @@ jobs:
           chmod +x installers/macos/postinstall
           pkgbuild --root pkgroot --scripts installers/macos --identifier dev.ceebug.csc --version "$version" --install-location / CSC-Installer-macOS.pkg
           test -s CSC-Installer-macOS.pkg
-      - name: Install and verify macOS installer, CSC, and Clang
+      - name: Install and verify macOS installer, CSC, and Zig
         shell: bash
         run: |
           set -euo pipefail
           sudo installer -pkg CSC-Installer-macOS.pkg -target /
           /usr/local/bin/csc --version
-          /usr/bin/clang --version
+          /usr/local/bin/zig version
           /usr/local/bin/csc tests/testfile.ces -o /tmp/csc-installer-compile-test
           test -s /tmp/csc-installer-compile-test
           /usr/local/bin/csc tests/testfile.ces --target x86_64-apple-darwin -o /tmp/csc-installer-cross-compile-test-x86_64

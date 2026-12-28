@@ -2,7 +2,7 @@ $ErrorActionPreference = "Stop"
 
 # CSC needs LLVM-MinGW's target headers, libraries, and LLD even when
 # another Clang distribution (for example Visual Studio's) is already installed.
-$installRoot = Join-Path $env:LOCALAPPDATA "Programs\\LLVM-MinGW"
+$installRoot = Join-Path $env:LOCALAPPDATA "Programs\LLVM-MinGW"
 $existingToolchain = Get-ChildItem -Path $installRoot -Filter clang.exe -File -Recurse -ErrorAction SilentlyContinue |
     Where-Object { $_.Directory.Name -eq "bin" } |
     Select-Object -First 1

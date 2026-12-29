@@ -329,11 +329,11 @@ jobs:
             export PATH="$HOME/.local/bin:$PATH"
             csc --version
             zig version
-            csc tests/testfile.ces -o /tmp/csc-installer-compile-test
+            csc tests/testfile.ces --o /tmp/csc-installer-compile-test
             test -s /tmp/csc-installer-compile-test
-            csc tests/testfile.ces --target aarch64-unknown-linux-musl -o /tmp/csc-installer-cross-compile-test
+            csc tests/testfile.ces --target aarch64-unknown-linux-musl --o /tmp/csc-installer-cross-compile-test
             test -s /tmp/csc-installer-cross-compile-test
-            csc tests/testfile.ces --target x86_64-w64-windows-gnu -o /tmp/csc-installer-cross-os-test.exe
+            csc tests/testfile.ces --target x86_64-w64-windows-gnu --o /tmp/csc-installer-cross-os-test.exe
             test -s /tmp/csc-installer-cross-os-test.exe
           '
       - name: Upload Linux installer

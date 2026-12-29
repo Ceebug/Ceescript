@@ -40,6 +40,8 @@ fn comprehensive_source_file_compiles_for_the_host_target() {
         .arg(&source)
         .arg("--target")
         .arg(host_target_triple())
+        .arg("--ol")
+        .arg("2")
         .arg("--o")
         .arg(&output)
         .output()
@@ -57,4 +59,35 @@ fn comprehensive_source_file_compiles_for_the_host_target() {
         "compiler created an empty output executable"
     );
     fs::remove_file(output).unwrap();
+}
+
+#[test]
+fn help_is_available_with_the_double_dash_h_alias() {
+    let result = Command::new(env!("CARGO_BIN_EXE_csc"))
+        .arg("--h")
+        .output()
+        .expect("failed to start Ceescript compiler");
+    assert!(result.status.success(), "--h should display help successfully");
+    assert!(
+        String::from_utf8_lossy(&result.stdout).contains("--h, --help"),
+        "--h help output should document the new alias"
+    );
+}
+
+#[test]
+fn legacy_single_dash_option_aliases_are_rejected() {
+    for option in ["-o", "-ol", "-h"] {
+        let result = Command::new(env!("CARGO_BIN_EXE_csc"))
+            .arg(option)
+            .output()
+            .expect("failed to start Ceescript compiler");
+        assert!(
+            !result.status.success(),
+            "legacy option {option} should no longer be accepted"
+        );
+        assert!(
+            String::from_utf8_lossy(&result.stderr).contains("Unknown option"),
+            "legacy option {option} should produce an unknown-option error"
+        );
+    }
 }

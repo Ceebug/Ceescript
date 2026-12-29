@@ -65,10 +65,10 @@ fn run() -> Result<(), String> {
         args.next();
         return run_update_helper(args.collect());
     }
-    print_update_banner();
     if args.peek().is_some_and(|arg| arg == "--update" || arg == "--u") {
         return update_csc();
     }
+    print_update_banner();
     if args.peek().is_none() {
         println!("{}", usage());
         return Ok(());
@@ -5704,7 +5704,7 @@ fn release_version_is_newer(candidate: &str, current: &str) -> bool {
 
 fn latest_release_tag() -> Result<String, String> {
     let output = Command::new("curl")
-        .args(["--connect-timeout", "5", "--max-time", "15", "-fsSL", "https://api.github.com/repos/Ceebug/Ceescript/releases/latest"])
+        .args(["--connect-timeout", "2", "--max-time", "4", "-fsSL", "https://api.github.com/repos/Ceebug/Ceescript/releases/latest"])
         .output()
         .map_err(|error| format!("Could not start curl to check GitHub releases: {error}"))?;
     if !output.status.success() {

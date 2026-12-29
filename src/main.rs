@@ -34,7 +34,7 @@ use std::{
     env, fs,
     io::{self, IsTerminal, Write},
     path::{Path, PathBuf},
-    process::Command,
+    process::{Command, Stdio},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -60,8 +60,15 @@ fn main() {
 }
 
 fn run() -> Result<(), String> {
-    print_update_banner();
     let mut args = env::args().skip(1).peekable();
+    if args.peek().is_some_and(|arg| arg == "--__csc-update-helper") {
+        args.next();
+        return run_update_helper(args.collect());
+    }
+    print_update_banner();
+    if args.peek().is_some_and(|arg| arg == "--update" || arg == "--u") {
+        return update_csc();
+    }
     if args.peek().is_none() {
         println!("{}", usage());
         return Ok(());
@@ -73,7 +80,7 @@ fn run() -> Result<(), String> {
 
     if args
         .peek()
-        .is_some_and(|arg| arg == "--help" || arg == "-h")
+        .is_some_and(|arg| arg == "--help" || arg == "--h")
     {
         println!("{}", usage());
         return Ok(());
@@ -89,12 +96,12 @@ fn run() -> Result<(), String> {
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--reload" => reload_remote_modules = true,
-            "-o" | "--output" => {
+            "--o" | "--output" => {
                 output = Some(PathBuf::from(
                     args.next().ok_or("Expected a path after --output")?,
                 ));
             }
-            "-ol" | "--opt-level" => {
+            "--ol" | "--opt-level" => {
                 opt_level = args
                     .next()
                     .ok_or("Expected 0, 1, 2, or 3 after --opt-level")?;
@@ -132,7 +139,7 @@ fn run() -> Result<(), String> {
                 println!("CSC {}", env!("CARGO_PKG_VERSION"));
                 return Ok(());
             }
-            "--help" | "-h" => {
+            "--help" | "--h" => {
                 println!("{}", usage());
                 return Ok(());
             }
@@ -5695,20 +5702,264 @@ fn release_version_is_newer(candidate: &str, current: &str) -> bool {
     numbers(candidate) > numbers(current)
 }
 
+fn latest_release_tag() -> Result<String, String> {
+    let output = Command::new("curl")
+        .args(["--connect-timeout", "5", "--max-time", "15", "-fsSL", "https://api.github.com/repos/Ceebug/Ceescript/releases/latest"])
+        .output()
+        .map_err(|error| format!("Could not start curl to check GitHub releases: {error}"))?;
+    if !output.status.success() {
+        return Err(format!("GitHub release lookup failed: {}", String::from_utf8_lossy(&output.stderr).trim()));
+    }
+    let body = String::from_utf8(output.stdout).map_err(|error| format!("GitHub returned invalid UTF-8: {error}"))?;
+    extract_json_string_field(&body, "tag_name").ok_or_else(|| "The latest GitHub release did not contain a tag_name.".into())
+}
+
+fn extract_json_string_field(body: &str, field: &str) -> Option<String> {
+    let key = format!("\"{field}\"");
+    let start = body.find(&key)? + key.len();
+    let colon = body[start..].find(':')? + start;
+    let value_start = body[colon + 1..].find('"')? + colon + 1;
+    let mut value = String::new();
+    let mut escaped = false;
+    for ch in body[value_start + 1..].chars() {
+        if escaped {
+            value.push(match ch { 'n' => '\n', 'r' => '\r', 't' => '\t', other => other });
+            escaped = false;
+        } else if ch == '\\' {
+            escaped = true;
+        } else if ch == '"' {
+            return Some(value);
+        } else {
+            value.push(ch);
+        }
+    }
+    None
+}
+
+fn installer_asset_name(os: &str) -> Option<&'static str> {
+    match os {
+        "windows" => Some("CSC-Installer-Windows.exe"),
+        "macos" => Some("CSC-Installer-macOS.pkg"),
+        "linux" => Some("CSC-Installer-Linux.sh"),
+        _ => None,
+    }
+}
+
+fn update_csc() -> Result<(), String> {
+    if another_csc_instance_running()? {
+        return Err("Another CSC instance is already open, please close all open CSC instances before updating".into());
+    }
+
+    let current = env!("CARGO_PKG_VERSION");
+    let latest = latest_release_tag()?;
+    if !release_version_is_newer(&latest, current) {
+        println!("CSC is already up to date ({}).", current);
+        return Ok(());
+    }
+
+    let asset = installer_asset_name(env::consts::OS)
+        .ok_or_else(|| format!("Automatic updates are not supported on {}.", env::consts::OS))?;
+    let temporary_directory = env::temp_dir().join(format!("csc-update-{}", std::process::id()));
+    fs::create_dir(&temporary_directory)
+        .map_err(|error| format!("Could not create update directory '{}': {error}", temporary_directory.display()))?;
+    let installer_path = temporary_directory.join(asset);
+    let download_url = format!("https://github.com/Ceebug/Ceescript/releases/latest/download/{asset}");
+    let download = Command::new("curl")
+        .args(["--connect-timeout", "10", "--fail", "--location", "--retry", "3", "--proto", "=https", "--tlsv1.2", "-o"])
+        .arg(&installer_path)
+        .arg(&download_url)
+        .output()
+        .map_err(|error| format!("Could not start curl to download the CSC installer: {error}"))?;
+    if !download.status.success() || !installer_path.is_file() || fs::metadata(&installer_path).map(|m| m.len()).unwrap_or(0) == 0 {
+        let _ = fs::remove_dir_all(&temporary_directory);
+        return Err(format!("Could not download {asset}: {}", String::from_utf8_lossy(&download.stderr).trim()));
+    }
+
+    println!("[Insert spinner here (It is too hard to draw one during an update)] Updating CSC...");
+    let executable = env::current_exe().map_err(|error| format!("Could not locate the running CSC executable: {error}"))?;
+    #[cfg(windows)]
+    {
+        let helper_path = temporary_directory.join("update-csc.ps1");
+        let helper_source = r#"
+param(
+    [int]$ParentPid,
+    [string]$InstallerPath,
+    [string]$OldVersion,
+    [string]$NewVersion,
+    [string]$TemporaryDirectory
+)
+$parent = Get-Process -Id $ParentPid -ErrorAction SilentlyContinue
+if ($parent) { $parent.WaitForExit() }
+$process = Start-Process -FilePath $InstallerPath -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-') -Wait -PassThru -WindowStyle Hidden
+if ($process.ExitCode -ne 0) {
+    Write-Error "The CSC installer exited with code $($process.ExitCode)."
+    exit $process.ExitCode
+}
+Remove-Item -LiteralPath $TemporaryDirectory -Recurse -Force
+Write-Output "CSC Updated from $OldVersion to $NewVersion"
+Write-Output "Type CSC to relaunch"
+"#;
+        fs::write(&helper_path, helper_source)
+            .map_err(|error| format!("Could not write the Windows update helper: {error}"))?;
+        Command::new("powershell.exe")
+            .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File"])
+            .arg(&helper_path)
+            .arg("-ParentPid")
+            .arg(std::process::id().to_string())
+            .arg("-InstallerPath")
+            .arg(&installer_path)
+            .arg("-OldVersion")
+            .arg(current)
+            .arg("-NewVersion")
+            .arg(latest.trim_start_matches('v'))
+            .arg("-TemporaryDirectory")
+            .arg(&temporary_directory)
+            .stdin(Stdio::inherit()).stdout(Stdio::inherit()).stderr(Stdio::inherit())
+            .spawn()
+            .map_err(|error| {
+                let _ = fs::remove_dir_all(&temporary_directory);
+                format!("Could not start the Windows CSC update helper: {error}")
+            })?;
+    }
+    #[cfg(not(windows))]
+    {
+        let mut helper = Command::new(executable);
+        helper
+            .arg("--__csc-update-helper")
+            .arg(std::process::id().to_string())
+            .arg(&installer_path)
+            .arg(current)
+            .arg(latest.trim_start_matches('v'));
+        helper.stdin(Stdio::inherit()).stdout(Stdio::inherit()).stderr(Stdio::inherit());
+        helper.spawn().map_err(|error| {
+            let _ = fs::remove_dir_all(&temporary_directory);
+            format!("Could not start the CSC update helper: {error}")
+        })?;
+    }
+    Ok(())
+}
+
+fn run_update_helper(args: Vec<String>) -> Result<(), String> {
+    if args.len() != 4 {
+        return Err("Invalid internal update-helper arguments.".into());
+    }
+    let parent_pid = args[0].parse::<u32>().map_err(|_| "Invalid update parent process ID.")?;
+    let installer_path = PathBuf::from(&args[1]);
+    let old_version = &args[2];
+    let new_version = &args[3];
+    let temporary_directory = installer_path.parent().map(Path::to_path_buf)
+        .ok_or("Invalid temporary installer path.")?;
+
+    while process_exists(parent_pid) {
+        thread::sleep(Duration::from_millis(200));
+    }
+
+    let status = run_platform_installer(&installer_path)?;
+    let _ = fs::remove_dir_all(&temporary_directory);
+    if !status {
+        return Err("The CSC installer failed. CSC may need to be updated manually.".into());
+    }
+    println!("CSC Updated from {old_version} to {new_version}");
+    println!("Type CSC to relaunch");
+    Ok(())
+}
+
+#[cfg(target_os = "windows")]
+fn run_platform_installer(installer: &Path) -> Result<bool, String> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x08000000;
+    let status = Command::new(installer)
+        .args(["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-"])
+        .creation_flags(CREATE_NO_WINDOW)
+        .status()
+        .map_err(|error| format!("Could not launch the CSC installer: {error}"))?;
+    Ok(status.success())
+}
+
+#[cfg(target_os = "macos")]
+fn run_platform_installer(installer: &Path) -> Result<bool, String> {
+    let status = Command::new("sudo")
+        .arg("/usr/sbin/installer")
+        .arg("-pkg")
+        .arg(installer)
+        .args(["-target", "/"])
+        .status()
+        .map_err(|error| format!("Could not launch the macOS CSC installer through sudo: {error}"))?;
+    Ok(status.success())
+}
+
+#[cfg(target_os = "linux")]
+fn run_platform_installer(installer: &Path) -> Result<bool, String> {
+    let status = Command::new("sh")
+        .arg(installer)
+        .status()
+        .map_err(|error| format!("Could not launch the Linux CSC installer: {error}"))?;
+    Ok(status.success())
+}
+
+#[cfg(target_os = "windows")]
+fn process_exists(pid: u32) -> bool {
+    Command::new("tasklist")
+        .args(["/FI", &format!("PID eq {pid}"), "/FO", "CSV", "/NH"])
+        .output()
+        .ok()
+        .filter(|output| output.status.success())
+        .and_then(|output| String::from_utf8(output.stdout).ok())
+        .is_some_and(|output| output.lines().any(|line| line.contains(&format!("\"{pid}\""))))
+}
+
+#[cfg(unix)]
+fn process_exists(pid: u32) -> bool {
+    Command::new("ps")
+        .args(["-p", &pid.to_string(), "-o", "pid="])
+        .output()
+        .ok()
+        .filter(|output| output.status.success())
+        .is_some_and(|output| !String::from_utf8_lossy(&output.stdout).trim().is_empty())
+}
+
+#[cfg(target_os = "windows")]
+fn another_csc_instance_running() -> Result<bool, String> {
+    let output = Command::new("tasklist")
+        .args(["/FI", "IMAGENAME eq csc.exe", "/FO", "CSV", "/NH"])
+        .output()
+        .map_err(|error| format!("Could not check for other CSC instances: {error}"))?;
+    if !output.status.success() {
+        return Err("Could not check for other CSC instances using tasklist.".into());
+    }
+    let current_pid = std::process::id();
+    let listing = String::from_utf8_lossy(&output.stdout);
+    Ok(listing.lines().any(|line| {
+        let columns = line.split(',').collect::<Vec<_>>();
+        columns.len() > 1
+            && columns[0].trim_matches('"').eq_ignore_ascii_case("csc.exe")
+            && columns[1].trim_matches('"').parse::<u32>().ok().is_some_and(|pid| pid != current_pid)
+    }))
+}
+
+#[cfg(unix)]
+fn another_csc_instance_running() -> Result<bool, String> {
+    let output = Command::new("ps")
+        .args(["-A", "-o", "pid=", "-o", "comm="])
+        .output()
+        .map_err(|error| format!("Could not check for other CSC instances: {error}"))?;
+    if !output.status.success() {
+        return Err("Could not check for other CSC instances using ps.".into());
+    }
+    let current_pid = std::process::id();
+    Ok(String::from_utf8_lossy(&output.stdout).lines().any(|line| {
+        let mut columns = line.split_whitespace();
+        let pid = columns.next().and_then(|value| value.parse::<u32>().ok());
+        let name = columns.next().unwrap_or_default();
+        pid.is_some_and(|pid| pid != current_pid)
+            && Path::new(name).file_name().and_then(|value| value.to_str())
+                .is_some_and(|name| name.eq_ignore_ascii_case("csc"))
+    }))
+}
+
 fn print_update_banner() {
     let current = env!("CARGO_PKG_VERSION");
-    let latest = Command::new("curl")
-        .args(["--connect-timeout", "2", "--max-time", "4", "-fsSL", "https://api.github.com/repos/Ceebug/Ceescript/releases/latest"])
-        .output().ok().filter(|output| output.status.success())
-        .and_then(|output| String::from_utf8(output.stdout).ok())
-        .and_then(|body| {
-            let key = "\"tag_name\"";
-            let start = body.find(key)? + key.len();
-            let colon = body[start..].find(':')? + start;
-            let quote = body[colon + 1..].find('\"')? + colon + 1;
-            let end = body[quote + 1..].find('\"')? + quote + 1;
-            Some(body[quote + 1..end].to_owned())
-        });
+    let latest = latest_release_tag().ok();
     let Some(latest) = latest.filter(|version| release_version_is_newer(version, current)) else { return; };
     let download_url = "https://github.com/Ceebug/Ceescript/releases/latest".to_owned();
     let clickable_link = format!(
@@ -5717,7 +5968,8 @@ fn print_update_banner() {
     let lines = [
         "Update available!".to_owned(), 
         format!("Current version: {current}"),
-        format!("New version: {latest}"), 
+        format!("New version: {latest}"),
+        "Run csc --u or csc --update to update.".to_owned(),
         format!("Download: {clickable_link}"),
     ];
     let inner_width = lines.iter().map(|line| line.chars().count()).max().unwrap_or(0).max(40);
@@ -5731,8 +5983,8 @@ fn usage() -> String {
     format!("\x1b[97m{}\x1b[0m", concat!(
         "Usage: csc <source.ces> [options]\n",
         "Options:\n",
-        "  -o, --output <path>          Set executable output path\n",
-        "  -ol, --opt-level <0|1|2|3>  Set optimization level (default: 2)\n",
+        "  --o, --output <path>          Set executable output path\n",
+        "  --ol, --opt-level <0|1|2|3>  Set optimization level (default: 2)\n",
         "  --reload                    Re-download remote imports instead of using the cache\n",
         "  --target, --t <triple>      Compile for a target triple using Clang\n",
         "  --sysroot <path>            Use the target system root for cross-compilation\n",
@@ -5742,7 +5994,8 @@ fn usage() -> String {
         "  --aa, --app-author <name>    Set application author metadata\n",
         "  --i, --icon <path>           Set application icon\n",
         "  --v, --version                Show the compiler version\n",
-        "  -h, --help                   Show this help\n"
+        "  --h, --help                   Show this help\n",
+        "  --u, --update                 Update CSC to the latest release\n"
     ))
 }
 
@@ -5795,5 +6048,40 @@ mod compilation_target_tests {
     fn accepts_a_sysroot_without_a_target_override() {
         let target = CompilationTarget { triple: None, sysroot: Some(PathBuf::from("/toolchain/sysroot")) };
         assert!(target.validate().is_ok());
+    }
+}
+
+#[cfg(test)]
+mod update_tests {
+    use super::{extract_json_string_field, installer_asset_name, release_version_is_newer};
+
+    #[test]
+    fn selects_the_published_installer_for_each_supported_os() {
+        assert_eq!(installer_asset_name("windows"), Some("CSC-Installer-Windows.exe"));
+        assert_eq!(installer_asset_name("macos"), Some("CSC-Installer-macOS.pkg"));
+        assert_eq!(installer_asset_name("linux"), Some("CSC-Installer-Linux.sh"));
+        assert_eq!(installer_asset_name("freebsd"), None);
+    }
+
+    #[test]
+    fn extracts_the_release_tag_from_github_json() {
+        assert_eq!(
+            extract_json_string_field(r#"{"tag_name":"v1.2.3","name":"Release"}"#, "tag_name").as_deref(),
+            Some("v1.2.3")
+        );
+    }
+
+    #[test]
+    fn release_tag_extraction_handles_escaped_json_strings() {
+        assert_eq!(
+            extract_json_string_field(r#"{"name":"CSC \"release\"","tag_name":"v1.2.3"}"#, "name").as_deref(),
+            Some("CSC \"release\"")
+        );
+    }
+
+    #[test]
+    fn compares_release_versions_for_update_checks() {
+        assert!(release_version_is_newer("v1.2.0", "1.1.9"));
+        assert!(!release_version_is_newer("v1.1.0", "1.1.0"));
     }
 }

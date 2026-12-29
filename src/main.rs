@@ -5776,6 +5776,7 @@ fn update_csc() -> Result<(), String> {
     }
 
     println!("[Insert spinner here (It is too hard to draw one during an update)] Updating CSC...");
+    #[cfg(not(windows))]
     let executable = env::current_exe().map_err(|error| format!("Could not locate the running CSC executable: {error}"))?;
     #[cfg(windows)]
     {
@@ -5801,8 +5802,10 @@ Write-Output "Type CSC to relaunch"
 "#;
         fs::write(&helper_path, helper_source)
             .map_err(|error| format!("Could not write the Windows update helper: {error}"))?;
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
         Command::new("powershell.exe")
-            .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File"])
+            .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
             .arg(&helper_path)
             .arg("-ParentPid")
             .arg(std::process::id().to_string())
@@ -5814,6 +5817,7 @@ Write-Output "Type CSC to relaunch"
             .arg(latest.trim_start_matches('v'))
             .arg("-TemporaryDirectory")
             .arg(&temporary_directory)
+            .creation_flags(CREATE_NO_WINDOW)
             .stdin(Stdio::inherit()).stdout(Stdio::inherit()).stderr(Stdio::inherit())
             .spawn()
             .map_err(|error| {

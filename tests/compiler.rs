@@ -40,7 +40,7 @@ fn comprehensive_source_file_compiles_for_the_host_target() {
         .arg(&source)
         .arg("--target")
         .arg(host_target_triple())
-        .arg("-o")
+        .arg("--o")
         .arg(&output)
         .output()
         .expect("failed to start Ceescript compiler");

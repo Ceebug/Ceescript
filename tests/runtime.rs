@@ -43,7 +43,7 @@ fn compile(directory: &Path, source: &str) -> PathBuf {
     fs::write(&source_path, source).unwrap();
     let result = Command::new(env!("CARGO_BIN_EXE_csc"))
         .arg(&source_path)
-        .arg("-o")
+        .arg("--o")
         .arg(&output_path)
         .output()
         .unwrap();
@@ -603,7 +603,7 @@ fn compile_with_flags(directory: &Path, source: &str, flags: &[&str]) -> (PathBu
     let output_path = directory.join(if cfg!(windows) { "program.exe" } else { "program" });
     fs::write(&source_path, source).unwrap();
     let result = Command::new(env!("CARGO_BIN_EXE_csc"))
-        .arg(&source_path).args(flags).arg("-o").arg(&output_path).output().unwrap();
+        .arg(&source_path).args(flags).arg("--o").arg(&output_path).output().unwrap();
     (output_path, result)
 }
 
@@ -1119,7 +1119,7 @@ file.write("compile-marker.txt" "written at runtime" overwrite);
     ).unwrap();
     let compilation = Command::new(env!("CARGO_BIN_EXE_csc"))
         .arg(&source)
-        .arg("-o")
+        .arg("--o")
         .arg(&executable)
         .output()
         .unwrap();
@@ -1178,7 +1178,7 @@ file.write(args.get(2), answer, overwrite);
     fs::write(&source_path, parent_source).unwrap();
     let compile_result = Command::new(env!("CARGO_BIN_EXE_csc"))
         .arg(&source_path)
-        .arg("-o")
+        .arg("--o")
         .arg(&executable)
         .output()
         .unwrap();
@@ -1824,7 +1824,7 @@ fn stream_write_functions_reject_non_string_arguments() {
         fs::write(&source, source_text).unwrap();
         let result = Command::new(env!("CARGO_BIN_EXE_csc"))
             .arg(&source)
-            .arg("-o")
+            .arg("--o")
             .arg(case_directory.join(if cfg!(windows) { "program.exe" } else { "program" }))
             .output()
             .unwrap();
@@ -1880,7 +1880,7 @@ fn boolean_and_relational_operators_reject_incompatible_types() {
         fs::write(&source, source_text).unwrap();
         let result = Command::new(env!("CARGO_BIN_EXE_csc"))
             .arg(&source)
-            .arg("-o")
+            .arg("--o")
             .arg(case_directory.join(if cfg!(windows) { "program.exe" } else { "program" }))
             .output()
             .unwrap();
@@ -1968,7 +1968,7 @@ fn process_network_and_serial_builtins_validate_argument_types() {
         fs::write(&source, source_text).unwrap();
         let result = Command::new(env!("CARGO_BIN_EXE_csc"))
             .arg(&source)
-            .arg("-o")
+            .arg("--o")
             .arg(case_directory.join(if cfg!(windows) { "program.exe" } else { "program" }))
             .output()
             .unwrap();
@@ -1997,7 +1997,7 @@ fn conversion_builtins_reject_wrong_argument_types() {
         fs::write(&source, source_text).unwrap();
         let result = Command::new(env!("CARGO_BIN_EXE_csc"))
             .arg(&source)
-            .arg("-o")
+            .arg("--o")
             .arg(case_directory.join(if cfg!(windows) { "program.exe" } else { "program" }))
             .output()
             .unwrap();
@@ -2031,7 +2031,7 @@ fn error_builtin_rejects_non_string_messages() {
     fs::write(&source, "error 42;").unwrap();
     let result = Command::new(env!("CARGO_BIN_EXE_csc"))
         .arg(&source)
-        .arg("-o")
+        .arg("--o")
         .arg(directory.join(if cfg!(windows) { "program.exe" } else { "program" }))
         .output()
         .unwrap();
@@ -2057,7 +2057,7 @@ fn prompt_and_console_axis_builtins_reject_non_string_arguments() {
         fs::write(&source, source_text).unwrap();
         let result = Command::new(env!("CARGO_BIN_EXE_csc"))
             .arg(&source)
-            .arg("-o")
+            .arg("--o")
             .arg(case_directory.join(if cfg!(windows) { "program.exe" } else { "program" }))
             .output()
             .unwrap();
@@ -2378,7 +2378,7 @@ fn macos_application_metadata_creates_a_valid_app_bundle() {
     fs::write(&source, "print \"hello from macOS\";").unwrap();
     let result = Command::new(env!("CARGO_BIN_EXE_csc"))
         .arg(&source)
-        .arg("-o")
+        .arg("--o")
         .arg(&bundle)
         .arg("--app-name")
         .arg("Sample App")

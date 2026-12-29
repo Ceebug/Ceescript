@@ -5710,8 +5710,16 @@ fn print_update_banner() {
             Some(body[quote + 1..end].to_owned())
         });
     let Some(latest) = latest.filter(|version| release_version_is_newer(version, current)) else { return; };
-    let lines = ["Update available!".to_owned(), format!("Current version: {current}"),
-        format!("New version: {latest}"), "Download: github.com/Ceebug/Ceescript/releases/latest".to_owned()];
+    let download_url = "https://github.com/Ceebug/Ceescript/releases/latest".to_owned();
+    let clickable_link = format!(
+        "\x1b]8;;{download_url}\x1b\\{download_url}\x1b]8;;\x1b\\"
+    );
+    let lines = [
+        "Update available!".to_owned(), 
+        format!("Current version: {current}"),
+        format!("New version: {latest}"), 
+        format!("Download: {clickable_link}"),
+    ];
     let inner_width = lines.iter().map(|line| line.chars().count()).max().unwrap_or(0).max(40);
     let border = "─".repeat(inner_width + 2);
     println!("\x1b[38;2;230;201;14m╭{border}╮");

@@ -106,3 +106,36 @@ fn legacy_single_dash_option_aliases_are_rejected() {
         );
     }
 }
+
+
+#[test]
+fn reload_short_alias_is_accepted() {
+    let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("testfile.ces");
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let output = env::temp_dir().join(format!(
+        "ceescript-reload-alias-{}-{nonce}{}",
+        std::process::id(),
+        if cfg!(target_os = "windows") { ".exe" } else { "" }
+    ));
+
+    let result = Command::new(env!("CARGO_BIN_EXE_csc"))
+        .arg(&source)
+        .arg("--r")
+        .arg("--o")
+        .arg(&output)
+        .output()
+        .expect("failed to start Ceescript compiler");
+
+    assert!(
+        result.status.success(),
+        "--r should be accepted; compiler output:\\n{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert!(output.is_file(), "--r compilation should create its output");
+    fs::remove_file(output).unwrap();
+}

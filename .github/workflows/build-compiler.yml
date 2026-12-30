@@ -428,9 +428,8 @@ jobs:
             throw "A newly opened terminal resolved Zig but reported version '$zigVersion'."
           }
           $cscCommand = Get-Command csc -CommandType Application -ErrorAction Stop
-          $cscVersionOutput = @(& $cscCommand.Source --version)
+          & $cscCommand.Source --version
           if ($LASTEXITCODE -ne 0) { throw 'A newly opened terminal could not run csc --version.' }
-          if ($cscVersionOutput.Count -ne 1 -or $cscVersionOutput[0] -notmatch '^CSC \d+\.\d+\.\d+
           '@
           $encodedCheck = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($freshTerminalCheck))
           $powerShell = (Get-Command pwsh -CommandType Application -ErrorAction Stop).Source

@@ -74,6 +74,21 @@ fn help_is_available_with_the_double_dash_h_alias() {
     );
 }
 
+
+#[test]
+fn version_flag_prints_the_compiler_version_exactly_once() {
+    let result = Command::new(env!("CARGO_BIN_EXE_csc"))
+        .arg("--version")
+        .output()
+        .expect("failed to start Ceescript compiler");
+    assert!(result.status.success(), "--version should exit successfully");
+    assert_eq!(
+        String::from_utf8_lossy(&result.stdout),
+        format!("CSC {}\\n", env!("CARGO_PKG_VERSION")),
+        "--version must print exactly one version line"
+    );
+}
+
 #[test]
 fn legacy_single_dash_option_aliases_are_rejected() {
     for option in ["-o", "-ol", "-h"] {

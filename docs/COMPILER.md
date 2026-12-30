@@ -7,15 +7,15 @@ For installation, see the [installation guide](INSTALLATION.md). For language sy
 ## Compile a program
 
 ```sh
-csc hello.ces -o hello
+csc hello.ces --o hello
 ```
 
-The source file uses the `.ces` extension. The `-o` option selects the output path.
+The source file uses the `.ces` extension. The `--o` option selects the output path.
 
 Set the optimization level with:
 
 ```sh
-csc hello.ces --opt-level 3 -o hello
+csc hello.ces --opt-level 3 --o hello
 ```
 
 The supported optimization levels are `0`, `1`, `2`, and `3`; the default is `2`.
@@ -24,8 +24,9 @@ The supported optimization levels are `0`, `1`, `2`, and `3`; the default is `2`
 
 | Option | Description |
 | --- | --- |
-| `-o`, `--output <path>` | Set the output executable path. |
+| `--o`, `--output <path>` | Set the output executable path. |
 | `--ol`, `--opt-level <0\|1\|2\|3>` | Set the optimization level (default: `2`). |
+| `--r`, `--reload` | Re-download remote imports instead of using the cache. |
 | `--t`, `--target <triple>` | Compile for a Linux, Windows, or macOS target triple. Uses Zig's target support. |
 | `--sysroot <path>` | Pass a target sysroot to Zig for compilation and linking. |
 | `--an`, `--app-name <name>` | Set application name metadata. |
@@ -33,7 +34,9 @@ The supported optimization levels are `0`, `1`, `2`, and `3`; the default is `2`
 | `--ad`, `--app-description <text>` | Set application description metadata. |
 | `--aa`, `--app-author <name>` | Set application author metadata. |
 | `--i`, `--icon <path>` | Set the application icon. |
-| `-h`, `--help` | Show compiler usage information. |
+| `--v`, `--version` | Show the compiler version. |
+| `--h`, `--help` | Show compiler usage information. |
+| `--u`, `--update` | Download and install the latest CSC release. |
 
 ## Application metadata
 
@@ -44,7 +47,7 @@ CSC can add native application metadata when metadata options are supplied.
 Application metadata creates a `.desktop` entry beside the executable. The `--icon` option sets its icon reference.
 
 ```sh
-csc hello.ces -o hello \
+csc hello.ces --o hello \
   --app-name "My App" \
   --app-version 1.0.0 \
   --app-description "An example application" \
@@ -57,7 +60,7 @@ csc hello.ces -o hello \
 Application metadata and version information are embedded in the executable as native resources. Icons must use the `.ico` format. CSC uses Zig's `zig rc` resource compiler to compile the resource script.
 
 ```powershell
-csc hello.ces -o hello.exe --app-name "My App" --icon app.ico
+csc hello.ces --o hello.exe --app-name "My App" --icon app.ico
 ```
 
 ### macOS
@@ -65,7 +68,7 @@ csc hello.ces -o hello.exe --app-name "My App" --icon app.ico
 When application metadata is supplied, CSC creates a `.app` bundle containing the executable and its metadata files. Icons must use the `.icns` format and are copied into the bundle's resources. If the output path does not end in `.app`, CSC adds that extension.
 
 ```sh
-csc hello.ces -o MyApp.app --app-name "My App" --icon app.icns
+csc hello.ces --o MyApp.app --app-name "My App" --icon app.icns
 ```
 
 ## Build CSC from source
@@ -99,7 +102,7 @@ Cargo builds CSC for the host operating system by default. CSC uses Zig's C comp
 CSC uses Zig's C toolchain for every target. Linux builds use musl by default, producing standalone Linux executables. For example:
 
 ```sh
-csc hello.ces --target aarch64-unknown-linux-musl -o hello
+csc hello.ces --target aarch64-unknown-linux-musl --o hello
 ```
 
 The target triple must identify Linux, Windows, or macOS. Linux targets must use the musl ABI (for example, `x86_64-linux-musl` or `aarch64-linux-musl`). Windows targets use the GNU ABI (for example, `x86_64-windows-gnu`). CSC translates conventional Clang triples to Zig's target syntax. Zig supplies target headers, libraries, and LLD, so a separate cross sysroot is not normally needed. An explicitly supplied `--sysroot` is forwarded to Zig. macOS targets use Zig's bundled system headers and libraries; applications that use Apple frameworks such as Cocoa, CoreFoundation, or Metal need an external macOS SDK supplied with `--sysroot`. Application metadata options are currently limited to native host builds.

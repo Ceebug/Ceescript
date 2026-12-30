@@ -171,6 +171,39 @@ print "<#73a7ff>Blue text<##101820> on a dark background";
 
 The hexadecimal value specifies the colour. A later tag changes that colour again. Close a foreground colour with `</#>` or `</#hex>` to restore the terminal's default foreground (`ANSI 39`). Close a background colour with `</##>` or `</##hex>` to restore the default background (`ANSI 49`). The hexadecimal digits in a closing tag are optional and do not affect the reset colour.
 
+### Drawing pixel buffers
+
+The standard library function `drawPixels(hexData width)` renders a pixel buffer in the terminal using the upper-half block character (`▀`). Each pixel is represented by six hexadecimal characters in RGB order (for example, `ff4444`). The buffer is arranged as complete pairs of rows: the first row supplies each block's foreground colour, and the second row supplies its background colour. The width is measured in terminal character cells, so each rendered character represents two vertical pixels.
+
+Incomplete row pairs at the end of the input are ignored. Colour tags are only emitted when a pixel's foreground or background colour changes, reducing terminal output.
+
+A 4-by-4 pixel sprite can be drawn like this:
+
+```ces
+r == "ff4444";
+b == "4488ff";
+w == "ffffff";
+k == "202020";
+
+# 4 pixels wide x 4 pixels tall = 16 hex colors (96 chars) #
+sprite = "(r)(w)(w)(r)(w)(b)(b)(w)(w)(b)(b)(w)(r)(w)(w)(r)";
+
+cursor.hide();
+drawPixels(sprite 4);
+time.sleep(3000);
+cursor.show();
+```
+
+For a full-screen buffer, use the terminal width and twice the terminal height as the pixel dimensions. Build `screen` as a row-major hex string containing `w * h` six-character RGB values before calling `drawPixels`:
+
+```ces
+w = getConsoleSize(x);
+h = getConsoleSize(y) * 2;
+
+# Build a full-screen buffer of w * h pixels, then render it #
+drawPixels(screen w);
+```
+
 ### 5.4 Text style tags
 
 Text can also be styled with MiniMessage-style tags. Each opening tag enables a style, and its matching closing tag disables that style:

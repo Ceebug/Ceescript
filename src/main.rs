@@ -73,11 +73,6 @@ fn run() -> Result<(), String> {
         println!("{}", usage());
         return Ok(());
     }
-    if args.peek().is_some_and(|arg| arg == "--version" || arg == "--v") {
-        println!("CSC {}", env!("CARGO_PKG_VERSION"));
-        return Ok(());
-    }
-
     if args
         .peek()
         .is_some_and(|arg| arg == "--help" || arg == "--h")

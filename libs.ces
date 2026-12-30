@@ -61,3 +61,44 @@ fn isEmpty value {
     return value.length() = 0;
     exit;
 }
+
+# Draws a hex-encoded pixel buffer using foreground and background colour tags. #
+fn drawPixels hexData width {
+    pvar len = hexData.length();
+    pvar rowChars = width * 6;
+    pvar pairChars = rowChars * 2;
+    pvar out = "";
+    pvar y = 0;
+
+    while y + pairChars <= len {
+        pvar lastFg = "";
+        pvar lastBg = "";
+        pvar x = 0;
+
+        while x < width {
+            pvar topIdx = y + (x * 6);
+            pvar botIdx = topIdx + rowChars;
+
+            pvar fg = hexData.slice(topIdx, topIdx + 6);
+            pvar bg = hexData.slice(botIdx, botIdx + 6);
+
+            if fg != lastFg {
+                out += "<#(fg)>";
+                lastFg = fg;
+            }
+            if bg != lastBg {
+                out += "<##(bg)>";
+                lastBg = bg;
+            }
+
+            out += "▀";
+            x++;
+        }
+
+        out += "</#></##>/n";
+        y += pairChars;
+    }
+
+    rpls out;
+    exit;
+}

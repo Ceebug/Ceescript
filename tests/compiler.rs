@@ -84,7 +84,7 @@ fn version_flag_prints_the_compiler_version_exactly_once() {
     assert!(result.status.success(), "--version should exit successfully");
     assert_eq!(
         String::from_utf8_lossy(&result.stdout),
-        format!("CSC {}\\n", env!("CARGO_PKG_VERSION")),
+        format!("CSC {}\n", env!("CARGO_PKG_VERSION")),
         "--version must print exactly one version line"
     );
 }

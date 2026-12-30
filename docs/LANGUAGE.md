@@ -16,6 +16,7 @@ Keywords and identifiers are case-insensitive. These statements use the same key
 ```ces
 print "Hello";
 PRINT "Hello";
+# If you write like this, I hate you so much and you should not be allowed to program -Ceebug #
 PrInT "Hello";
 ```
 

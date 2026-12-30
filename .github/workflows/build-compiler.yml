@@ -448,25 +448,25 @@ jobs:
           & $zigCommand.Source version
           if ($LASTEXITCODE -ne 0) { throw 'zig version failed.' }
           $compileOutput = Join-Path $env:TEMP 'csc-installer-compile-test.exe'
-          & csc tests/testfile.ces -o $compileOutput
+          & csc tests/testfile.ces --o $compileOutput
           if ($LASTEXITCODE -ne 0) { throw 'CSC failed to compile tests/testfile.ces.' }
           if (-not (Test-Path $compileOutput) -or (Get-Item $compileOutput).Length -eq 0) {
             throw 'CSC did not create the compiled test executable.'
           }
           $crossCompileOutput = Join-Path $env:TEMP 'csc-installer-cross-compile-test-arm64.exe'
-          & csc tests/testfile.ces --target aarch64-w64-windows-gnu -o $crossCompileOutput
+          & csc tests/testfile.ces --target aarch64-w64-windows-gnu --o $crossCompileOutput
           if ($LASTEXITCODE -ne 0) { throw 'CSC failed to cross-compile tests/testfile.ces for Windows ARM64.' }
           if (-not (Test-Path $crossCompileOutput) -or (Get-Item $crossCompileOutput).Length -eq 0) {
             throw 'CSC did not create the Windows ARM64 cross-compiled executable.'
           }
           $linuxX64Output = Join-Path $env:TEMP 'csc-installer-cross-compile-linux-x64'
-          & csc tests/testfile.ces --target x86_64-unknown-linux-musl -o $linuxX64Output
+          & csc tests/testfile.ces --target x86_64-unknown-linux-musl --o $linuxX64Output
           if ($LASTEXITCODE -ne 0) { throw 'CSC failed to cross-compile tests/testfile.ces for Linux x86-64.' }
           if (-not (Test-Path $linuxX64Output) -or (Get-Item $linuxX64Output).Length -eq 0) {
             throw 'CSC did not create the Linux x86-64 cross-compiled executable.'
           }
           $linuxArm64Output = Join-Path $env:TEMP 'csc-installer-cross-compile-linux-arm64'
-          & csc tests/testfile.ces --target aarch64-unknown-linux-musl -o $linuxArm64Output
+          & csc tests/testfile.ces --target aarch64-unknown-linux-musl --o $linuxArm64Output
           if ($LASTEXITCODE -ne 0) { throw 'CSC failed to cross-compile tests/testfile.ces for Linux ARM64.' }
           if (-not (Test-Path $linuxArm64Output) -or (Get-Item $linuxArm64Output).Length -eq 0) {
             throw 'CSC did not create the Linux ARM64 cross-compiled executable.'
@@ -521,9 +521,9 @@ jobs:
           sudo installer -pkg CSC-Installer-macOS.pkg -target /
           /usr/local/bin/csc --version
           /usr/local/bin/zig version
-          /usr/local/bin/csc tests/testfile.ces -o /tmp/csc-installer-compile-test
+          /usr/local/bin/csc tests/testfile.ces --o /tmp/csc-installer-compile-test
           test -s /tmp/csc-installer-compile-test
-          /usr/local/bin/csc tests/testfile.ces --target x86_64-apple-darwin -o /tmp/csc-installer-cross-compile-test-x86_64
+          /usr/local/bin/csc tests/testfile.ces --target x86_64-apple-darwin --o /tmp/csc-installer-cross-compile-test-x86_64
           test -s /tmp/csc-installer-cross-compile-test-x86_64
       - name: Upload macOS installer
         uses: actions/upload-artifact@v7

@@ -90,7 +90,7 @@ fn run() -> Result<(), String> {
 
     while let Some(arg) = args.next() {
         match arg.as_str() {
-            "--reload" => reload_remote_modules = true,
+            "--reload" | "--r" => reload_remote_modules = true,
             "--o" | "--output" => {
                 output = Some(PathBuf::from(
                     args.next().ok_or("Expected a path after --output")?,
@@ -5984,7 +5984,7 @@ fn usage() -> String {
         "Options:\n",
         "  --o, --output <path>          Set executable output path\n",
         "  --ol, --opt-level <0|1|2|3>  Set optimization level (default: 2)\n",
-        "  --reload                    Re-download remote imports instead of using the cache\n",
+        "  --r, --reload                Re-download remote imports instead of using the cache\n",
         "  --target, --t <triple>      Compile for a target triple using Clang\n",
         "  --sysroot <path>            Use the target system root for cross-compilation\n",
         "  --an, --app-name <name>     Set application name\n",

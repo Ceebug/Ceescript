@@ -26,7 +26,7 @@ The supported optimization levels are `0`, `1`, `2`, and `3`; the default is `2`
 | --- | --- |
 | `--o`, `--output <path>` | Set the output executable path. |
 | `--ol`, `--opt-level <0\|1\|2\|3>` | Set the optimization level (default: `2`). |
-| `--reload` | Re-download remote imports instead of using the cache. |
+| `--r`, `--reload` | Re-download remote imports instead of using the cache. |
 | `--t`, `--target <triple>` | Compile for a Linux, Windows, or macOS target triple. Uses Zig's target support. |
 | `--sysroot <path>` | Pass a target sysroot to Zig for compilation and linking. |
 | `--an`, `--app-name <name>` | Set application name metadata. |
